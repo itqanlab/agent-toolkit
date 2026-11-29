@@ -1,0 +1,43 @@
+{
+  "name": "video-unbox",
+  "version": "1.0.0",
+  "description": "Turn one product photo into a vertical unboxing video with real-looking hands, in the same style every time. Plans every image and clip with tested prompts, checks each take for the usual AI faults, and assembles the chosen takes on the music's beat with a logo intro and end card.",
+  "author": {
+    "name": "Itqan Lab",
+    "url": "https://github.com/itqanlab"
+  },
+  "homepage": "https://github.com/itqanlab/agent-toolkit/tree/main/plugins/video-unbox",
+  "repository": "https://github.com/itqanlab/agent-toolkit",
+  "license": "MIT",
+  "keywords": [
+    "video",
+    "unboxing",
+    "product-video",
+    "ecommerce",
+    "reels",
+    "veo"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Video Unbox",
+    "shortDescription": "Unboxing videos from one product photo, same style every time",
+    "longDescription": "Turn one product photo into a vertical unboxing video with real-looking hands, in the same style every time. Plans every image and clip with tested prompts, checks each take for the usual AI faults, and assembles the chosen takes on the music's beat with a logo intro and end card.",
+    "developerName": "Itqan Lab",
+    "category": "Creativity",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://agent-toolkit.itqanlab.com/s/video-unbox/",
+    "defaultPrompt": [
+      "Make an unboxing video",
+      "Unbox this jacket",
+      "Product unboxing reel"
+    ],
+    "brandColor": "#09090B",
+    "composerIcon": "./assets/composer-icon.png",
+    "logo": "./assets/logo.png",
+    "logoDark": "./assets/logo-dark.png"
+  }
+}

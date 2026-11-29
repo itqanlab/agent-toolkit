@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- video-unbox. Shapes only, no colours: scripts/lib/icons.mjs styles them from the class. -->
+  <path class="main tint" d="M112 196 H400 Q416 196 416 212 V388 Q416 404 400 404 H112 Q96 404 96 388 V212 Q96 196 112 196 Z"/>
+  <path class="line" d="M96 196 L148 120 H364 L416 196"/>
+  <path class="line" d="M232 264 L304 304 L232 344 Z"/>
+  <path class="acc" d="M256 170 V76 M222 110 L256 76 L290 110"/>
+</svg>

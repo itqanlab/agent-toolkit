@@ -102,7 +102,7 @@
       "name": "plane-fleet",
       "source": "./plugins/plane-fleet",
       "description": "Run work from a Plane board with teams of agent roles, one section per kind of work. Engineering: a PM that claims tickets and lands approved PRs, parallel engineers each in its own worktree and environment slot, blind testers that check every PR in the browser and add tests. Core: a planner, a board specialist and a read-only scanner. Roles can also run on other coding CLIs, picked per spawn by task kind and remaining budget.",
-      "version": "3.0.0",
+      "version": "3.0.1",
       "author": {
         "name": "Itqan Lab",
         "url": "https://github.com/itqanlab"
@@ -172,7 +172,7 @@
       "name": "elevenlabs-studio",
       "source": "./plugins/elevenlabs-studio",
       "description": "Voice-over, sound effects, music, transcription, voice changing, noise removal and dubbing with ElevenLabs, from the agent, spending the credits on purpose. Every paid call is priced first, never paid for twice, measured after and written to a ledger, and a reserve stops a runaway loop. The key is never typed into the chat.",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "author": {
         "name": "Itqan Lab",
         "url": "https://github.com/itqanlab"
@@ -267,6 +267,29 @@
         "tiktok",
         "social",
         "higgsfield"
+      ]
+    },
+    {
+      "name": "video-unbox",
+      "source": "./plugins/video-unbox",
+      "description": "Turn one product photo into a vertical unboxing video with real-looking hands, in the same style every time. Plans every image and clip with tested prompts, checks each take for the usual AI faults, and assembles the chosen takes on the music's beat with a logo intro and end card.",
+      "version": "1.0.0",
+      "author": {
+        "name": "Itqan Lab",
+        "url": "https://github.com/itqanlab"
+      },
+      "homepage": "https://github.com/itqanlab/agent-toolkit/tree/main/plugins/video-unbox",
+      "repository": "https://github.com/itqanlab/agent-toolkit",
+      "license": "MIT",
+      "category": "media",
+      "displayName": "Video Unbox",
+      "keywords": [
+        "video",
+        "unboxing",
+        "product-video",
+        "ecommerce",
+        "reels",
+        "veo"
       ]
     },
     {
