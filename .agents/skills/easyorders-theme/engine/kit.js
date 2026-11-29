@@ -48,8 +48,8 @@
     } catch (e) { return null; }
   };
 
-  // The storefront draws checkout without any theme part.
-  K.checkout = function () { return !!document.querySelector(".checkout_container"); };
+  // The storefront draws checkout (with items, or its empty-bag page) without any theme part.
+  K.checkout = function () { return /^\/checkout\/?$/.test(location.pathname) || !!document.querySelector(".checkout_container"); };
   K.page = function () {
     var p = location.pathname.replace(/\/$/, "");
     if (p === "") return "home";

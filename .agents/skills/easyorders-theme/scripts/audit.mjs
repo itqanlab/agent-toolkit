@@ -30,7 +30,11 @@ async function routes() {
 }
 
 // Runs inside the page. The brand's sourceLang is the language its markup is written in.
+const KEEP = ["Powered by", "EasyOrders", ...(cfg.keep || [])].map((w) => w.toLowerCase());
 const CHECK = (sourceLang) => `(() => {
+  const keep = ${JSON.stringify(KEEP)};
+  // names meant to stay in Latin letters (brand, products) are not untranslated text
+  const kept = (t) => t.split(/[^A-Za-z]+/).filter((w) => w.length > 2).every((w) => keep.some((k) => k.split(" ").includes(w.toLowerCase())));
   const vis = (e) => { if (!e) return false; const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.height > 0 && s.display !== "none" && s.visibility !== "hidden"; };
   const lang = (document.cookie.match(/(?:^|;\\s*)lang=([a-z]{2})/) || [])[1] || "en";
   const theme = [".ab-theme", "footer.ab-footer", ".ab-pd", ".ab-gallery"].filter((s) => [...document.querySelectorAll(s)].some((e) => !e.classList.contains("kt-replaced") && vis(e)));
@@ -41,7 +45,8 @@ const CHECK = (sourceLang) => `(() => {
       const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let n;
       while ((n = w.nextNode())) {
         const t = n.data.trim(); if (!t || n.parentElement.closest("script,style,svg,code,[data-kt-keep]") || !vis(n.parentElement)) continue;
-        if (latin ? /[A-Za-z]{3}/.test(t) && !/[\\u0600-\\u06FF]/.test(t) : /[\\u0600-\\u06FF]/.test(t)) leftover.add(t.slice(0, 60));
+        if (n.parentElement.closest("[translate=no]")) continue;
+        if (latin ? /[A-Za-z]{3}/.test(t) && !/[\\u0600-\\u06FF]/.test(t) && !kept(t) : /[\\u0600-\\u06FF]/.test(t)) leftover.add(t.slice(0, 60));
       }
     });
   }
@@ -50,6 +55,7 @@ const CHECK = (sourceLang) => `(() => {
     footer: !!document.querySelector("[data-kt=footer]"),
     themeVisible: theme,
     overflow: document.documentElement.scrollWidth > innerWidth + 1,
+    crawlVisible: [...document.querySelectorAll("nav[class*=crawl]")].some(vis),
     dir: document.documentElement.dir || "ltr",
     lang,
     h1: (document.querySelector("h1") || {}).textContent?.trim().slice(0, 40) || "",
@@ -77,6 +83,7 @@ for (const width of widths) {
         if (!c.footer) issues.push("no brand footer");
         if (c.themeVisible.length) issues.push("theme parts showing: " + c.themeVisible.join(", "));
         if (c.overflow) issues.push("scrolls sideways");
+        if (c.crawlVisible) issues.push("head-code crawler links showing (class must be kt-crawl)");
         if (lang === "ar" && c.dir !== "rtl") issues.push("Arabic page is not right-to-left");
         if (c.untranslated.length) issues.push("not translated: " + c.untranslated.map((t) => `"${t}"`).join(", "));
       }

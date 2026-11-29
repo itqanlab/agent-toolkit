@@ -19,9 +19,9 @@ const seo = cfg.seo || {};
 const products = cfg.products || [], collections = cfg.collections || [], pages = cfg.pages || [];
 
 const links = [
-  ...collections.map((c) => [`/collections/${c.slug}`, c.name]),
-  ...products.map((p) => [`/products/${p.slug}`, [p.name, p.description].filter(Boolean).join(", ")]),
-  ...pages.map((p) => [`/pages/${p.slug}`, p.name])
+  ...collections.map((c) => [`/collections/${c.slug}`, c.label || c.name]),
+  ...products.map((p) => [`/products/${p.slug}`, p.label || [p.name, p.description].filter(Boolean).join(", ")]),
+  ...pages.map((p) => [`/pages/${p.slug}`, p.label || p.name])
 ];
 const org = seo.organization || {};
 const graph = [

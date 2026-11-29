@@ -7,6 +7,7 @@
    EOKit.i18n.add(lang, pairs)      pairs: { "source text": "translation" }. Translations may hold <b>, <u>, <br>.
    EOKit.i18n.rule(lang, re, fn)    for strings with numbers or lists: fn(match) returns the translation.
    EOKit.i18n.roots(selector)       where to look (the brand's own markup only).
+   EOKit.i18n.attrs([names])        more attributes to translate (aria-label, title, placeholder are built in).
    A map may also exist for the language the markup is written in: it fixes strings the merchant typed in the
    dashboard in the other language (page titles in the footer, for example).
    EOKit.t(text)                    one string, for code that builds text at run time.
@@ -61,6 +62,7 @@
     add: function (lang, pairs) { var m = MAPS[lang] || (MAPS[lang] = {}); for (var k in pairs) m[norm(k)] = pairs[k]; },
     rule: function (lang, re, fn) { (RULES[lang] || (RULES[lang] = [])).push([re, fn]); },
     roots: function (sel) { ROOTS.push(sel); },
+    attrs: function (list) { ATTRS = ATTRS.concat(list); },
     separator: function (s) { SEP = s; },
     run: function () {
       var lang = K.lang();

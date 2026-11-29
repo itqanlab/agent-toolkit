@@ -15,7 +15,8 @@ Everything that makes one store look like itself lives in the store's own projec
 | `css`, `js` | brand files in load order, relative to the project |
 | `copy` | `{ "ar": "brand/copy.ar.json" }`: translation pairs per language |
 | `out` | build folder, default `dist` |
-| `collections`, `products`, `pages` | `[{ slug, name, description? }]` for the head-code crawler links and JSON-LD. `collections` also feeds the checkout header when no copy was saved. |
+| `collections`, `products`, `pages` | `[{ slug, name, description?, label? }]` (`label` overrides the crawler link text, for example both languages) for the head-code crawler links and JSON-LD. `collections` also feeds the checkout header when no copy was saved. |
+| `keep` | words meant to stay in Latin letters in Arabic (brand and product names). The audit does not report them; `translate="no"` on an element does the same. |
 | `seo.organization` | `name`, `alternateName`, `description`, `logo`, `city`, `country` (ISO code), `countryName`, `sameAs` |
 | `live` | the current upload links `{ css, js }`, kept up to date after each publish |
 
