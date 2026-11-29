@@ -4,6 +4,12 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [3.0.1] - 2026-11-29
+
+### Changed
+
+- The PM opens the release pull request to production from a frozen release branch, never from the trunk, so a push to the trunk cannot cancel the run that proves the release passed.
+
 ## [3.0.0] - 2026-11-21
 
 On one project, tickets waited 30 to 46 percent of their cycle time for someone to open a fleet
