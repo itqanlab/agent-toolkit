@@ -25,9 +25,10 @@ ElevenLabs now lists `eleven_turbo_v2_5` and `eleven_turbo_v2` as superseded by 
 ### eleven_v4 limits
 
 - Voice settings: only `stability` and `similarity_boost`. No `style`, no `speed`. The tool refuses the others before calling.
+- Do not cut a take on `--timestamps` ends: they stop before the sound does, and listeners hear clipped last letters (2026-11-09). Put `[pause]` between lines in one take, then cut at the start of the next line's speech, so each line keeps all its silence. `--prev` and `--next` are accepted on v4.
 - No SSML. Direct the delivery with audio tags in the text instead.
 - Whether it accepts `--prev` and `--next` is not yet tested. If ElevenLabs rejects them, the call fails with "Nothing was charged". Stitch with `eleven_multilingual_v2` then.
-- Pitch drift was seen on `eleven_v3`. Not yet checked on v4, so still check the pitch of a take.
+- Pitch drift was seen on `eleven_v3`. On v4, one Egyptian library voice measured 130 Hz against 78-106 Hz on v2 (2026-11-09), still male. Still check the pitch of a take.
 
 `language_code` (ISO 639-1, such as `en`, `fr`, `ar`) is ignored by models that do not support it, and is not supported on `eleven_multilingual_v2`.
 

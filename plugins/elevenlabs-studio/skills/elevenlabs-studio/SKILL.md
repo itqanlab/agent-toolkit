@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Requires Node 18 or newer. Run scripts/setup-deps.sh (or scripts/setup-deps.ps1 on Windows) to check for it and install it if missing. Needs network access to the ElevenLabs API and an ElevenLabs account. Generating audio spends that account's credits."
 metadata:
   author: itqanlab
-  version: 1.2.0
+  version: 1.2.1
   category: media
   short: "Voice-over, sound effects and music, on a budget"
   starter: "make a voice-over for this script without wasting credits"
