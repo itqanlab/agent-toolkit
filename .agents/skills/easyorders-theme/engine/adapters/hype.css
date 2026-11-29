@@ -1,0 +1,11 @@
+/* Theme adapter: Hype. Hides the parts the brand rebuilds while the kit runs; if the kit never runs, a failsafe
+   shows them again after 3 s, so the store can never end up without a header. */
+html.kt-js .ab-theme,html.kt-js footer.ab-footer,html.kt-js .ab-gallery,html.kt-js .ab-pd,html.kt-js .ab-breadcrumbs,html.kt-js .ab-featured-products{visibility:hidden;animation:kt-failsafe 0s linear 3s forwards}
+@keyframes kt-failsafe{to{visibility:visible}}
+html:root{--ab-main-container-top-padding:0px}
+/* Hype's dark-mode toggle and mobile bottom bar */
+#header-theme-toggle,.ab-mobile-bottom-nav,.ab-bottom-nav{display:none!important}
+/* the storefront re-adds its share icons after the kit runs in some languages */
+html.kt-js #product-id .ab-pd-extras{display:none!important}
+/* the storefront's language menu flashes while EOKit switches language through it */
+html.kt-lang-switching div.origin-center.shadow-lg{visibility:hidden}

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- easyorders-theme: a storefront with an awning, and a new display laid in its window. Shapes only, no colours. -->
+  <g transform="translate(0 -6)">
+    <path class="main tint" d="M136 214 H376 V384 H136 Z"/>
+    <path class="line" d="M120 214 L148 150 H364 L392 214 Z"/>
+    <path class="line" d="M184 150 L172 214 M228 150 L222 214 M284 150 L290 214 M328 150 L340 214"/>
+    <path class="acc" d="M164 244 H262 V330 H164 Z"/>
+    <path class="line" d="M292 384 V250 H348 V384"/>
+    <circle class="dot-acc" cx="336" cy="320" r="5"/>
+  </g>
+</svg>

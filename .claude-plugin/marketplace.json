@@ -358,6 +358,29 @@
         "publishing",
         "scheduling"
       ]
+    },
+    {
+      "name": "easyorders-theme",
+      "source": "./plugins/easyorders-theme",
+      "description": "Build a store's own bilingual design on top of an EasyOrders theme, cover every page including checkout, audit it route by route, and publish it through the dashboard.",
+      "version": "1.0.0",
+      "author": {
+        "name": "Itqan Lab",
+        "url": "https://github.com/itqanlab"
+      },
+      "homepage": "https://github.com/itqanlab/agent-toolkit/tree/main/plugins/easyorders-theme",
+      "repository": "https://github.com/itqanlab/agent-toolkit",
+      "license": "MIT",
+      "category": "commerce",
+      "keywords": [
+        "easyorders",
+        "ecommerce",
+        "storefront",
+        "theme",
+        "rtl",
+        "arabic",
+        "seo"
+      ]
     }
   ]
 }

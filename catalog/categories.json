@@ -17,6 +17,12 @@
       "label": "Productivity",
       "description": "Shared setup and helpers that other skills build on.",
       "codex": "Productivity"
+    },
+    {
+      "id": "commerce",
+      "label": "Commerce",
+      "description": "Online stores: design, pages, languages and search. Build and run a store from the agent.",
+      "codex": "Developer Tools"
     }
   ]
 }

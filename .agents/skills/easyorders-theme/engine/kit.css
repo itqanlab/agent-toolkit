@@ -1,0 +1,32 @@
+/* easyorders-theme engine: platform-level CSS. Goes first in the built stylesheet; the brand's CSS follows.
+   Classes: kt-js (the kit runs), kt-ready, kt-loading / kt-quick (curtain), kt-alone (checkout, our header
+   and footer outside the storefront's tree), kt-replaced (a theme part the brand rebuilt). */
+.kt-replaced{display:none!important}
+.kt-sr{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* head-code crawler links: the brand shows the same links in its footer */
+.kt-crawl,.kt-other-lang,.kt-lang-src{display:none!important}
+html.kt-loading{overflow:hidden}
+
+/* curtain mechanics. The brand styles .kt-curtain's look (background, mark, word); the opening circle is shared. */
+@property --kt-r{syntax:"<length>";inherits:false;initial-value:0px}
+.kt-curtain{position:fixed;inset:0;z-index:200;display:grid;place-items:center;--x:50vw;--y:46vh;
+  -webkit-mask:radial-gradient(circle at var(--x) var(--y),transparent var(--kt-r),#000 calc(var(--kt-r) + 1px));
+  mask:radial-gradient(circle at var(--x) var(--y),transparent var(--kt-r),#000 calc(var(--kt-r) + 1px));
+  animation:kt-curtain-failsafe 0s linear 4.5s forwards}
+@keyframes kt-curtain-failsafe{to{visibility:hidden}}
+.kt-curtain.open{transition:--kt-r .9s cubic-bezier(.7,0,.25,1);--kt-r:150vmax;pointer-events:none}
+.kt-curtain.quick.open{transition-duration:.6s}
+
+/* checkout: the storefront draws it with no theme part. The brand header and footer sit under <body>,
+   outside the storefront's tree; its own slim bar and page links step aside. */
+html.kt-alone header:has(.checkout_header){display:none!important}
+html.kt-alone .checkout_store_pages{display:none!important}
+html.kt-alone body{flex-direction:column;height:auto!important;min-height:100%}
+html.kt-alone body>#__next,html.kt-alone body>#kt-alone-foot{width:100%;flex-shrink:0}
+html.kt-alone #__next{padding-top:var(--kt-shell-h,102px)}
+
+/* storefront page titles shown in another language (EOKit.pageTitles) */
+[data-kt-title]>*{display:none!important}
+[data-kt-title]::after{content:attr(data-kt-title)}
+/* a second name under the Arabic one in the cart and order summary (EOKit.cartNames) */
+[data-kt-alt]::after{content:attr(data-kt-alt);display:block}
