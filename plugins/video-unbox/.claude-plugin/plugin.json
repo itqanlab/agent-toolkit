@@ -1,0 +1,21 @@
+{
+  "name": "video-unbox",
+  "displayName": "Video Unbox",
+  "version": "1.0.0",
+  "description": "Turn one product photo into a vertical unboxing video with real-looking hands, in the same style every time. Plans every image and clip with tested prompts, checks each take for the usual AI faults, and assembles the chosen takes on the music's beat with a logo intro and end card.",
+  "author": {
+    "name": "Itqan Lab",
+    "url": "https://github.com/itqanlab"
+  },
+  "homepage": "https://github.com/itqanlab/agent-toolkit/tree/main/plugins/video-unbox",
+  "repository": "https://github.com/itqanlab/agent-toolkit",
+  "license": "MIT",
+  "keywords": [
+    "video",
+    "unboxing",
+    "product-video",
+    "ecommerce",
+    "reels",
+    "veo"
+  ]
+}

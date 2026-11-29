@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      @font-face{font-family:'ArchivoX';src:url('assets/archivo-125-900-italic.woff2') format('woff2');font-weight:900;font-style:italic}
+      *{margin:0;padding:0;box-sizing:border-box}
+      html,body{margin:0;width:1080px;height:1920px;overflow:hidden;background:{{BG}}}
+      #root{position:relative;width:100%;height:100%;background:{{BG}};overflow:hidden;color:{{INK}}}
+      .card{position:absolute;inset:0;background:{{BG}}}
+      #i-logo{display:{{LOGODISPLAY}};position:absolute;left:265px;top:520px;width:550px;height:550px;object-fit:contain}
+      #i-line{position:absolute;left:0;top:1120px;width:1080px;text-align:center;font:italic 900 {{INTROSIZE}}px/90px 'ArchivoX';letter-spacing:-.01em}
+      #e-logo{display:{{LOGODISPLAY}};position:absolute;left:380px;top:480px;width:320px;height:320px;object-fit:contain}
+      #e-slogan{position:absolute;left:0;top:840px;width:1080px;text-align:center;font:italic 900 {{ENDSIZE}}px/124px 'ArchivoX';letter-spacing:-.01em}
+      #e-qr{display:{{QRDISPLAY}};position:absolute;left:360px;top:1130px;width:360px;height:360px;object-fit:contain}
+      .accent{color:{{ACCENT}}}
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="4.38" data-width="1080" data-height="1920">
+      <div id="intro" class="card clip" data-start="0" data-duration="1.78" data-track-index="1">
+        <img id="i-logo" src="{{LOGO}}" alt="">
+        <div id="i-line">{{L1}} <span class="accent">{{L2}}</span></div>
+      </div>
+      <div id="end" class="card clip" data-start="1.78" data-duration="2.6" data-track-index="1">
+        <img id="e-logo" src="{{LOGO}}" alt="">
+        <div id="e-slogan"><div id="s1">{{L1}}</div><div id="s2"><span class="accent">{{L2}}</span></div></div>
+        <img id="e-qr" src="{{QR}}" alt="">
+      </div>
+    </div>
+    <script>
+      const tl=gsap.timeline({paused:true});
+      tl.fromTo("#i-logo",{scale:.84,opacity:0},{scale:1,opacity:1,duration:.4,ease:"expo.out"},.02);
+      tl.fromTo("#i-line",{opacity:0,y:26},{opacity:1,y:0,duration:.3,ease:"power3.out"},.5);
+      tl.fromTo("#e-logo",{scale:.82,opacity:0},{scale:1,opacity:1,duration:.45,ease:"expo.out"},1.8);
+      tl.fromTo("#s1",{clipPath:"inset(0 100% 0 0)"},{clipPath:"inset(0 0% 0 0)",duration:.3,ease:"power3.out"},2.2);
+      tl.fromTo("#s2",{clipPath:"inset(0 100% 0 0)"},{clipPath:"inset(0 0% 0 0)",duration:.3,ease:"power3.out"},2.55);
+      tl.fromTo("#e-qr",{opacity:0,scale:.92},{opacity:1,scale:1,duration:.3,ease:"power3.out"},2.95);
+      window.__timelines["main"]=tl;
+    </script>
+  </body>
+</html>

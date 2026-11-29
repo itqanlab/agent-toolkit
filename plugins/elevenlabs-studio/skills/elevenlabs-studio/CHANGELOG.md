@@ -4,6 +4,12 @@ Latest: https://agent-toolkit.itqanlab.com/s/elevenlabs-studio/CHANGELOG.md
 
 What changed in `elevenlabs-studio`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [1.2.1] - 2026-11-29
+
+### Changed
+
+- Notes on eleven_v4 from real takes: cut a take at the start of the next line's speech, not on the timestamp ends (they clip the last letters), and one voice measured higher in pitch on v4 than on v2.
+
 ## [1.2.0] - 2026-10-13
 
 ### Added

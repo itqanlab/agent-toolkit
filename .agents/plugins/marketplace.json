@@ -137,6 +137,18 @@
       "category": "Creativity"
     },
     {
+      "name": "video-unbox",
+      "source": {
+        "source": "local",
+        "path": "./plugins/video-unbox"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Creativity"
+    },
+    {
       "name": "video-watch",
       "source": {
         "source": "local",

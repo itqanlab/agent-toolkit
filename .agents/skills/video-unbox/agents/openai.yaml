@@ -1,0 +1,7 @@
+interface:
+  display_name: "Video Unbox"
+  short_description: "Unboxing videos from one product photo, same style every time"
+  default_prompt: "Use $video-unbox to make an unboxing video of this jacket."
+  icon_small: "./assets/icon-small.png"
+  icon_large: "./assets/icon-large.png"
+  brand_color: "#09090B"

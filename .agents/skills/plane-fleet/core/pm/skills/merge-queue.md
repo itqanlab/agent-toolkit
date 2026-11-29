@@ -237,7 +237,20 @@ Never cancel a job that is running. (2026-09-30: used twice. A trunk run and an 
 ### The release PR to production
 
 The release PR from the trunk to the production branch waits for its full CI, the whole e2e
-suite included. Two things make that run fail or never start:
+suite included.
+
+**Open it from a frozen release branch, never from the trunk itself.** Cut
+`release/prod-<date>` from the trunk and open the PR from that branch. When the PR's head is the
+trunk, every push to the trunk changes it: the run on the new head is still going when you
+merge, the merge cancels it, nothing records that the code passed, and the production-branch
+push runs the full suites a second time. Merge only when the run on the PR's current head is
+green and the project's passed-code record is posted on that head. Use the project's release
+script when it has one (`ci.release_script` in the project config). After the merge, bring
+the production branch back into the trunk as usual.
+(One project, two releases in a row: a push landed on the trunk about 8 minutes before each
+merge, and the production push ran both full suites again, 96 and 111 minutes.)
+
+Two things make that run fail or never start:
 
 - **A change drawn on every page fails every visual baseline.** When a release changes the
   navigation, the header or anything else on every screen, regenerate the baselines before the
