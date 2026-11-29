@@ -1,0 +1,7 @@
+interface:
+  display_name: "Easyorders Theme"
+  short_description: "Custom bilingual store designs on EasyOrders"
+  default_prompt: "Use $easyorders-theme to make my EasyOrders store look like our brand."
+  icon_small: "./assets/icon-small.png"
+  icon_large: "./assets/icon-large.png"
+  brand_color: "#09090B"

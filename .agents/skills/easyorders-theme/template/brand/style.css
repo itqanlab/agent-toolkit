@@ -1,0 +1,65 @@
+/* Starter brand pack: styles. Tokens first; change them before anything else. */
+:root{--b-ink:#111318;--b-paper:#F4F4F1;--b-brand:#2B4CBF;--b-on-brand:#fff;--b-line:rgba(17,19,24,.14);--b-dim:#555b66;
+  --b-font:"Alexandria","Segoe UI",Tahoma,sans-serif;--b-max:1240px;--b-gut:16px;--kt-shell-h:96px}
+@media (min-width:700px){:root{--b-gut:28px}}
+/* the storefront sets font-family on span, p, a, h1… directly: make them inherit so our containers decide */
+html body :is(span,strong,a,h1,h2,h3,h4,p,li,button,label,input,dd,dt){font-family:inherit}
+body{background:var(--b-paper);color:var(--b-ink);font-family:var(--b-font)}
+.b-wrap{max-width:var(--b-max);margin:0 auto;padding-inline:var(--b-gut)}
+
+/* curtain look (the opening mechanics come from the engine) */
+.kt-curtain{background:var(--b-brand);color:var(--b-on-brand)}
+.b-curtain-mark{display:grid;justify-items:center;gap:12px;font-weight:800;letter-spacing:.3em}
+.b-curtain-mark svg{width:56px;height:56px}
+
+/* header: fixed, with a spacer the size of the shell */
+.b-shell{position:fixed;inset:0 0 auto 0;z-index:45;background:var(--b-brand);color:var(--b-on-brand)}
+[data-kt=header]~*:first-of-type,div:has(>.b-shell){min-height:var(--kt-shell-h)}
+.b-annc{background:var(--b-ink);text-align:center;font-size:.8rem;padding:8px}
+.b-annc p{margin:0}
+.b-hdr{max-width:var(--b-max);margin:0 auto;padding:14px var(--b-gut);display:flex;align-items:center;gap:20px}
+.b-brand{display:flex;align-items:center;gap:8px;color:inherit;text-decoration:none;font-size:1.1rem}
+.b-brand svg{width:22px;height:22px}
+.b-nav{display:flex;gap:18px;margin-inline-start:auto}
+.b-nav a{color:inherit;text-decoration:none;opacity:.85}
+.b-tools{display:flex;align-items:center;gap:10px}
+.b-icon{color:inherit;text-decoration:none;font-size:1.2rem}
+.b-bag{background:none;color:inherit;border:1px solid rgba(255,255,255,.4);border-radius:99px;padding:6px 14px;cursor:pointer;font:inherit}
+.b-lang{display:flex;border:1px solid rgba(255,255,255,.4);border-radius:99px;padding:2px}
+.b-lang button{background:none;border:0;color:inherit;padding:4px 10px;border-radius:99px;cursor:pointer;font:inherit;font-size:.8rem}
+.b-lang button[aria-pressed=true]{background:var(--b-on-brand);color:var(--b-brand)}
+@media (max-width:760px){.b-nav{display:none}.b-tools{margin-inline-start:auto}}
+
+/* product lists */
+.b-list{padding-block:48px}
+.b-list h2{font-size:clamp(1.6rem,3vw,2.4rem);margin:0 0 24px}
+.b-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:24px}
+.b-card img{width:100%;aspect-ratio:4/5;object-fit:cover;display:block;border-radius:4px;background:#e6e4df}
+.b-card-name{display:block;margin-top:10px;font-weight:700;color:inherit;text-decoration:none}
+.b-price{margin:4px 0 10px;font-weight:600}
+.b-btn{background:var(--b-ink);color:#fff;border:0;border-radius:4px;padding:10px 14px;cursor:pointer;font:inherit}
+
+/* product page: photos stay in view beside the details */
+.b-gal-track{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;aspect-ratio:4/5;border-radius:4px}
+.b-gal-slide{flex:0 0 100%;margin:0;scroll-snap-align:start}
+.b-gal-slide img{width:100%;height:100%;object-fit:cover;display:block}
+.b-pd h1{font-size:clamp(2rem,4vw,3rem);margin:0}
+@media (min-width:900px){
+  .product_container:has([data-kt=details]){display:grid!important;grid-template-columns:1.1fr 1fr;column-gap:56px;align-items:start}
+  .product_container:has([data-kt=details])>*{grid-column:1/-1}
+  .product_container:has([data-kt=details])>.p_content_container{display:contents!important}
+  .product_container:has([data-kt=details]) .p_gallery_container{grid-column:1;grid-row:2/span 2;position:sticky;top:calc(var(--kt-shell-h) + 20px)}
+  .product_container:has([data-kt=details]) .p_details_container{grid-column:2;grid-row:2;margin:0!important;position:relative!important;top:auto!important}
+}
+
+/* footer */
+.b-foot{background:var(--b-ink);color:#fff;padding-block:48px}
+.b-foot-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:24px}
+.b-foot h3{font-size:.85rem;opacity:.7;margin:0 0 10px}
+.b-foot a{display:block;color:inherit;text-decoration:none;padding:4px 0}
+.b-foot-end{margin:32px 0 0;opacity:.6;font-size:.8rem}
+
+/* cart drawer (storefront component: restyle only, through its data-cart hooks) */
+[data-cart=panel]{width:min(420px,92vw)!important;max-width:none!important}
+[data-cart=title]{font-weight:800!important}
+[data-kt-alt]::after{font-size:.7rem;opacity:.6}

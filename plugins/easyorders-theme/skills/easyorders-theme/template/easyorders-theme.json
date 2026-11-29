@@ -1,0 +1,19 @@
+{
+  "name": "acme",
+  "store": "https://acme.myeasyorders.com",
+  "theme": "hype",
+  "languages": ["en", "ar"],
+  "sourceLang": "en",
+  "fonts": "https://fonts.googleapis.com/css2?family=Alexandria:wght@300..900&display=swap",
+  "css": ["brand/style.css"],
+  "js": ["brand/render.js"],
+  "copy": { "ar": "brand/copy.ar.json" },
+  "out": "dist",
+  "collections": [{ "slug": "all", "name": "All products" }],
+  "products": [],
+  "pages": [{ "slug": "about", "name": "About" }],
+  "seo": {
+    "organization": { "name": "Acme", "description": "One line about the brand.", "city": "Cairo", "country": "EG", "countryName": "Egypt", "logo": "", "sameAs": [] }
+  },
+  "live": { "css": "", "js": "" }
+}

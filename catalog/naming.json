@@ -3,7 +3,8 @@
   "roles": {
     "ops": "runs an account or its resources: servers, DNS, deploys, domains",
     "studio": "makes media with a paid service, behind a credit guard",
-    "fleet": "runs a team of agent roles against a service"
+    "fleet": "runs a team of agent roles against a service",
+    "theme": "builds and runs a store's own design on a commerce platform"
   },
   "scopes": {
     "audio": "speech and sound",
