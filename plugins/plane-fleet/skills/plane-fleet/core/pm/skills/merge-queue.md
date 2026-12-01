@@ -118,6 +118,16 @@ merged once its commits reach the trunk through the group. To make sure the suit
   notice it. A PR held by an owner decision has an open `fleet questions` item naming it, and
   every status to the owner starts with that list and each question's age. (2026-11-20, one
   project: approved PRs waited 12 hours for a merge.)
+- **When `fleet.trials.small_groups` is N above 0, a group holds at most N tickets**, a chain
+  longer than N included: its first N land first, in order, and the rest go in the next group.
+  A red group PR drops the failing branch first (the rule below), and is fixed in place only
+  when no single branch owns the failure. Stack one level only: start a held ticket on a
+  blocker that sits on the trunk or in a group, never on a branch that is itself stacked.
+  `fleet status` then offers held work only that way, and prints the deepest stack chain.
+  (2026-12-01, one project: in the last finished run pass to merge was 67% of merged tickets'
+  time. Group PRs of up to 10 tickets failed CI 8 to 10 times before they merged, and one sat
+  red 18 hours with 18 approved drafts waiting and chains up to 4 deep behind it. Measure it
+  run against run: the trial shows on the review's trials row.)
 - **Land a run in a few bigger groups, not one per approval.** Each group costs a full CI cycle
   and a deploy, in series. Build a group when `fleet.merge_train_size` tickets are approved, or
   when nothing still building could join it within about the length of one CI cycle.
