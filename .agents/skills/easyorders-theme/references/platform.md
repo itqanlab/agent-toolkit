@@ -52,3 +52,18 @@ Measured on live stores in late 2026. "Measured" means seen on a store; anything
 - Store settings that touch the design: primary colour, font, favicon (الايقونة المصغرة), logo and SEO title/description (اعدادات ال SEO).
 - Apps worth knowing: Sitemap (free), Google Merchant (free), Google Tag Manager, pixels (Meta, TikTok, Snapchat: add the ID only, events are sent automatically), Conversion API (use it or the pixel, not both), bundles, free-shipping minimum, multi-language, "Powered by" removal ($2 a month).
 - Public API (products, orders, categories, webhooks) has no theme endpoints.
+
+## Reading a store's catalogue (no key)
+
+The storefront reads its catalogue in the browser from `https://api.easy-orders.net/api/v1`, with the store's address as the `origin` header. The same calls work from a script (`scripts/catalog.mjs`):
+
+| Call | Returns |
+|---|---|
+| `GET /categories?filter=hidden\|\|eq\|\|false&limit=100` | the category tree (`children`), with `slug`, `thumb`, `show_in_header` |
+| `GET /products?limit=50&page=N&join=variations.props` | `{data, next_page, total, totalPages}`: products with `variations[].props` (sizes, colours with their image), `description` HTML, `images` |
+| the same with `&category_id=<id>` | the products in one category; the only way to learn membership, since products carry no category list |
+| `GET /products?limit=N` without `join` | a plain array, without options |
+
+- Store settings (theme name, font, primary colour, logo, flat shipping cost, currency) are in `__NEXT_DATA__.props.pageProps.appSettings` on any page.
+- Fast calls get `429 Too Many Requests`. About one call a second with a back-off works.
+- Product photos on `files.easy-orders.net` answer 403 without a browser user agent.
