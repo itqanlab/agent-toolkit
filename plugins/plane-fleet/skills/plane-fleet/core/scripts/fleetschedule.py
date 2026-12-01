@@ -6,6 +6,12 @@
   fleet schedule status [--cwd DIR]               installed or not, paused or not, the last runs
   fleet schedule pause | resume [--cwd DIR]       skip runs without uninstalling
   fleet schedule run-once [--cwd DIR]             what the timer calls: one unattended PM run
+  fleet schedule probe [--cwd DIR]                what install's test job calls: can the timer read the fleet and the repo
+
+On macOS, install loads a one-off probe job through launchd first and refuses to install when the
+probe does not report back. 2026-12-01, one project: the timer failed 110 of 110 launches with
+"Operation not permitted" for ten days, because a launchd job may not read an external volume
+without Full Disk Access, and nothing said so. Status counts failed launches from launchd.log.
 
 run-once starts fleet.unattended.command in the repo with FLEET_UNATTENDED=1, so the
 unattended guard hook is on for that run. It does nothing when the schedule is paused, when
@@ -14,6 +20,7 @@ its heartbeat in the last fleet.unattended.attended_grace_minutes. It stops the 
 fleet.unattended.max_hours and calls fleet.alert_command when the run fails or times out.
 """
 import argparse
+import glob
 import json
 import os
 import re
@@ -26,6 +33,10 @@ from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FLEET = os.path.join(HERE, "fleet")
+# launchd starts ProgramArguments[0], and macOS checks file access against that program. Started
+# through the script's `#!/usr/bin/env bash`, the program is /usr/bin/env, so Full Disk Access
+# given to /bin/bash did not count (2026-12-01). Name the shell, so the grant the docs ask for applies.
+SHELL = "/bin/bash"
 DEFAULTS = {"max_hours": 3, "attended_grace_minutes": 30, "allow": []}
 LABEL_PREFIX = "dev.plane-fleet.unattended"
 CRON_TAG = "# plane-fleet unattended"
@@ -71,7 +82,7 @@ def label(project):
 
 def plist(project, top, minutes, log_dir):
     """A launchd agent that calls `fleet schedule run-once` in the repo every <minutes>."""
-    args = "".join(f"\n      <string>{a}</string>" for a in (FLEET, "schedule", "run-once", "--cwd", top))
+    args = "".join(f"\n      <string>{a}</string>" for a in (SHELL, FLEET, "schedule", "run-once", "--cwd", top))
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -102,12 +113,147 @@ def plist_path(project):
     return os.path.expanduser(f"~/Library/LaunchAgents/{label(project)}.plist")
 
 
+LAUNCH_FAIL_RE = re.compile(r"^(?:bash|sh|zsh|env|python3?): .*(Operation not permitted|Permission denied|No such file or directory|"
+                            r"command not found|cannot execute)")
+PROBE_WAIT_S = 20
+
+
+def on_external_volume(*paths_):
+    return [x for x in paths_ if os.path.realpath(x).startswith("/Volumes/")]
+
+
+def access_fix(ext):
+    return (f"On an external volume: {', '.join(ext)}. macOS lets a launchd job read it only with Full Disk Access: "
+            "System Settings > Privacy & Security > Full Disk Access, add /bin/bash and the python3 the fleet runs "
+            f"({sys.executable}), then run install again. Or keep the repo and the fleet on the internal disk.")
+
+
+def probe_plist(project, top, log_dir, marker):
+    args = "".join(f"\n      <string>{a}</string>" for a in (SHELL, FLEET, "schedule", "probe", "--cwd", top))
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>Label</key><string>{label(project)}.probe</string>
+    <key>ProgramArguments</key>
+    <array>{args}
+    </array>
+    <key>WorkingDirectory</key><string>{top}</string>
+    <key>RunAtLoad</key><true/>
+    <key>StandardOutPath</key><string>{os.path.join(log_dir, "probe.log")}</string>
+    <key>StandardErrorPath</key><string>{os.path.join(log_dir, "probe.log")}</string>
+    <key>EnvironmentVariables</key>
+    <dict><key>PATH</key><string>{os.environ.get("PATH", "/usr/bin:/bin")}</string>
+      <key>FLEET_PROBE_MARKER</key><string>{marker}</string></dict>
+  </dict>
+</plist>
+"""
+
+
+def probe(top):
+    """Run by the probe job under launchd: prove the fleet, the repo and its config are readable."""
+    marker = os.environ.get("FLEET_PROBE_MARKER")
+    row = {"ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "fleet": os.path.exists(FLEET),
+           "repo": os.access(top, os.R_OK) and bool(os.listdir(top))}
+    if marker:
+        with open(marker, "w") as f:
+            json.dump(row, f)
+    print(json.dumps(row))
+    return 0 if row["fleet"] and row["repo"] else 1
+
+
+def launchd_probe(project, top, p, wait_s=PROBE_WAIT_S):
+    """(ok, detail): load a one-off launchd job that runs `schedule probe`, wait for its marker."""
+    marker = os.path.join(p["dir"], "probe.json")
+    log = os.path.join(p["dir"], "probe.log")
+    for f in (marker, log):
+        if os.path.exists(f):
+            os.remove(f)
+    dest = os.path.expanduser(f"~/Library/LaunchAgents/{label(project)}.probe.plist")
+    with open(dest, "w") as f:
+        f.write(probe_plist(project, top, p["dir"], marker))
+    subprocess.run(["launchctl", "unload", dest], capture_output=True)
+    subprocess.run(["launchctl", "load", dest], capture_output=True)
+    try:
+        end = time.time() + wait_s
+        while time.time() < end and not os.path.exists(marker):
+            time.sleep(1)
+        got = None
+        if os.path.exists(marker):
+            try:
+                got = json.load(open(marker))
+            except ValueError:
+                pass
+        err = open(log).read().strip() if os.path.exists(log) else ""
+    finally:
+        subprocess.run(["launchctl", "unload", dest], capture_output=True)
+        os.remove(dest)
+    if got and got.get("fleet") and got.get("repo"):
+        return True, "launchd ran the probe and read the repo"
+    return False, (err.splitlines()[-1] if err else f"no report from the probe in {wait_s}s")
+
+
+def timer_health(home, project):
+    """What the timer really did: launches launchd could not even start, and the runs it did."""
+    p = paths(home, project)
+    log = os.path.join(p["dir"], "launchd.log")
+    fails, last = 0, None
+    try:
+        for line in open(log, errors="replace"):
+            if LAUNCH_FAIL_RE.match(line):
+                fails += 1
+                last = line.strip()
+        last_ts = datetime.fromtimestamp(os.path.getmtime(log)).strftime("%m-%d %H:%M") if fails else None
+    except OSError:
+        last_ts = None
+    runs = {}
+    try:
+        for line in open(p["runs"]):
+            try:
+                o = json.loads(line).get("outcome")
+            except ValueError:
+                continue
+            runs[o] = runs.get(o, 0) + 1
+    except OSError:
+        pass
+    return {"installed": installed(project), "paused": os.path.exists(p["paused"]), "launch_failures": fails,
+            "last_failure": last, "last_failure_at": last_ts, "runs": runs}
+
+
+def health_line(h):
+    """One line for `fleet status`, or None when no timer is installed."""
+    if not h.get("installed"):
+        return None
+    runs = h.get("runs") or {}
+    started = sum(v for k, v in runs.items() if k != "skipped")
+    parts = ["timer: installed" + (", paused" if h.get("paused") else "")]
+    parts.append(f"{started} run(s) started" + (f" ({', '.join(f'{v} {k}' for k, v in sorted(runs.items()))})" if runs else ""))
+    if h.get("launch_failures"):
+        parts.append(f"FAILED to launch {h['launch_failures']} time(s), last {h.get('last_failure_at')}: "
+                     f"{(h.get('last_failure') or '').rsplit(': ', 1)[-1]} · `fleet schedule status`")
+    return " · ".join(parts)
+
+
+def keep_old_log(p):
+    """After a launch that works, move launchd.log aside, so status counts only new failures."""
+    log = os.path.join(p["dir"], "launchd.log")
+    if os.path.exists(log) and os.path.getsize(log):
+        os.replace(log, f"{log}.before-{datetime.now().strftime('%Y%m%d-%H%M')}")
+
+
 def install(cfg, top, project, home, minutes):
     if not unattended_cfg(cfg).get("command"):
         raise SystemExit("set fleet.unattended.command first (core/references/unattended.md)")
     p = paths(home, project)
     os.makedirs(p["dir"], exist_ok=True)
     if sys.platform == "darwin":
+        ok, detail = launchd_probe(project, top, p)
+        if not ok:
+            ext = on_external_volume(FLEET, top)
+            raise SystemExit(f"not installed: launchd could not run the fleet ({detail}). "
+                             + (access_fix(ext) if ext else "Read probe.log in " + p["dir"] + "."))
+        print(f"probe: {detail}")
+        keep_old_log(p)
         dest = plist_path(project)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         subprocess.run(["launchctl", "unload", dest], capture_output=True)
@@ -233,11 +379,17 @@ def run_once(cfg, top, project, home, runner=None, now=None):
     return 0 if outcome == "done" else 1
 
 
-def status(cfg, project, home):
+def status(cfg, project, home, top=None):
     p = paths(home, project)
     u = unattended_cfg(cfg)
     print(f"schedule: {'installed' if installed(project) else 'not installed'}"
           f"{', paused' if os.path.exists(p['paused']) else ''}{', a run is going' if lock_held(p['lock']) else ''}")
+    h = timer_health(home, project)
+    if h["launch_failures"]:
+        ext = on_external_volume(FLEET, *([top] if top else [])) if sys.platform == "darwin" else []
+        print(f"FAILED to launch {h['launch_failures']} time(s), last at {h['last_failure_at']}: {h['last_failure']}")
+        print("  " + (access_fix(ext) if ext else "the job never reached run-once; read launchd.log in " + p["dir"])
+              + " Then `fleet schedule install` again: it tests the launch before it installs.")
     print(f"allowed unattended: {', '.join(u['allow']) or 'build and test only'} (never production); "
           f"max {u['max_hours']} h a run")
     try:
@@ -251,7 +403,7 @@ def status(cfg, project, home):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="fleet schedule", description=__doc__.split("\n\n")[0])
-    ap.add_argument("action", choices=["install", "remove", "status", "pause", "resume", "run-once", "heartbeat", "selftest"])
+    ap.add_argument("action", choices=["install", "remove", "status", "pause", "resume", "run-once", "heartbeat", "probe", "selftest"])
     ap.add_argument("--every", default="2h")
     ap.add_argument("--cwd")
     a = ap.parse_args(argv)
@@ -262,6 +414,8 @@ def main(argv=None):
             print(f"{'ok  ' if got == want else 'FAIL'} {name}: {got!r}" + ("" if got == want else f" (want {want!r})"))
         selftest(check)
         return 0 if ok[0] else 1
+    if a.action == "probe":
+        return probe(os.path.abspath(a.cwd or os.getcwd()))
     cfg, top, project, home = load(a.cwd)
     p = paths(home, project)
     if a.action == "install":
@@ -269,7 +423,7 @@ def main(argv=None):
     if a.action == "remove":
         return remove(project)
     if a.action == "status":
-        return status(cfg, project, home)
+        return status(cfg, project, home, top)
     if a.action in ("pause", "resume"):
         os.makedirs(p["dir"], exist_ok=True)
         if a.action == "pause":
@@ -299,6 +453,7 @@ def selftest(check):
     except SystemExit:
         check("schedule: under 15 min refused", True, True)
     x = plist("acme/web", "/repo", 120, "/tmp/x")
+    check("schedule: launchd starts /bin/bash, not the script", ("<string>/bin/bash</string>" in x), True)
     check("schedule: plist runs run-once in the repo every 2h",
           ("<integer>7200</integer>" in x, "run-once" in x, "<string>/repo</string>" in x, "dev.plane-fleet.unattended.acme-web" in x),
           (True, True, True, True))
@@ -337,6 +492,27 @@ def selftest(check):
     check("schedule: a live lock skips the run", len(calls), n + 1)
     os.remove(paths(home, "p")["lock"])
     check("schedule: no command configured skips", run_once({}, "/repo", "q", home, runner(0)), 0)
+    d = paths(home, "t")["dir"]
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "launchd.log"), "w") as f:
+        for _ in range(3):
+            f.write("shell-init: error retrieving current directory: getcwd: cannot access parent directories: Operation not permitted\n")
+            f.write("bash: /Users/x/.claude/skills/plane-fleet/core/scripts/fleet: Operation not permitted\n")
+    h = timer_health(home, "t")
+    check("schedule: each failed launch counted once", h["launch_failures"], 3)
+    check("schedule: the last failure kept", h["last_failure"].endswith("fleet: Operation not permitted"), True)
+    check("schedule: health line names the failures", (health_line({**h, "installed": True}) or "").split(" · ")[-2].endswith(
+        "FAILED to launch 3 time(s), last " + str(h["last_failure_at"]) + ": Operation not permitted"), True)
+    check("schedule: no timer, no line", health_line({**h, "installed": False}), None)
+    check("schedule: runs counted", health_line({"installed": True, "runs": {"done": 2, "skipped": 5}}),
+          "timer: installed · 2 run(s) started (2 done, 5 skipped)")
+    check("schedule: external volume found", on_external_volume("/Volumes/X/repo", "/usr/bin"), ["/Volumes/X/repo"])
+    keep_old_log(paths(home, "t"))
+    check("schedule: a working install moves the old log aside", (timer_health(home, "t")["launch_failures"],
+          len(glob.glob(os.path.join(d, "launchd.log.before-*")))), (0, 1))
+    pp = probe_plist("acme", "/repo", "/tmp/x", "/tmp/x/probe.json")
+    check("schedule: probe job runs once at load and passes the marker",
+          ("<true/>" in pp, "probe" in pp, "FLEET_PROBE_MARKER" in pp, "StartInterval" in pp), (True, True, True, False))
 
 
 if __name__ == "__main__":
