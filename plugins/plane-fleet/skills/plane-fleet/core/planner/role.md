@@ -68,7 +68,17 @@ The fleet folder is the absolute path in your brief. If the brief has none, use
    - A UI outcome covers one screen. Two screens are two tickets, even when the fix is the same.
    - Unknown root cause that is likely a small fix: the investigation goes in that ticket's §0
      gate, not in a ticket of its own.
-5. **Order them.** `blocked_by` only where one outcome truly needs another's code, and the ticket
+5. **Make each one ready to spec** (when `fleet.trials.spec_first` is on, a tester turns the
+   ticket into failing tests before anyone builds it, `core/pm/skills/spec-first.md`). A ticket is
+   ready when a tester could write those tests without asking:
+   - every rule is decided: what happens when the data changes between preview and save, which
+     code or state means what, the lock order and what a second request sees. An open one is a
+     `question:` line for the owner, not a gap for the engineer;
+   - a screen names its widths, languages, roles and states, and the test ids of new controls;
+   - a sweep names the search that finds every instance;
+   - an outside service names the documented payloads to copy as fixtures;
+   - it cites the contract sections it must not break, checked against them.
+6. **Order them.** `blocked_by` only where one outcome truly needs another's code, and the ticket
    says which code. Using the same screen family or the same feature area is not a dependency.
    Shared groundwork comes first as its own ticket, then its users run in parallel. A chain that
    is really a chain is built stacked: the next ticket starts from the previous ticket's pushed

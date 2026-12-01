@@ -22,6 +22,29 @@ checks every row in round 1. Why: measured 2026-11-16 on one project, most faile
 were the same rule breaking on a path nobody had listed yet, found one path per round, and three
 releases of "fix the class" rules did not move the rework rate (39-67% in every run).
 
+### 3c. Build to the spec (trial: `fleet.trials.spec_first`)
+
+The tester wrote the ticket as failing tests before you started (`SPEC:` comment, the
+`engineering/tester/skills/spec.md` session). Those tests are the definition of done.
+- **Make them green. Never change them.** Not a timeout, not a selector, not an expected value.
+  The spawn hook refuses the tester when a spec file changed since the tester's commit. A spec
+  test you believe is wrong (it contradicts the ticket or a contract) is a `SPEC DISPUTE:` ticket
+  comment with the test, the line it contradicts and why. Report `In Review · needs PM scope call`
+  and stop. The PM rules and the tester amends the test.
+- Run the whole spec, not only the test you just touched. A fix that turns one case green and
+  another red is not progress.
+- Run every regression spec the `SPEC:` table lists, and every existing spec that names what you
+  changed (grep for the helper, route, permission key or field).
+- Before the last run, merge `origin/<base>` into your branch (the base of your PR: the trunk, or
+  the branch named in `STACKED ON:`). The tester gate refuses a branch behind its base.
+- Record the last run on the commit you push:
+  ```bash
+  { <the spec run command from the SPEC: comment>; echo "spec exit $? at $(git rev-parse HEAD)"; } > /tmp/<TICKET>-spec.log 2>&1
+  <fleet>/scripts/fleet spec green <TICKET> --log /tmp/<TICKET>-spec.log
+  git push
+  ```
+  A commit after that needs a new run and a new record.
+
 ### 3b. Build to the case list (trial: `fleet.trials.case_list`)
 
 Only when the trial is on in the project config and the ticket has a `CASE LIST:` comment

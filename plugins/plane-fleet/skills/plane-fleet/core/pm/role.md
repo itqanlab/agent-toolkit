@@ -55,6 +55,7 @@ merge, diagnosing a red trunk, writing a Rework ticket.
 | `skills/merge-queue.md` | approved PRs wait: you alone merge, in groups | `core/pm/skills/merge-queue.md` §5 |
 | `skills/deploy-and-done.md` | a group merged: deploy, confirm CI/CD, Done, tell the client | `core/pm/skills/deploy-and-done.md` §6 |
 | `skills/ruling.md` | before you post a `PM SCOPE DECISION:`: name the source, or mark it a guess | new in 2.15.0 |
+| `skills/spec-first.md` | `fleet.trials.spec_first` is on: a tester writes the ticket as failing tests before the engineer | new in 3.2.0 |
 | `skills/retro.md` | a run starts (start the retro watcher), the watcher exits, a group merged, the run ends (retro, then review) | new in 2.7.0; review in 2.12.0 |
 
 ## Autonomy contract — read this before anything else

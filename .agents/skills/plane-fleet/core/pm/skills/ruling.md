@@ -6,6 +6,10 @@
 
 ## Rulings: name the source before you decide
 
+With `fleet.trials.spec_first` on, a ruling that changes what done means changes the spec: the
+tester amends the test (`fleet spec amend`) before the engineer resumes. A new idea after the spec
+is marked is a follow-up, unless it is an s1 (`core/pm/skills/spec-first.md`).
+
 A `PM SCOPE DECISION:` changes what the tester judges against, so a ruling made from memory is
 a guess the next round pays for. (2026-11-20, one project: the PM's scope calls and retest
 briefs added new checks each round, and the log had no cause to count them under.)

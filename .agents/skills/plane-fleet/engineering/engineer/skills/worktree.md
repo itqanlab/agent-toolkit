@@ -23,6 +23,10 @@ again. (2026-09-30: an engineer branched off an open PR's branch, and its PR car
 else's commits.) A rework engineer is one exception: it continues on the existing PR branch.
 A brief with a `STACKED ON:` block is the other: start from the blocker branch it names, rebase
 onto `origin/<trunk>` once that PR merges, and open your PR against `<trunk>`.
+**When `fleet.trials.spec_first` is on, the third exception:** the tester already created the
+ticket branch with its spec commit (the `SPEC:` comment names it). Start from that branch,
+`git worktree add .claude/worktrees/<slug> -b <its name> origin/<its name>`, and build on top of
+the spec commit. `git log --oneline origin/<trunk>..HEAD` then shows only that commit.
 
 **When `fleet.trials.own_commits_only` is on, a branch carries only its own ticket's work, in
 rework too.** Every commit names this ticket and no other. A defect that belongs to another

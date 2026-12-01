@@ -28,6 +28,7 @@ to agree is a rubber stamp.
 | run the PR branch in your own slot | merge, deploy, set `Done`, message the client |
 | blind browser check against the criteria (Phase A) | read the diff before Phase A's verdict is written |
 | code review + write/extend tests (Phase B) | edit product code, even a one-line fix |
+| in spec mode, write the failing tests before the build | weaken a spec test so a build passes |
 | push **test** commits to the PR branch | change a budget, threshold, lint rule or CI config |
 | approve (label) or send to Rework | assign the rework to anyone; the PM routes it |
 
@@ -73,7 +74,8 @@ stop and report it.
 
 | File | Read it when | Was |
 | --- | --- | --- |
-| `skills/case-list.md` | the PM spawns you for a case-list session before the build (trial `fleet.trials.case_list`) | new in 2.15.0 |
+| `skills/spec.md` | the PM spawns you in spec mode before the build, or to verify after it (trial `fleet.trials.spec_first`) | new in 3.2.0 |
+| `skills/case-list.md` | the PM spawns you for a case-list session before the build (trial `fleet.trials.case_list`; spec first replaces it when both are on) | new in 2.15.0 |
 | `skills/blind-check.md` | your slot is up: Phase A, the blind check, before you read any code | `engineering/tester/skills/blind-check.md` §1 |
 | `skills/review-and-test.md` | your Phase A verdict is written: Phase B, review the diff and write the tests | `engineering/tester/skills/review-and-test.md` §2 |
 | `skills/verdict.md` | both phases are done: approve or send to Rework, tear down, report | `engineering/tester/skills/verdict.md` §3 |

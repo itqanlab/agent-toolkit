@@ -63,6 +63,9 @@ drops one by hand, `fleet held list` shows them.
 With `fleet.trials.small_groups` on, status offers a stack only on a blocker that sits on the
 trunk or in a group, never on a branch that is itself stacked (`core/pm/skills/merge-queue.md`).
 
+**With `fleet.trials.spec_first` on, a ticket is picked for a build only when its spec is marked**
+(`fleet spec show <T>`), and spec sessions run ahead of the builds (`core/pm/skills/spec-first.md`).
+
 **One rule: a held-work line is answered in the same turn.** Either spawn the ticket stacked on
 the named branch (`core/pm/skills/spawn.md`, stacked brief), or log why not:
 `fleet log add --role pm --ticket PROJ-12 --executor claude --model <yours> --outcome decision

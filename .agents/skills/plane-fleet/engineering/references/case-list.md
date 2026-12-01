@@ -1,6 +1,8 @@
 # Case list: the definition of done for one ticket (trial: `fleet.trials.case_list`)
 
-Only when the trial is on in the project config. Read by the PM, the tester's `case-list`
+Only when the trial is on in the project config. When `fleet.trials.spec_first` is on too, the
+spec replaces this list: the cases are written as failing tests before the build
+(`engineering/tester/skills/spec.md`), and §3 and §4 below still apply. Read by the PM, the tester's `case-list`
 skill, the engineer's build skill and the tester's blind check. §4 applies only when
 `fleet.trials.closed_retest` is on too.
 
