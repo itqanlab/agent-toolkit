@@ -24,6 +24,10 @@ allows one more with `fleet rounds allow`. The allowance is used only when the s
 Switch file: rework-cap-off. 2026-11: the cap was text in the PM skill and one ticket still had
 10 rework sessions, so the tool enforces it. An unreadable log or config never blocks a spawn.
 
+Size ceiling (3.1): when fleet.size.enforce is on, a first tester spawn for a ticket whose open PR
+is over the ceiling (fleetsize.py) is refused until the ticket is split or the owner allows it with
+`fleet size allow`. A retest is never gated. Switch file: size-gate-off.
+
 Every error inside the hook allows the spawn: a broken gate must not stop the fleet.
 
 Switch files in PLANE_FLEET_HOME: pacer-off / pacer-off-claude (no gate), pace-off /
@@ -99,6 +103,19 @@ def rework_state(role, tool_input):
         return None  # unreadable log or config: never block on it
 
 
+def size_state(role, tool_input):
+    """The size state when this first tester spawn would test a PR over the ceiling, else None."""
+    if role != "team-tester":
+        return None
+    try:
+        sys.path[:0] = LANES_DIRS
+        import fleetsize  # noqa
+        text = tool_input.get("prompt") if isinstance(tool_input.get("prompt"), str) else json.dumps(tool_input)
+        return fleetsize.gate(os.getcwd(), text)
+    except Exception:
+        return None  # no gh, no PR, unreadable config: never block on it
+
+
 def main():
     try:
         event = json.load(sys.stdin)
@@ -119,6 +136,14 @@ def main():
                 {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "role": role, "decision": "rework-cap",
                  "ticket": cap.get("ticket"), "rounds": cap.get("rounds"), "cap": cap.get("cap")})
             print(fleetctl.rework_refusal(cap), file=sys.stderr)
+            return 2
+        size = size_state(role, tool_input)
+        if size:
+            import fleetsize  # noqa (loaded by size_state)
+            log(os.environ.get("USAGE_PACER_LOG") or os.path.join(STATE_HOME, "pacer-log.jsonl"),
+                {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "role": role, "decision": "size-ceiling",
+                 "ticket": size.get("ticket"), "pr": size.get("pr"), "why": size.get("why")})
+            print(fleetsize.refusal(size), file=sys.stderr)
             return 2
         code = gates(role)
         if code == 0 and cap and cap.get("needs_allowance"):

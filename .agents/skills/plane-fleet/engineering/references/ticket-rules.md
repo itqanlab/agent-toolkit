@@ -58,6 +58,12 @@ The cap stays: at most 2 new tickets per session, and the PM triages every one.
 | Mechanical work (table migration, deletion, rename) | up to about 20 | up to about 2000 |
 | Hard ceiling, split before claiming | more than 20 | more than 2000 |
 
+Files and lines are code only: tests, docs, lock files, snapshots and generated files are
+counted apart. `fleet size <PR>` measures a PR this way and `fleet status` flags an open ticket
+PR past the ceiling (`fleet.size` in the config). 2026-12-01, one project, 92 tested tickets
+counted this way: over the ceiling 58% came back for rework at $39 mean, under it 21% at $15,
+under 300 code lines 7%.
+
 - **One ticket is one feature area**, so one engineer can hold all of it and one tester can
   check all of it in one pass.
 - **Sweeps and cross-cutting changes are sliced one feature folder per ticket, at most about

@@ -54,7 +54,13 @@ The fleet folder is the absolute path in your brief. If the brief has none, use
 4. **Shape them.**
    - Under the floor (~150 lines): fold into a sibling outcome in the same area or a batch.
    - Same screen or component, same kind of fix: one ticket.
-   - Over the ceiling (20 files or 2000 lines): split by outcome, never by layer.
+   - Over the ceiling (20 code files or 2000 code lines, tests and docs apart; `fleet.size` can
+     change it): split by outcome, never by layer. Measure comparable merged PRs the same way
+     with `fleet size <PR>`. (2026-12-01, one project, 92 tested tickets counted this way: over
+     the ceiling 58% came back for rework at $39 mean, under it 21% at $15, under 300 code
+     lines 7%.)
+   - A built PR the PM sends back as over the ceiling: the PR keeps the first outcome, and each
+     other outcome becomes a ticket stacked on that PR's branch, with the files it takes out.
    - When `fleet.trials.money_ceiling` is on: an outcome that changes a money, stock or state
      rule splits at 1000 lines, by outcome. (Measured 2026-11-16 on one project: PRs over 1500
      changed lines held 61% of failed test rounds and 17% of them took 2+ rounds, against 2% under

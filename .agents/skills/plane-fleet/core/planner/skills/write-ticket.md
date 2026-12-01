@@ -148,7 +148,8 @@ source's `ignore` list.
 §2:
 - **Target:** one feature area, up to about 10 files and 500 changed lines.
 - **Mechanical work** (table migration, deletion, rename): up to about 20 files.
-- **Over 20 files or 2000 lines:** split it before filing.
+- **Over 20 code files or 2000 code lines** (tests and docs apart, as `fleet size` counts):
+  split it before filing.
 - **Sweeps:** one feature folder per ticket, at most about 15 files.
 - **Floor:** under about 150 lines doesn't get a ticket of its own. Add it to a sibling ticket
   in the same area, or to a batch ticket (all small CI/gate edits together, all small e2e

@@ -266,8 +266,8 @@ comment, never its description. A tester's non-blocking notes are yours to place
 way: ride along with a rework, add to a sweep, or drop with a reason.
 
 **Check the size at pick time** (`engineering/references/ticket-rules.md` §2), from `triage` paths and the ticket's files:
-- **Past the hard ceiling** (more than 20 files or 2000 lines) and not mechanical: don't
-  claim it. Have the planner's `write-ticket` skill split it first.
+- **Past the hard ceiling** (more than 20 code files or 2000 code lines, tests apart) and not
+  mechanical: don't claim it. Have the planner's `write-ticket` skill split it first.
 - **Under the floor** (about 50 lines or less): batch it with its siblings into one claim
   before spawning. Exceptions are urgent tickets and anything that unblocks trunk.
 
