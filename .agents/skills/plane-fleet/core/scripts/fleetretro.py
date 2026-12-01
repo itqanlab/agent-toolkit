@@ -736,7 +736,9 @@ def load(fleetctl, cwd, project=None, claude_dir=None, since_iso=None, prs=True)
     return {"reg": reg, "cfg": cfg, "project": project, "main_repo": main_repo, "identifier": identifier,
             "prices": reg.get("prices") or {}, "mains": mains, "agents": agents, "rows": rows, "raw": raw,
             "proj_rows": [r for r in rows if not project or r.get("project") == project],
-            "lane_rows": fleetcost.lane_sessions(rows, project), "prs": prs, "merge_error": err,
+            "lane_rows": fleetcost.all_lanes(rows, project, main_repo, identifier, os.path.join(fleetctl.STATE_HOME, "cost-cache"),
+                                             since_iso, None, cost_cfg.get("codex_inline", True) is not False),
+            "prs": prs, "merge_error": err,
             "codex_cfg": fleetctl.budget_cfg(reg, "codex")}
 
 
