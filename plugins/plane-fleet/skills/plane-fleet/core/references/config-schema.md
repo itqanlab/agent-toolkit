@@ -180,7 +180,9 @@ by key; lists and plain values replace.
     },
     "slot_scratch_prefix": "/tmp/proj-slot-",  // OPTIONAL. Scratch dir is <prefix><slot>; default /tmp/<plane.identifier lowercased>-slot-
     "cost": {                            // OPTIONAL, for `fleet cost`
-      "claude_project_dirs": ["-old-path-to-repo"]   // extra Claude Code project folders (names or globs), for a repo that moved
+      "claude_project_dirs": ["-old-path-to-repo"],  // extra Claude Code project folders (names or globs), for a repo that moved
+      "codex_inline": true               // count Codex runs started inside sessions (`codex review`, `codex exec`)
+                                         // from ~/.codex/sessions, as executor codex-inline; false leaves them out
     },
     "retro": {                           // OPTIONAL, for `fleet retro`. Every number has a default; set only what differs
       "tool_calls_per_session": 300,     // one engineer or tester session (the soft cap)
@@ -206,6 +208,17 @@ by key; lists and plain values replace.
       "compare_runs": 5,                 // runs shown side by side, and the runs the last one is judged against
       "change_pct": 10                   // a metric that moved more than this against their median is called better or worse
     },
+    "pm": {                              // OPTIONAL, `fleet pm`
+      "autocompact": "150k"              // the PM session's auto-compact window; `fleet status` warns above it
+    },
+    "size": {                            // OPTIONAL, `fleet size` and the size gate (fleetsize.py). Defaults shown
+      "ceiling_lines": 2000,             // code lines (tests, docs, lock files, snapshots counted apart)
+      "ceiling_files": 20,               // code files
+      "enforce": false,                  // true: the spawn hook refuses a first tester for an over-ceiling PR
+                                         // until `fleet size allow`; false: `fleet status` only warns
+      "test_globs": [],                  // more paths counted as tests, fnmatch globs
+      "ignore_globs": []                 // more paths not counted at all, e.g. "**/i18n/*.json"
+    },
     "trials": {                          // OPTIONAL. Pipeline changes on trial, all off by default. Turn one on
                                          // between runs, never mid-run; `fleet review` records which were on
       "path_map": false,                 // money/stock/state tickets: the engineer posts a PATH MAP before code,
@@ -216,8 +229,10 @@ by key; lists and plain values replace.
                                          // approval waiting; 0 = off (PM merge-queue.md)
       "case_list": false,                // a tester writes the numbered CASE LIST before the build; it is the
                                          // definition of done (engineering/references/case-list.md)
-      "closed_retest": false             // a retest runs only the failed cases and the list's regression row;
+      "closed_retest": false,            // a retest runs only the failed cases and the list's regression row;
                                          // new findings are graded s1/s2/s3 (case-list.md §3, §4)
+      "small_groups": 0                  // N > 0: a merge group holds at most N tickets, a red group drops the
+                                         // failing branch first, and work stacks one level only (merge-queue.md)
     },
     "slot_recipe": {                     // exact per-repo commands, <placeholders> from the slot
       "prereq": [], "free_check": [], "env": [], "up": [], "down": []
