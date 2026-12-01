@@ -319,6 +319,34 @@ def attended_recently(path, grace_min, now=None):
         return False
 
 
+def claude_sessions_in(top):
+    """PIDs of claude processes whose working folder is the repo or inside it. An attended PM is
+    one; so is the owner working in the repo by hand. Either way the timer must not start a PM.
+    (2026-12-01, one project: the attended PM never ran `fleet schedule heartbeat`, so the
+    heartbeat check alone would have started a second PM next to it.)"""
+    top = os.path.realpath(top)
+    try:
+        pids = subprocess.run(["pgrep", "-x", "claude"], capture_output=True, text=True, timeout=10).stdout.split()
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    out = []
+    for pid in pids:
+        cwd = None
+        try:
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            try:
+                r = subprocess.run(["lsof", "-a", "-p", pid, "-d", "cwd", "-Fn"], capture_output=True, text=True, timeout=10)
+                cwd = next((l[1:] for l in r.stdout.splitlines() if l.startswith("n")), None)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        if cwd:
+            c = os.path.realpath(cwd)
+            if c == top or c.startswith(top + os.sep):
+                out.append(int(pid))
+    return out
+
+
 def record(p, row):
     os.makedirs(p["dir"], exist_ok=True)
     with open(p["runs"], "a") as f:
@@ -331,7 +359,7 @@ def alert(cfg, text):
         subprocess.run(cmd, shell=True, env={**os.environ, "FLEET_ALERT": text}, timeout=60)
 
 
-def run_once(cfg, top, project, home, runner=None, now=None):
+def run_once(cfg, top, project, home, runner=None, now=None, sessions=None):
     u = unattended_cfg(cfg)
     p = paths(home, project)
     os.makedirs(p["dir"], exist_ok=True)
@@ -345,6 +373,8 @@ def run_once(cfg, top, project, home, runner=None, now=None):
         skip = "another unattended run is still going"
     elif attended_recently(p["heartbeat"], float(u["attended_grace_minutes"]), now):
         skip = "an attended PM session is running"
+    elif (open_ := (sessions or claude_sessions_in)(top)):
+        skip = f"a claude session is open in the repo (pid {', '.join(map(str, open_))})"
     if skip:
         record(p, {"ts": ts, "outcome": "skipped", "why": skip})
         print(f"skipped: {skip}")
@@ -469,29 +499,34 @@ def selftest(check):
         def wait(self, timeout=None): return self.code
     def runner(code):
         return lambda: (calls.append(code), Proc(code))[1]
-    check("schedule: a clean run is done", run_once(cfg, "/repo", "p", home, runner(0)), 0)
+    none = lambda top: []
+    check("schedule: a clean run is done", run_once(cfg, "/repo", "p", home, runner(0), sessions=none), 0)
     rows = [json.loads(l) for l in open(paths(home, "p")["runs"])]
     check("schedule: the run is recorded and the lock released", (rows[-1]["outcome"], os.path.exists(paths(home, "p")["lock"])), ("done", False))
-    check("schedule: a failed run returns 1", run_once(cfg, "/repo", "p", home, runner(2)), 1)
+    check("schedule: a failed run returns 1", run_once(cfg, "/repo", "p", home, runner(2), sessions=none), 1)
     open(paths(home, "p")["paused"], "w").close()
     n = len(calls)
-    run_once(cfg, "/repo", "p", home, runner(0))
+    run_once(cfg, "/repo", "p", home, runner(0), sessions=none)
     check("schedule: paused skips without starting", len(calls), n)
     os.remove(paths(home, "p")["paused"])
     hb = paths(home, "p")["heartbeat"]
     os.makedirs(os.path.dirname(hb), exist_ok=True)
     open(hb, "w").close()
-    run_once(cfg, "/repo", "p", home, runner(0))
+    run_once(cfg, "/repo", "p", home, runner(0), sessions=none)
     check("schedule: an attended PM heartbeat skips the run", len(calls), n)
     os.utime(hb, (time.time() - 3600, time.time() - 3600))
-    run_once(cfg, "/repo", "p", home, runner(0))
+    run_once(cfg, "/repo", "p", home, runner(0), sessions=none)
     check("schedule: an old heartbeat does not", len(calls), n + 1)
     with open(paths(home, "p")["lock"], "w") as f:
         json.dump({"pid": os.getpid()}, f)
-    run_once(cfg, "/repo", "p", home, runner(0))
+    run_once(cfg, "/repo", "p", home, runner(0), sessions=none)
     check("schedule: a live lock skips the run", len(calls), n + 1)
     os.remove(paths(home, "p")["lock"])
-    check("schedule: no command configured skips", run_once({}, "/repo", "q", home, runner(0)), 0)
+    n2 = len(calls)
+    run_once(cfg, "/repo", "p", home, runner(0), sessions=lambda top: [4242])
+    check("schedule: a claude session open in the repo skips the run", (len(calls), json.loads(open(paths(home, "p")["runs"]).readlines()[-1])["why"]),
+          (n2, "a claude session is open in the repo (pid 4242)"))
+    check("schedule: no command configured skips", run_once({}, "/repo", "q", home, runner(0), sessions=none), 0)
     d = paths(home, "t")["dir"]
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "launchd.log"), "w") as f:

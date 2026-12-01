@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [3.1.1] - 2026-12-01
+
+### Fixed
+
+- An unattended run skips while any `claude` process has its working folder in the repo. Before,
+  it skipped only on a recent PM heartbeat, and on one project the attended PM had never written
+  one, so resuming the timer would have started a second PM next to it.
+
 ## [3.1.0] - 2026-12-01
 
 On one project, tickets over the planner's size ceiling came back for rework 58% of the time and
