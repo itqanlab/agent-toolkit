@@ -82,4 +82,7 @@ The normal role holds, with these changes:
   everything in a state the next run or an attended session can pick up, and write the resume
   note before the end.
 - **Heartbeat:** an attended PM runs `fleet schedule heartbeat` at each loop, so a scheduled run
-  doesn't start beside it. Inside an unattended run the command does nothing.
+  doesn't start beside it. Inside an unattended run the command does nothing. The timer does not
+  rely on it alone: `run-once` also skips while any `claude` process has its working folder in
+  the repo, whether a PM or the owner working by hand. (2026-12-01, one project: the attended PM
+  had never written a heartbeat, so a resumed timer would have started a second PM beside it.)
