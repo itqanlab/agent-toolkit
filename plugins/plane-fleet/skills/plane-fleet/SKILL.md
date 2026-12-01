@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Needs git, the GitHub CLI (gh) signed in, python3 and node 18 or newer, and a Plane MCP server named plane (see README.md). Optional: other coding CLIs for non-default executors. Network access to Plane and GitHub."
 metadata:
   author: itqanlab
-  version: 3.1.1
+  version: 3.2.0
   category: devops
   short: "Run a Plane board with sections of agent roles"
   starter: "fleet run: work the board until the queue is empty"
@@ -79,6 +79,7 @@ In the `engineering` section's references folder:
 scripts/fleet config --cwd <repo>          # the project config, merged
 scripts/fleet status                       # machine gate, budget, slots, lanes, held work, open PRs, trunk CI
 scripts/fleet pm                           # start the PM with the auto-compact limit set (--resume <id> to continue one)
+scripts/fleet spec check PROJ-12            # tests first: may a tester start on this ticket's build? exit 3 = no
 scripts/fleet size 212                     # a ticket PR's code lines and files against the size ceiling; exit 3 = over
 scripts/fleet held set PROJ-12 --blocked-by PROJ-11   # a ticket skipped for its blockers; status says when to stack it
 scripts/fleet resources                    # memory, swap, CPU and disk on any OS, the biggest processes, the fixes

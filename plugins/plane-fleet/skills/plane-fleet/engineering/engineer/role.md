@@ -150,6 +150,9 @@ modes that produce confident wrong answers:
    - anything left out of scope, and the ticket ids you filed for it
    - for every review finding you fixed, the sibling sites you checked (the search you ran
      and what it found), per `engineering/engineer/skills/open-pr.md` §3b
+   - **`spec: <n>/<n> green at <sha>`**, when `fleet.trials.spec_first` is on: the spec run you
+     recorded with `fleet spec green`, the regression specs you ran, and the base you merged in
+     (`engineering/engineer/skills/build.md` §3c). No `cases` line is needed then.
    - **`cases: <n>/<m> pass`**, only when `fleet.trials.case_list` is on: each `CASE LIST:`
      number with pass or fail from a real run, and the command or step that showed it
      (`engineering/engineer/skills/build.md` §3b)
@@ -187,6 +190,9 @@ modes that produce confident wrong answers:
 ---
 
 ## 7) Blockers — stop loudly, never silently
+
+A spec test that contradicts the ticket or a contract is not a blocker you work around: post
+`SPEC DISPUTE:` and report `needs PM scope call` (`engineering/engineer/skills/build.md` §3c).
 
 A genuine blocker is: requirements that contradict each other or the code; a change that would
 destroy data or break a live customer flow; a dependency that is not `Done`; a migration you

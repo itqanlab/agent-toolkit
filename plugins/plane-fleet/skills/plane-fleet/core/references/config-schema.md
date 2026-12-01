@@ -231,8 +231,12 @@ by key; lists and plain values replace.
                                          // definition of done (engineering/references/case-list.md)
       "closed_retest": false,            // a retest runs only the failed cases and the list's regression row;
                                          // new findings are graded s1/s2/s3 (case-list.md §3, §4)
-      "small_groups": 0                  // N > 0: a merge group holds at most N tickets, a red group drops the
+      "small_groups": 0,                 // N > 0: a merge group holds at most N tickets, a red group drops the
                                          // failing branch first, and work stacks one level only (merge-queue.md)
+      "spec_first": false,               // a tester writes the ticket as failing tests before the build; the hook
+                                         // gates the first engineer and the verify tester (pm/skills/spec-first.md)
+      "warm_rework": false               // a rework resumes the engineer that built the ticket (SendMessage)
+                                         // instead of a fresh one, when it ended within about an hour
     },
     "slot_recipe": {                     // exact per-repo commands, <placeholders> from the slot
       "prereq": [], "free_check": [], "env": [], "up": [], "down": []

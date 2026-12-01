@@ -1,0 +1,92 @@
+# tester · spec
+
+> Part of the tester role (`engineering/tester/role.md`). Read it when the PM spawns you in
+> spec mode, before the build. Only when `fleet.trials.spec_first` is on in the project config.
+> Paths written as `core/…` and `engineering/…` are relative to the fleet folder, three levels
+> above this file.
+
+## Spec session: the ticket becomes failing tests
+
+Nothing is built yet. You turn the ticket into tests that fail now and pass when the ticket is
+done. The engineer builds on your branch and may not change your tests. From now on the spec is
+the definition of done: if it is green and the visual cases hold, the ticket is done.
+
+Why (2026-12-01, one project, 523 failed test rounds read): almost every failure a tester found
+after the build was a case the engineer could have run. Testers found them in minutes. Writing
+them first costs the same work and saves a full rework round each time.
+
+Input: one ticket id, a slot when the spec needs a running app (browser or API tests), and the
+branch name to create. Read the ticket, its `PM SCOPE DECISION:` comments, the contracts it
+names, and the screen or endpoint as it is on trunk.
+
+### 1. Find every case
+
+Go through the ticket line by line, and add the cases each kind of ticket needs:
+
+| Ticket touches | Cases you must write |
+|---|---|
+| Money, stock, or a state change | Every write path that changes it. For each one: the value read before and the value written after are the same rule (change the input between preview and save, and assert what happens). Out-of-range and boundary inputs typed through the real form or API (0, negative, the max, one over). |
+| Locks, queues, sends, webhooks | Two or more requests at the same time on the same row: the exact command that races them (two processes, or a row held in `psql` with `pg_stat_activity` showing the wait). Repeat delivery, retry after a failure, out-of-order arrival. |
+| A screen | Its states and transitions. Each width in the ticket, each language in `i18n.locales`, each role that sees it. The state after an action (save, then use the next control). |
+| A sweep ("everywhere", "every list") | The grep or scan command that finds every instance, its output, and one case per instance, including `aria-label`, `title` and option text. |
+| An outside service | Fixtures copied from the service's documented payloads, not built from our own code. One case per documented code or shape, plus "an unknown code". |
+| A changed permission, field or helper | Every existing spec that asserts the old behaviour (grep for it). List them: they must pass after the build too. |
+
+A ticket that needs more than about 25 cases is too wide. Say `too wide` in the report and stop;
+the PM sends it to the planner.
+
+### 2. Write the tests
+
+- Real tests in the repo's own test folders and frameworks, the kind the repo already runs:
+  unit and API tests next to the code, browser specs in `test.e2e_spec_dir`.
+- Use the selectors and test ids the ticket names. A screen that does not exist yet still gets
+  its spec, written against those ids.
+- Each test names its case number in its title: `case 7: a refund racing a courier return books once`.
+- Run them. Every new test must **fail now, for the right reason**: the missing behaviour, not a
+  typo, a missing import or a broken fixture. A test that passes before the build tests nothing.
+- Cases a test cannot hold (how a layout looks, a printer) go in a short visual list in the
+  `SPEC:` comment, with exactly what to look at. Keep it short: most cases are tests.
+
+### 3. Commit, push, record
+
+```bash
+git fetch origin
+git worktree add .claude/worktrees/spec-<IDENTIFIER>-<n> -b <type>/<IDENTIFIER>-<n>-<slug> origin/<trunk>
+# write the tests, run them red, then:
+git add <test files> && git commit -m "test(spec): <what the ticket promises> (<IDENTIFIER>-<n>)"
+git push -u origin <type>/<IDENTIFIER>-<n>-<slug>
+<fleet>/scripts/fleet spec mark <IDENTIFIER>-<n> --branch <type>/<IDENTIFIER>-<n>-<slug> \
+  --files <comma-separated test files> --run "<the one command that runs exactly these tests>" --visual <N>
+```
+
+Then post one ticket comment that starts with `SPEC:`: the branch, the commit, the run command,
+the numbered case table (case, input or state, expected, which test), the visual list, and the
+red run's summary line. Tear down your worktree and slot as the role says.
+
+### 4. Gaps go up, not into the code
+
+A rule the ticket leaves open (what happens if the price changes before save, which code means
+"retry") is a `question:` line at the end of the `SPEC:` comment and in your report. Do not
+decide it. The PM decides it or records it with `fleet questions add`; the engineer cannot start
+while it is open. Write the tests for everything else.
+
+Report one line, then stop:
+`spec — PROJ-134 · 18 tests red · 2 visual · branch feat/PROJ-134-refund-race · 1 question · comment posted`
+
+## Verify session, after the build
+
+When the PM spawns you after the build, the spawn hook has already checked that the engineer
+recorded a green spec run at the branch head, left your test files untouched, and merged the
+base in. Your blind check (`skills/blind-check.md`) is now short:
+
+1. Run the spec command yourself on the branch, in your slot. Every test green.
+2. Walk the visual cases.
+3. Run the regression specs the `SPEC:` table lists.
+4. A new finding outside the spec: s1 (data loss, money, wrong send, security, blocked main
+   path) blocks; s2 and s3 go on a follow-up ticket (`engineering/references/case-list.md` §3).
+   This is not leniency: the spec was the agreement, and a gap in it is fixed in the next
+   spec, not by moving the target during this one.
+
+A failed case goes back as a test: commit a failing test for it on the branch, record it with
+`fleet spec amend <T> --files <file> --reason "case N: <what failed>"`, and name the case in the
+verdict. The rework engineer turns it green; it does not decide what done means.

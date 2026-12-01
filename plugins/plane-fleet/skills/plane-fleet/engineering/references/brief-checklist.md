@@ -1,5 +1,11 @@
 # Brief checklist — defect classes that keep coming back
 
+**When `fleet.trials.spec_first` is on, this list goes to the spec tester, not the engineer.**
+The tester reads the items that apply and writes each as a failing test (or a visual case) in the
+spec (`engineering/tester/skills/spec.md`). The engineer brief carries no `CHECKLIST:` block: the
+spec is the whole definition of done. (2026-12-01, one project: with this list in engineer briefs
+rework stayed at 35-52%; agents read a check as advice, and a red test as done-or-not.)
+
 Each item below is a kind of defect that sent tickets back to rework more than once. The PM
 copies the items that apply to a ticket into its engineer brief, under `CHECKLIST:`, numbered as
 here. The engineer checks each one before the handoff and names in the handoff which ones it

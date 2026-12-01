@@ -83,6 +83,8 @@ registry or a project override names a lane, start it with `fleet --role tester`
   ports), and the slot stays taken until verify-clean passes. Run it again before you reuse a
   slot. (2026-11-20, one project: an engineer reported a slot clean that was not.)
 - `APPROVED` → ticket is `Approved`, PR labelled. Queue it for `core/pm/skills/merge-queue.md` §5. Free the slot.
+- With `fleet.trials.spec_first` on, a rework follows `core/pm/skills/spec-first.md` ("After a failed
+  verify"): the failed cases come back as amended spec tests, and the brief is "turn it green".
 - `REWORK` → ticket is `Rework`. You route it: it goes back through `core/pm/skills/pick.md` §2 like any pick, at its
   priority, to a **fresh engineer** on the same branch. Free the slot. A ticket sent to Rework
   twice → say so in the pick announcement and escalate the engineer to `opus`.

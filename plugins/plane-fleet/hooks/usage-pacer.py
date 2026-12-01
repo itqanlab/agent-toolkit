@@ -28,6 +28,11 @@ Size ceiling (3.1): when fleet.size.enforce is on, a first tester spawn for a ti
 is over the ceiling (fleetsize.py) is refused until the ticket is split or the owner allows it with
 `fleet size allow`. A retest is never gated. Switch file: size-gate-off.
 
+Spec first (3.2): when fleet.trials.spec_first is on, a ticket's first engineer needs the
+tester's spec mark and no open owner question, and a tester after the build needs a green spec
+run at the branch head, the spec files untouched and the branch current with its base
+(fleetspec.py). Switch file: spec-gate-off.
+
 Every error inside the hook allows the spawn: a broken gate must not stop the fleet.
 
 Switch files in PLANE_FLEET_HOME: pacer-off / pacer-off-claude (no gate), pace-off /
@@ -116,6 +121,20 @@ def size_state(role, tool_input):
         return None  # no gh, no PR, unreadable config: never block on it
 
 
+def spec_state(role, tool_input):
+    """Tests first (fleetspec.py): the refusal for this engineer or tester spawn, else None."""
+    if role not in ("team-engineer", "team-tester"):
+        return None
+    try:
+        sys.path[:0] = LANES_DIRS
+        import fleetspec  # noqa
+        text = tool_input.get("prompt") if isinstance(tool_input.get("prompt"), str) else json.dumps(tool_input)
+        st = fleetspec.engineer_gate(os.getcwd(), text) if role == "team-engineer" else fleetspec.tester_gate(os.getcwd(), text)
+        return (st, "engineer" if role == "team-engineer" else "tester") if st else None
+    except Exception:
+        return None  # an unreadable config or git error never blocks a spawn
+
+
 def main():
     try:
         event = json.load(sys.stdin)
@@ -136,6 +155,14 @@ def main():
                 {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "role": role, "decision": "rework-cap",
                  "ticket": cap.get("ticket"), "rounds": cap.get("rounds"), "cap": cap.get("cap")})
             print(fleetctl.rework_refusal(cap), file=sys.stderr)
+            return 2
+        spec = spec_state(role, tool_input)
+        if spec:
+            import fleetspec  # noqa (loaded by spec_state)
+            log(os.environ.get("USAGE_PACER_LOG") or os.path.join(STATE_HOME, "pacer-log.jsonl"),
+                {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "role": role, "decision": "spec-first",
+                 "ticket": spec[0].get("ticket"), "why": spec[0].get("why")})
+            print(fleetspec.refusal(*spec), file=sys.stderr)
             return 2
         size = size_state(role, tool_input)
         if size:

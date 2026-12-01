@@ -4,6 +4,41 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [3.2.0] - 2026-12-01
+
+523 failed test rounds and 57 ticket threads on one project: first tests failed 35-52% of the
+time, some tickets took 4 to 11 rounds, and real work was 18% of a ticket's time. Almost every
+failure was a case the engineer could have run, and the tester found it in minutes, after the
+build. Briefs had grown to 26 checklist items and rework did not move. This release moves the
+tester's work before the build: done is a set of failing tests, and the spawn hook keeps the order.
+
+### Added
+
+- Trial `fleet.trials.spec_first`. A tester in spec mode (`engineering/tester/skills/spec.md`)
+  turns the ticket into failing tests on the ticket branch, with the cases each kind of ticket
+  needs: every write path and a change between read and write for money and state; the racing
+  command for locks and sends; widths, languages, roles and states for a screen; every instance
+  for a sweep; documented payloads for an outside service. The engineer builds on that branch to
+  green and never edits the tests. The PM's order is in `core/pm/skills/spec-first.md`.
+- `fleet spec mark | amend | waive | green | check | show`, with the state kept locally (Plane is
+  MCP only).
+- Spawn hook gates under the trial: a ticket's first engineer needs the spec mark and no open
+  owner question; a tester after the build needs a green spec run recorded at the branch head,
+  the spec files unchanged since the tester's commit, and the branch current with its base.
+  Tickets already in flight are not gated. Switch file: `spec-gate-off`.
+- Trial `fleet.trials.warm_rework`: a rework resumes the engineer that built the ticket instead
+  of a fresh one.
+
+### Changed
+
+- Under spec first, the engineer's code review is one pass on its own diff. A finding blocks only
+  when the diff introduces it or it breaks a spec case; the rest are follow-ups.
+- Under spec first, a ticket is frozen once its spec is marked: a new idea is a follow-up unless
+  it is an s1, and a ruling that changes done is a spec amendment first.
+- The planner makes each ticket ready to spec: rules decided, widths and test ids named, the sweep
+  search, the payloads to copy, the contracts checked.
+- The brief checklist goes to the spec tester under the trial, not into engineer briefs.
+
 ## [3.1.1] - 2026-12-01
 
 ### Fixed

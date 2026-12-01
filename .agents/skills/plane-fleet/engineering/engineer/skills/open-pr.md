@@ -74,6 +74,12 @@
    - **Read each pass through `<fleet>/scripts/fleet findings <file>`**, never the whole file.
      It prints one count line and the findings; the file holds every file the reviewer read.
      Exit 4 means the review did not finish, which is not a clean pass.
+   - **When `fleet.trials.spec_first` is on: one pass, on your own diff.** A P1 or P2 blocks only
+     when your diff introduces it or it breaks a spec case. Fix those, run the spec again, and
+     push. Anything else the review finds is a follow-up (`engineering/engineer/skills/follow-ups.md`),
+     named in the handoff, never another loop. (2026-11-22, one project: HLMNA-1519 took seven
+     engineer rounds and HLMNA-1575 six, each pass of an open-ended review finding something new
+     outside the ticket.) The rest of this list applies when the trial is off.
    - **Every P1 and every P2: fix it, commit, and run both reviews again.** Repeat until one
      full pass of each reports no P1 and no P2. Report how many passes it took.
    - **Soft cap: 2 passes, or `fleet.session_soft_cap` tool calls in the session (default
