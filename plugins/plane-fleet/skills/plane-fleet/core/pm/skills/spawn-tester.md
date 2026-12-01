@@ -20,6 +20,11 @@ that one line of the handoff:
   saying it must be fixed, and send it back.
 - the handoff shows no pass count for the brief's focused prompt, or a P2 left open without
   your sign-off → back to the engineer. No tester yet.
+- the handoff says `OVER SIZE`, or `fleet size <PR>` exits 3 → do not spawn the tester. Send
+  the ticket to the planner to split by outcome (the PR keeps the first outcome, the rest become
+  tickets stacked on it), or put it to the owner as a question. Only the owner's yes goes to
+  test as it is: `fleet size allow <T> --reason "<the owner's words>"`. With `fleet.size.enforce`
+  on, the spawn hook refuses a first tester for such a PR anyway; a retest is never gated.
 - otherwise, spawn the tester.
 
 **Run the focused review yourself, before the tester starts.** On every PR of kind

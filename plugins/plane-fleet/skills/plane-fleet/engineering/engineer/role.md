@@ -60,8 +60,8 @@ handing off catches most of what used to bounce back from test.
 
 Tickets are sized for one session (`engineering/references/ticket-rules.md` §2 "Shape"). Finish the whole
 outcome the ticket describes: schema, server, client and the tests that prove it. Do not leave
-part of it for a follow-up ticket unless it would push the PR past the ceiling (20 files or
-2000 lines). If it would, stop and report with numbers before you write code.
+part of it for a follow-up ticket unless it would push the PR past the ceiling (20 code files or
+2000 code lines, tests apart; `fleet size` measures it). If it would, stop and report with numbers before you write code.
 
 ### Budget
 

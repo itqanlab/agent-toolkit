@@ -54,6 +54,7 @@ METRICS = [
     ("pm_share", "PM share of spend", "pct", -1, None),
     ("lane_failures", "lane failures", "n", -1, None),
     ("unknown_cost_sessions", "sessions with no usage", "n", -1, None),
+    ("untested_merged", "merged with no tester session", "n", -1, None),
 ]
 
 
@@ -230,7 +231,8 @@ def timelines(tickets, rows, project, alive):
         if not ws:
             continue
         first, merged = ws[0]["start"], x.get("merged")
-        y = {"ticket": t, "first": first, "merged": None, "cost": x.get("cost") or 0}
+        y = {"ticket": t, "first": first, "merged": None, "cost": x.get("cost") or 0,
+             "tested": bool(passes.get(t) or fails.get(t)) or any(s.get("role") in ("tester", "retest") for s in x.get("sessions") or [])}
         if merged and merged > first:
             iv, active = sorted((s["start"], min(s.get("end") or s["start"], merged)) for s in ws if s["start"] < merged), 0.0
             end = None
@@ -282,6 +284,8 @@ def scorecard(d, tl, alive, t0, t1, n_rows, rows, project, versions, decisions_p
     blocked = [r for r in sess if r.get("outcome") == "blocked"]
     cr = d["codex"]["pts_per_hour"]
     no_usage = sum((s.get("lanes_no_usage") or {}).values())
+    # a ticket no tester saw has zero rounds by construction: it is not a first-pass success
+    tested = [x for x in merged if x.get("tested", True)]
     st = [x["stages"] for x in merged if x.get("stages")]
     stages_h = {k: sum(y[k] for y in st) for k in STAGES} if st else None
     return {
@@ -308,8 +312,9 @@ def scorecard(d, tl, alive, t0, t1, n_rows, rows, project, versions, decisions_p
         "pm_share": s["pm_share"],
         "lane_failures": max(len(d["lanes"]["failed"]), d["lanes"]["log_failed"]),
         "stages_h": stages_h,
-        "by_rework": rework_groups(merged),
-        "rework_rate_merged": (sum(1 for x in merged if x["rounds"]) / n) if n else None,
+        "by_rework": rework_groups(tested),
+        "rework_rate_merged": (sum(1 for x in tested if x["rounds"]) / len(tested)) if tested else None,
+        "untested_merged": n - len(tested),
         "mix": dict(sorted(mix.items(), key=lambda kv: -kv[1])),
         "blocked": len(blocked), "blocked_no_reason": sum(1 for r in blocked if not r.get("reason")),
         "defects": dict(collections.Counter(r.get("defect") or "not logged" for r in sess

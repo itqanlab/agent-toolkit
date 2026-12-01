@@ -67,6 +67,12 @@ def epoch(s):
     return fleetcost.epoch(s)
 
 
+def is_group_branch(branch):
+    """A merge group or release branch (fleetsize.py holds the one definition)."""
+    import fleetsize
+    return fleetsize.is_group_branch(branch)
+
+
 def iso(t):
     return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if t else None
 
@@ -298,7 +304,7 @@ def merge_split(rows, cost, prs, questions, project, waits):
     group: until the group PR that merged it was opened; ci: from then to the merge; owner: the
     part of either with an owner question open on the ticket or its PRs. A part is None when
     its data is not there (no group PR found, no questions file)."""
-    groups = [p for p in prs or [] if str(p.get("headRefName") or "").startswith(("release/", "group/"))
+    groups = [p for p in prs or [] if is_group_branch(p.get("headRefName"))
               and epoch(p.get("mergedAt")) and epoch(p.get("createdAt"))]
     out = {}
     for t in waits:
@@ -730,7 +736,9 @@ def load(fleetctl, cwd, project=None, claude_dir=None, since_iso=None, prs=True)
     return {"reg": reg, "cfg": cfg, "project": project, "main_repo": main_repo, "identifier": identifier,
             "prices": reg.get("prices") or {}, "mains": mains, "agents": agents, "rows": rows, "raw": raw,
             "proj_rows": [r for r in rows if not project or r.get("project") == project],
-            "lane_rows": fleetcost.lane_sessions(rows, project), "prs": prs, "merge_error": err,
+            "lane_rows": fleetcost.all_lanes(rows, project, main_repo, identifier, os.path.join(fleetctl.STATE_HOME, "cost-cache"),
+                                             since_iso, None, cost_cfg.get("codex_inline", True) is not False),
+            "prs": prs, "merge_error": err,
             "codex_cfg": fleetctl.budget_cfg(reg, "codex")}
 
 

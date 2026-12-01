@@ -1359,6 +1359,10 @@ def selftest():
         selftest_300(check)
         import fleetschedule
         fleetschedule.selftest(check)
+        import fleetsize
+        fleetsize.selftest(check)
+        import fleetpm
+        fleetpm.selftest(check)
         guard = os.path.join(FLEET_ROOT, "..", "..", "hooks", "unattended-guard.py")
         if os.path.exists(guard):
             g = subprocess.run([sys.executable, guard, "--selftest"], capture_output=True, text=True)

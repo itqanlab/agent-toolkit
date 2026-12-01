@@ -60,6 +60,9 @@ There is no line while a blocker has no pushed branch, no slot is free, or the m
 or critical. Status drops a record once the ticket has its own PR; `fleet held clear PROJ-12`
 drops one by hand, `fleet held list` shows them.
 
+With `fleet.trials.small_groups` on, status offers a stack only on a blocker that sits on the
+trunk or in a group, never on a branch that is itself stacked (`core/pm/skills/merge-queue.md`).
+
 **One rule: a held-work line is answered in the same turn.** Either spawn the ticket stacked on
 the named branch (`core/pm/skills/spawn.md`, stacked brief), or log why not:
 `fleet log add --role pm --ticket PROJ-12 --executor claude --model <yours> --outcome decision

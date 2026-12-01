@@ -63,6 +63,8 @@ def check_state(c):
     con = (c.get("conclusion") or "").upper()
     if con in ("SUCCESS", "NEUTRAL"):
         return "pass"
+    if con == "NOT_STARTED":
+        return "not started"
     if con == "SKIPPED":
         return "skipped"
     return "fail"
@@ -90,7 +92,56 @@ def required_ran(rollup, names):
 
 
 def is_group_pr(p):
-    return str(p.get("branch") or p.get("headRefName") or "").startswith(("release/", "group/"))
+    import fleetsize
+    return fleetsize.is_group_branch(p.get("branch") or p.get("headRefName"))
+
+
+NOT_STARTED_RE = re.compile(r"job was not started|payments have failed|spending limit", re.I)
+SHORT_FAIL_S = 15
+
+
+def job_id(c):
+    m = re.search(r"/job/(\d+)", str(c.get("detailsUrl") or ""))
+    return m.group(1) if m else None
+
+
+def short_fail(c):
+    """A failed check run that took seconds: the shape of a job GitHub refused to start."""
+    if c.get("__typename") != "CheckRun" or (c.get("conclusion") or "").upper() != "FAILURE":
+        return False
+    a, b = epoch(c.get("startedAt")), epoch(c.get("completedAt"))
+    return a is not None and b is not None and 0 <= b - a <= SHORT_FAIL_S and bool(job_id(c))
+
+
+def not_started_names(raw, repo, annotations=None):
+    """{check name: GitHub's reason} for checks GitHub never started (billing, spending limit).
+    The rollup says only FAILURE, so the newest short failure of each name is read once through
+    its annotations. One API call per check name, only for names that failed in seconds."""
+    newest = {}
+    for p in raw or []:
+        for c in p.get("statusCheckRollup") or []:
+            if short_fail(c):
+                n = c.get("name") or "?"
+                if n not in newest or (c.get("completedAt") or "") > (newest[n].get("completedAt") or ""):
+                    newest[n] = c
+    out = {}
+    for n, c in newest.items():
+        if annotations:
+            msgs = annotations(job_id(c))
+        else:
+            got, err = sh(["gh", "api", f"repos/{{owner}}/{{repo}}/check-runs/{job_id(c)}/annotations",
+                           "--jq", ".[].message"], cwd=repo)
+            msgs = got or ""
+        if NOT_STARTED_RE.search(msgs or ""):
+            out[n] = (msgs or "").strip().splitlines()[0].split(". ")[0].rstrip(".")[:160] + "."
+    return out
+
+
+def mark_not_started(raw, names):
+    for p in raw or []:
+        for c in p.get("statusCheckRollup") or []:
+            if (c.get("name") or "?") in names and short_fail(c):
+                c["conclusion"] = "NOT_STARTED"
 
 
 def summarize_checks(rollup, required=()):
@@ -104,8 +155,9 @@ def summarize_checks(rollup, required=()):
     req = None
     if required:
         sts = [latest.get(j, (None, "missing"))[1] for j in required]
-        req = "red" if "fail" in sts else "running" if "running" in sts else "missing" if "missing" in sts else "green"
-    text = " ".join(f"{counts[k]} {k}" for k in ("pass", "running", "fail", "skipped") if counts.get(k)) or "no checks"
+        req = ("red" if "fail" in sts else "running" if "running" in sts
+               else "missing" if ("missing" in sts or "not started" in sts) else "green")
+    text = " ".join(f"{counts[k]} {k}" for k in ("pass", "running", "fail", "skipped", "not started") if counts.get(k)) or "no checks"
     if fails:
         text += " (" + ", ".join(fails[:3]) + (" …" if len(fails) > 3 else "") + ")"
     return text, req or "n/a"
@@ -187,23 +239,75 @@ def lanes_view(state_home, repo, now=None):
 # ---------------------------------------------------------------- PRs, CI, worktrees
 def prs_view(repo, cfg, ident_re):
     out, err = sh(["gh", "pr", "list", "--state", "open", "--limit", "100", "--json",
-                   "number,title,headRefName,baseRefName,isDraft,labels,mergeable,statusCheckRollup,updatedAt"], cwd=repo)
+                   "number,title,headRefName,baseRefName,isDraft,labels,mergeable,statusCheckRollup,updatedAt,createdAt,files"], cwd=repo)
     if err:
         return None, err
     required = (cfg.get("ci") or {}).get("required_jobs") or ()
+    import fleetsize
+    scfg = fleetsize.size_cfg(cfg)
     rows = []
-    for p in json.loads(out):
+    raw = json.loads(out)
+    not_started = not_started_names(raw, repo)
+    mark_not_started(raw, not_started)
+    for p in raw:
         text, req = summarize_checks(p.get("statusCheckRollup"), required)
         tickets = sorted(set(ident_re.findall((p.get("headRefName") or "") + " " + (p.get("title") or ""))))
         labels = [l.get("name") for l in p.get("labels") or []]
         row = {"number": p["number"], "tickets": tickets, "branch": p.get("headRefName"), "base": p.get("baseRefName"),
                "draft": p.get("isDraft"), "labels": labels, "mergeable": p.get("mergeable"), "checks": text,
-               "required": req, "updated": p.get("updatedAt")}
+               "required": req, "updated": p.get("updatedAt"), "created": p.get("createdAt")}
+        if tickets and not is_group_pr(row) and p.get("files") is not None:
+            row["size"] = pr_size(p["files"], scfg)
         must = [str(x) for x in ((cfg.get("group") or {}).get("must_run") or [])]
         if must and is_group_pr(row):
             row["must_run"] = required_ran(p.get("statusCheckRollup"), must)
         rows.append(row)
+    if rows and not_started:
+        rows[0]["_not_started"] = not_started
     return rows, None
+
+
+def pr_size(files, scfg):
+    """A ticket PR against the size ceiling (fleetsize.py). gh lists at most 100 files a PR, so a
+    PR at 100 is a floor, already far over any file ceiling."""
+    import fleetsize
+    m = fleetsize.measure([{"path": f.get("path"), "additions": f.get("additions"), "deletions": f.get("deletions")}
+                           for f in files], scfg)
+    over, why = fleetsize.verdict(m, scfg)
+    return {"code_lines": m["code_lines"], "code_files": m["code_files"], "over": over, "why": why,
+            "truncated": len(files) >= 100}
+
+
+def size_flag(p, allowed=()):
+    z = p.get("size") or {}
+    if not z.get("over"):
+        return None
+    ok = any(t in allowed for t in p.get("tickets") or [])
+    return ("OVER SIZE " + z["why"] + (" (at least: gh lists 100 files)" if z.get("truncated") else "")
+            + (" (owner allowed)" if ok else ": split via the planner, or `fleet size allow`"))
+
+
+def pm_context_line(cfg):
+    try:
+        import fleetpm
+        return fleetpm.check(cfg)
+    except Exception:
+        return None
+
+
+def timer_line(home, project):
+    try:
+        import fleetschedule
+        return fleetschedule.health_line(fleetschedule.timer_health(home, project))
+    except Exception:
+        return None
+
+
+def size_allowed(fleetctl, project):
+    try:
+        return {a.get("ticket") for a in fleetctl.read_jsonl(fleetctl.state_file("size-allow", project))}
+    except Exception:
+        return set()
 
 
 def trunk_ci(repo, trunk):
@@ -268,12 +372,42 @@ def free_slot_count(slots):
     return sum(1 for p in slots if p.endswith(" free") and not p.startswith("shared"))
 
 
-def held_work(held, prs, free_slots, gate, running=()):
+def stack_chains(prs, trunk):
+    """Open ticket PRs stacked on another open ticket PR's branch, as chains from the bottom.
+    [[#bottom, ..., #top], ...], deepest first. A PR on the trunk or a group branch is depth 0."""
+    heads = {p.get("branch"): p for p in prs or [] if p.get("tickets") and not is_group_pr(p)}
+    below = {p["number"]: heads[p.get("base")]["number"] for p in heads.values()
+             if p.get("base") != trunk and p.get("base") in heads}
+    chains = []
+    for top in set(below) - set(below.values()):
+        c, n = [top], top
+        while n in below and below[n] not in c:
+            n = below[n]
+            c.append(n)
+        chains.append(c[::-1])
+    return sorted(chains, key=lambda c: (-len(c), c))
+
+
+def stack_lines(chains, one_level):
+    if not chains:
+        return []
+    deep = [c for c in chains if len(c) > 2]
+    n = len({x for c in chains for x in c[1:]})
+    line = f"stacks: {n} PR(s) stacked on a ticket branch, deepest chain {len(chains[0]) - 1}: " + " → ".join(f"#{x}" for x in chains[0])
+    if deep:
+        line += (f" · {len(deep)} chain(s) past one level: a red or late parent holds every PR above it"
+                 + (" (small_groups trial: stack one level only)" if one_level else ""))
+    return [line]
+
+
+def held_work(held, prs, free_slots, gate, running=(), trunk=None, one_level=False):
     """The held tickets that could start now, stacked on their blockers' pushed branches.
 
     A ticket qualifies when every blocker has an open PR (draft, approved, or named in a group
     PR), at least one slot is free and the machine admits a heavy spawn (ok, or tight with room).
-    A ticket that already has its own PR or a running lane is not held any more."""
+    A ticket that already has its own PR or a running lane is not held any more. With one_level
+    (the small_groups trial) a blocker whose own PR is stacked on another ticket branch is not
+    offered: the ticket waits until that blocker sits on the trunk or in a group."""
     import fleetres
     if not held or free_slots < 1 or not fleetres.admit(gate, True):
         return []
@@ -290,10 +424,13 @@ def held_work(held, prs, free_slots, gate, running=()):
         found = []
         for b in blockers:
             ps = by.get(b) or []
-            own = [p for p in ps if not str(p.get("branch") or "").startswith("release/")]
-            group = [p for p in ps if str(p.get("branch") or "").startswith("release/")]
+            own = [p for p in ps if not is_group_pr(p)]
+            group = [p for p in ps if is_group_pr(p)]
             pick = (own or group or [None])[0]
             if not pick:
+                break
+            if one_level and own and trunk and pick.get("base") not in (None, trunk) \
+                    and not is_group_pr({"branch": pick.get("base")}):
                 break
             found.append({"ticket": b, "pr": pick["number"], "branch": pick["branch"],
                           "group": group[0]["number"] if group and own else None,
@@ -341,7 +478,7 @@ def record_seen(path, items, free_slots, now=None):
 
 def prune_held(held, prs):
     """Drop held tickets that now have a PR of their own: they were started."""
-    started = {t for p in prs or [] if not str(p.get("branch") or "").startswith("release/") for t in p.get("tickets") or []}
+    started = {t for p in prs or [] if not is_group_pr(p) for t in p.get("tickets") or []}
     return {t: v for t, v in held.items() if t not in started}
 
 
@@ -442,6 +579,34 @@ def rounds_of(fleetctl, rows, ticket):
     return _failed_rounds(rows, ticket)
 
 
+UNLOGGED_MIN_S = 4 * 3600      # past fleetres.OPEN_SPAWN_S a spawn row stops counting as running
+UNLOGGED_MAX_S = 48 * 3600
+
+
+def unlogged_spawns(rows, now=None):
+    """Spawn rows 4 to 48 hours old with no result row for the same agent (or ticket and role):
+    sessions that ended with nothing logged. The review cannot judge their tickets, and the
+    machine gate counted them as running for four hours. (2026-12-01, one project: 11 of 25
+    tickets in a run had no result row.)"""
+    now = now or time.time()
+    res = [r for r in rows if r.get("outcome") and r.get("outcome") != "spawn"]
+    out = []
+    for r in rows:
+        if r.get("outcome") != "spawn" or r.get("role") not in ("engineer", "tester"):
+            continue
+        t = epoch(r.get("ts"))
+        if t is None or not (UNLOGGED_MIN_S <= now - t <= UNLOGGED_MAX_S):
+            continue
+        if r.get("agent_id"):
+            done = any(x.get("agent_id") == r["agent_id"] and (epoch(x.get("ts")) or 0) >= t for x in res)
+        else:
+            done = any(x.get("ticket") == r.get("ticket") and x.get("role") == r.get("role") and (epoch(x.get("ts")) or 0) >= t
+                       for x in res)
+        if not done:
+            out.append({"ticket": r.get("ticket"), "role": r.get("role"), "agent_id": r.get("agent_id"), "ts": r.get("ts")})
+    return out
+
+
 def rounds_cap(cfg):
     v = (cfg.get("fleet") or {}).get("test_rounds_max", 2)
     return v if isinstance(v, int) and not isinstance(v, bool) else 2
@@ -477,7 +642,8 @@ def collect(fleetctl, cwd):
                 pass
         held = kept
     free = free_slot_count(slots)
-    held_items = held_work(held, prs, free, gate, running) if prs is not None else []
+    one_level = bool(((cfg.get("fleet") or {}).get("trials") or {}).get("small_groups"))
+    held_items = held_work(held, prs, free, gate, running, trunk, one_level) if prs is not None else []
     record_seen(seen_path, held_items, free)
     rows = []
     try:
@@ -495,6 +661,8 @@ def collect(fleetctl, cwd):
     project = reg.get("_project")
     return {"held_work": held_items, "held_recorded": len(held),
             "machine": machine, "rounds_cap": cap, "dirty_slots": dirty,
+            "size_allowed": sorted(size_allowed(fleetctl, project)),
+            "stacks": stack_chains(prs, trunk), "one_level": one_level, "pm_context": pm_context_line(cfg), "unlogged": unlogged_spawns(rows), "timer": timer_line(fleetctl.STATE_HOME, project),
             "queue": queue_open(fleetctl.STATE_HOME, project), "questions": questions_open(fleetctl.STATE_HOME, project),
             "project": reg.get("_project"), "repo": repo, "trunk": trunk, "budget": fleetctl.budget_line(reg),
             "slots": slots, "lanes_running": running, "lanes_ended": ended,
@@ -513,11 +681,15 @@ def render(s):
     for q in qs[:8]:
         L.append(f"  {q.get('id', '?')} {q.get('ticket') or '-'}" + (f" PR #{q['pr']}" if q.get("pr") else "")
                  + f" · {ago(epoch(q.get('ts')), now)} · {str(q.get('text') or '')[:90]}")
+    if s.get("pm_context"):
+        L.append(s["pm_context"])
     L.append(f"machine: {m['summary']}")
     L += [f"  {r}" for r in m["reasons"] if not r.startswith("tight")]
     L += [f"  hog pid {h['pid']} {h['name']} {h['mem_gb']} GB: {h.get('what', '?')}, fix: {h.get('fix', 'find its owner')}"
           for h in m["hogs"] if not h["fleet"] and h.get("safe")]
     L += [f"  warning: {w}" for w in m["warnings"]]
+    if s.get("timer"):
+        L.append(s["timer"])
     L += [f"budget: {s['budget']}", "slots: " + (" · ".join(s["slots"]) or "none configured")]
     L += held_lines(s.get("held_work"), free_slot_count(s["slots"]))
     for slot, left in s.get("dirty_slots") or []:
@@ -527,6 +699,11 @@ def render(s):
         L.append(f"queued spawns ({len(qu)}): " + " | ".join(
             f"{x.get('id', '?')} {x.get('ticket')} {x.get('role') or ''} slot {x.get('slot') or '?'} · {ago(epoch(x.get('ts')), now)}"
             for x in qu[:6]) + " · `fleet queue next` when the gate opens")
+    ul = s.get("unlogged") or []
+    if ul:
+        L.append(f"sessions with no result row ({len(ul)}): " + " | ".join(
+            f"{u['ticket']} {u['role']} {u.get('agent_id') or '-'} · {ago(epoch(u['ts']), now)}" for u in ul[:6])
+                 + " · log each with `fleet log add ... --outcome <result>`, or `--outcome blocked --reason` if it died")
     L.append(f"lanes running ({len(s['lanes_running'])}): " + (" | ".join(s["lanes_running"]) or "none"))
     if s["lanes_ended"]:
         L.append("lanes ended (6h): " + " | ".join(s["lanes_ended"]))
@@ -536,6 +713,10 @@ def render(s):
         prs = s["prs"]
         ready = [p for p in prs if p["required"] == "green" and "qa-approved" in p["labels"]]
         L.append(f"open PRs ({len(prs)}; approved with required checks green: {len(ready)}):")
+        ns = (prs[0].get("_not_started") if prs else None) or {}
+        if ns:
+            L.append(f"  GITHUB DID NOT START {', '.join(sorted(ns))}: {next(iter(ns.values()))} "
+                     "Not a code failure: the owner fixes billing or the spending limit. Do not rerun or override it as a test failure.")
         loud = [p for p in prs if ready_ticket_pr(p, s["trunk"])]
         if loud:
             # measured 2026-11-16, one project: ticket PRs out of draft used about 3,600 runner minutes in 18 days
@@ -554,11 +735,17 @@ def render(s):
                 if n:
                     flags.append(f"{t} {n} failed round{'s' if n != 1 else ''}"
                                  + (f" AT CAP {cap}: owner decides (fleet rounds allow)" if cap and n >= cap else ""))
+            sz = size_flag(p, s.get("size_allowed") or ())
+            if sz:
+                flags.append(sz)
+            if is_group_pr(p) and p.get("created"):
+                flags.append(f"open {ago(epoch(p['created']), now)}")
             if p.get("must_run"):
                 ran, tot, miss = p["must_run"]
                 flags.append(f"required ran: {ran} of {tot}" + (f" ({', '.join(miss[:4])})" if miss else ""))
             L.append(f"  #{p['number']} {','.join(p['tickets']) or p['branch'][:30]:<12} required {p['required']:<9} "
                      f"{p['checks'][:60]:<62}{' '.join(flags)}" + (f"  [{', '.join(p['labels'])}]" if p["labels"] else ""))
+        L += [f"  {x}" for x in stack_lines(s.get("stacks"), s.get("one_level"))]
     if s["trunk_error"]:
         L.append(f"trunk {s['trunk']}: gh failed: {s['trunk_error']}")
     elif s["trunk_runs"]:
@@ -579,7 +766,7 @@ def run(fleetctl, args):
 # ---------------------------------------------------------------- selftest
 def ready_ticket_pr(p, trunk):
     """A ticket PR out of draft runs the full CI on every push. Only group and release PRs should."""
-    return (not p.get("draft") and bool(p.get("tickets")) and not str(p.get("branch") or "").startswith("release/")
+    return (not p.get("draft") and bool(p.get("tickets")) and not is_group_pr(p)
             and p.get("base") == trunk)
 
 
@@ -661,3 +848,55 @@ def selftest(check):
     check("status: no files, nothing open", (queue_open(d, "none"), questions_open(d, "none")), ([], []))
     import shutil
     shutil.rmtree(d, ignore_errors=True)
+    ch = [{"number": 1, "tickets": ["P-1"], "branch": "feat/P-1", "base": "develop"},
+          {"number": 2, "tickets": ["P-2"], "branch": "feat/P-2", "base": "feat/P-1"},
+          {"number": 3, "tickets": ["P-3"], "branch": "feat/P-3", "base": "feat/P-2"},
+          {"number": 4, "tickets": ["P-4"], "branch": "feat/P-4", "base": "kernel/group-2026-11-30-9"},
+          {"number": 5, "tickets": [], "branch": "kernel/group-2026-11-30-9", "base": "develop"},
+          {"number": 6, "tickets": ["P-6"], "branch": "feat/P-6", "base": "feat/P-1"}]
+    check("stacks: chains from the bottom, deepest first", stack_chains(ch, "develop"), [[1, 2, 3], [1, 6]])
+    check("stacks: a PR on a group branch is not stacked", any(4 in c for c in stack_chains(ch, "develop")), False)
+    check("stacks: the line names the deepest chain and the warning",
+          stack_lines(stack_chains(ch, "develop"), False)[0],
+          "stacks: 3 PR(s) stacked on a ticket branch, deepest chain 2: #1 → #2 → #3 · 1 chain(s) past one level: "
+          "a red or late parent holds every PR above it")
+    check("stacks: nothing stacked prints nothing", stack_lines(stack_chains(ch[:1], "develop"), False), [])
+    check("status: a kernel group branch is a group PR", is_group_pr({"branch": "kernel/group-2026-11-30-9"}), True)
+    hd = {"P-9": {"blocked_by": ["P-2"]}, "P-8": {"blocked_by": ["P-1"]}}
+    check("held: one level offers a stack on a trunk-based blocker only",
+          sorted(x["ticket"] for x in held_work(hd, ch, 1, ok_gate, (), "develop", one_level=True)), ["P-8"])
+    check("held: without the trial both are offered",
+          sorted(x["ticket"] for x in held_work(hd, ch, 1, ok_gate, (), "develop")), ["P-8", "P-9"])
+    ns_run = {"__typename": "CheckRun", "name": "title", "status": "COMPLETED", "conclusion": "FAILURE",
+              "startedAt": "2026-11-30T17:01:37Z", "completedAt": "2026-11-30T17:01:39Z",
+              "detailsUrl": "https://github.com/o/r/actions/runs/1/job/42"}
+    real = {**ns_run, "name": "unit", "completedAt": "2026-11-30T17:09:39Z", "detailsUrl": ".../job/43"}
+    raw = [{"statusCheckRollup": [dict(ns_run), dict(real)]}]
+    asked = []
+    names = not_started_names(raw, None, annotations=lambda j: (asked.append(j),
+                               "The job was not started because recent account payments have failed")[1])
+    check("not started: a short failure with GitHub's billing message", (sorted(names), asked), (["title"], ["42"]))
+    mark_not_started(raw, names)
+    check("not started: it is not counted as a failure", summarize_checks(raw[0]["statusCheckRollup"], ["title"]),
+          ("1 fail 1 not started (unit)", "missing"))
+    check("not started: a real short failure stays a failure",
+          not_started_names([{"statusCheckRollup": [dict(ns_run)]}], None, annotations=lambda j: "Process completed with exit code 1."), {})
+    nowt = epoch("2026-12-01T12:00:00Z")
+    sp = lambda ts, **k: {"outcome": "spawn", "role": "engineer", "ticket": "P-1", "ts": ts, **k}
+    ur = [sp("2026-12-01T06:00:00Z", agent_id="a1"), sp("2026-12-01T05:00:00Z", agent_id="a2"),
+          {"outcome": "pr_opened", "agent_id": "a2", "ts": "2026-12-01T07:00:00Z"},
+          sp("2026-12-01T11:00:00Z", agent_id="a3"), sp("2026-11-28T00:00:00Z", agent_id="a4"),
+          sp("2026-12-01T06:00:00Z", role="pm", agent_id="a5")]
+    check("unlogged: an old spawn with no result row", [u["agent_id"] for u in unlogged_spawns(ur, nowt)], ["a1"])
+    import fleetsize
+    scfg = fleetsize.size_cfg({})
+    big = pr_size([{"path": f"src/f{i}.ts", "additions": 120, "deletions": 0} for i in range(18)]
+                  + [{"path": "src/f.spec.ts", "additions": 3000, "deletions": 0}], scfg)
+    check("status: an over-size ticket PR is flagged", size_flag({"tickets": ["P-1"], "size": big}),
+          "OVER SIZE 2,160 code lines > 2,000: split via the planner, or `fleet size allow`")
+    check("status: an owner allowance shows", size_flag({"tickets": ["P-1"], "size": big}, {"P-1"}),
+          "OVER SIZE 2,160 code lines > 2,000 (owner allowed)")
+    small = pr_size([{"path": "src/a.ts", "additions": 40, "deletions": 2}], scfg)
+    check("status: an under-size PR has no flag", size_flag({"tickets": ["P-2"], "size": small}), None)
+    cut = pr_size([{"path": f"src/f{i}.ts", "additions": 1, "deletions": 0} for i in range(100)], scfg)
+    check("status: 100 listed files is a floor", size_flag({"tickets": ["P-3"], "size": cut}).startswith("OVER SIZE 100 code files > 20 (at least"), True)

@@ -14,7 +14,7 @@ times from GitHub, and prices it all with the registry's `prices` block.
 Standard library only. Python 3.9. Never prints secrets: it reads usage numbers, tool names,
 the first lines of a brief, and agent descriptions.
 """
-import datetime, glob, hashlib, json, os, re, subprocess, sys
+import datetime, glob, hashlib, json, os, re, subprocess, sys, time
 
 CACHE_VERSION = 2
 REWRITE_GAP_S = 300          # the default prompt cache lives 5 minutes
@@ -36,6 +36,12 @@ def parse_ts(s):
     except ValueError:
         return None
     return d if d.tzinfo else d.astimezone()
+
+
+def is_group_branch(branch):
+    """A merge group or release branch (fleetsize.py holds the one definition)."""
+    import fleetsize
+    return fleetsize.is_group_branch(branch)
 
 
 def epoch(s):
@@ -456,6 +462,127 @@ def lane_sessions(rows, project):
     return out
 
 
+# ---------------------------------------------------------------- Codex inside sessions
+CODEX_CACHE_V = 1
+
+
+def codex_home():
+    return os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+
+
+def summarize_codex(path):
+    """One Codex session file: where it ran, what started it, when, and usage per model as
+    [uncached input, cached input, output]."""
+    s = {"v": CODEX_CACHE_V, "cwd": None, "source": None, "start": None, "end": None, "by_model": {}}
+    model = None
+    try:
+        f = open(path, errors="replace")
+    except OSError:
+        return s
+    with f:
+        for line in f:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            t, p = r.get("type"), r.get("payload") or {}
+            ts = r.get("timestamp")
+            if ts:
+                s["start"] = s["start"] or ts
+                s["end"] = ts
+            if t == "session_meta":
+                s["cwd"] = p.get("cwd")
+                src = p.get("source")
+                s["source"] = "review" if isinstance(src, dict) and src.get("subagent") == "review" else str(src or "?")
+            elif t == "turn_context" and p.get("model"):
+                model = p["model"]
+            elif t == "token_usage_record":
+                u = p.get("usage") or {}
+                inp, cached = u.get("input_tokens") or 0, u.get("cached_input_tokens") or 0
+                m = s["by_model"].setdefault(model or "?", [0, 0, 0])
+                m[0] += max(0, inp - cached)
+                m[1] += cached
+                m[2] += u.get("output_tokens") or 0
+    return s
+
+
+def codex_inline(repo_root, identifier, cache_dir, lanes=(), t0=None, t1=None, home=None):
+    """Codex runs started from inside Claude sessions (an engineer's `codex review`, a tester's
+    `codex exec`), as lane-like entries with executor codex-inline. Measured 2026-12-01 on one
+    project: 2,825 such runs since 11-16, about $1,200 at API list prices, none of it in the
+    cost before. A run that sits inside a logged Codex lane of the same ticket is that lane's own
+    work and is left out, so nothing is counted twice."""
+    root = os.path.join(home or codex_home(), "sessions")
+    if not os.path.isdir(root) or not repo_root:
+        return []
+    repo_root = os.path.realpath(repo_root)
+    tre = ticket_re(identifier)
+    cdir = os.path.join(cache_dir, "codex")
+    lo = (t0 or 0) - 86400
+    hi = (t1 or time.time()) + 86400
+    out = []
+    for day_dir in sorted(glob.glob(os.path.join(root, "[0-9][0-9][0-9][0-9]", "[0-9][0-9]", "[0-9][0-9]"))):
+        try:
+            d = datetime.datetime.strptime("/".join(day_dir.split(os.sep)[-3:]), "%Y/%m/%d").replace(tzinfo=datetime.timezone.utc).timestamp()
+        except ValueError:
+            continue
+        if d + 86400 < lo or d > hi:
+            continue
+        for path in glob.glob(os.path.join(day_dir, "*.jsonl")):
+            s = cached_codex(path, cdir)
+            cwd = os.path.realpath(s.get("cwd") or "/nonexistent")
+            if not (cwd == repo_root or cwd.startswith(repo_root + os.sep)):
+                continue
+            start, end = epoch(s.get("start")), epoch(s.get("end"))
+            if start is None:
+                continue
+            m = tre.search(cwd[len(repo_root):].upper())
+            ticket = m.group(0) if m else None
+            if any(l.get("executor") == "codex" and l.get("ticket") == ticket and l.get("start") and l.get("end")
+                   and l["start"] - 60 <= start <= l["end"] + 60 for l in lanes):
+                continue
+            for model, (unc, cached, outp) in s["by_model"].items():
+                out.append({"ticket": ticket, "role": "codex", "executor": "codex-inline", "model": model,
+                            "start": start, "end": end, "outcome": s.get("source"),
+                            "usage": [unc, 0, 0, cached, outp], "tokens": unc + cached + outp})
+    return out
+
+
+def cached_codex(path, cdir):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return {"by_model": {}}
+    key = [st.st_size, int(st.st_mtime)]
+    cpath = os.path.join(cdir, hashlib.sha1(path.encode()).hexdigest() + ".json")
+    try:
+        with open(cpath) as f:
+            c = json.load(f)
+        if c.get("key") == key and c.get("summary", {}).get("v") == CODEX_CACHE_V:
+            return c["summary"]
+    except (OSError, ValueError):
+        pass
+    s = summarize_codex(path)
+    try:
+        os.makedirs(cdir, exist_ok=True)
+        tmp = cpath + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"key": key, "summary": s}, f, separators=(",", ":"))
+        os.replace(tmp, cpath)
+    except OSError:
+        pass
+    return s
+
+
+def all_lanes(rows, project, main_repo, identifier, cache_dir, since=None, until=None, inline=True):
+    """Logged lanes plus the Codex runs started inside sessions (fleet.cost.codex_inline, on by default)."""
+    lanes = lane_sessions(rows, project)
+    if inline:
+        t0, t1 = window(since, until)
+        lanes = lanes + codex_inline(main_repo, identifier, cache_dir, lanes, t0, t1)
+    return lanes
+
+
 # ---------------------------------------------------------------- merges
 def merged_prs(repo, trunk, since_day, until_day=None):
     cmd = ["gh", "pr", "list", "--state", "merged", "--limit", "1000", "--json",
@@ -531,7 +658,7 @@ def build_tickets(agents, lanes, prs, prices, identifier, t0, t1, log_rows):
         ps = sorted((p for p in by_ticket_prs.get(t, []) if (epoch(p.get("mergedAt")) or 0) >= x["first"]),
                     key=lambda p: p.get("mergedAt"))
         # the ticket's own PR, not the group PR that merged with it
-        own = [p for p in ps if not (p.get("headRefName") or "").startswith(("release/", "group/"))] or ps
+        own = [p for p in ps if not is_group_branch(p.get("headRefName"))] or ps
         if own:
             p = own[0]
             x["pr"] = p.get("number")
@@ -883,7 +1010,8 @@ def run(fleetctl, args):
         since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=30)).strftime("%Y-%m-%dT00:00:00Z")
     mains, agents = collect(dirs, cache_dir, identifier)
     rows = fleetctl.load_rows(reg)
-    lanes = lane_sessions(rows, project)
+    lanes = all_lanes(rows, project, main_repo, identifier, cache_dir, since, args.until,
+                      cost_cfg.get("codex_inline", True) is not False)
     if args.backfill:
         new = backfill_rows(agents, rows, prices, project)
         todo = sum(1 for r in rows if (r.get("executor") or "claude") == "claude" and r.get("role") != "pm"
@@ -932,8 +1060,41 @@ def _jsonable(x):
 
 
 # ---------------------------------------------------------------- selftest
+def selftest_codex_inline(check):
+    import tempfile, shutil
+    home = tempfile.mkdtemp(prefix="fleetcost-codex-")
+    repo = os.path.join(home, "repo")
+    os.makedirs(os.path.join(repo, ".claude", "worktrees", "ST-7-x"))
+    day = os.path.join(home, "sessions", "2026", "11", "30")
+    os.makedirs(day)
+
+    def session(name, cwd, source, t, usage, model="gpt-6.1-sol"):
+        with open(os.path.join(day, name), "w") as f:
+            for r in ({"timestamp": t, "type": "session_meta", "payload": {"cwd": cwd, "source": source}},
+                      {"timestamp": t, "type": "turn_context", "payload": {"model": model}},
+                      {"timestamp": t, "type": "token_usage_record", "payload": {"usage": usage}}):
+                f.write(json.dumps(r) + "\n")
+    u = {"input_tokens": 1_000_000, "cached_input_tokens": 800_000, "output_tokens": 10_000}
+    session("a.jsonl", os.path.join(repo, ".claude", "worktrees", "ST-7-x"), {"subagent": "review"}, "2026-11-30T10:00:00Z", u)
+    session("b.jsonl", repo, "exec", "2026-11-30T11:00:00Z", u)
+    session("c.jsonl", os.path.join(home, "elsewhere"), "exec", "2026-11-30T11:00:00Z", u)
+    session("d.jsonl", os.path.join(repo, ".claude", "worktrees", "ST-7-x"), "exec", "2026-11-30T12:00:00Z", u)
+    lane = [{"executor": "codex", "ticket": "ST-7", "start": epoch("2026-11-30T11:59:00Z"), "end": epoch("2026-11-30T12:30:00Z")}]
+    got = codex_inline(repo, "ST", os.path.join(home, "cache"), lane, home=home)
+    check("codex inline: runs in the repo, ticket from the worktree, a lane's own run left out",
+          sorted(((x["ticket"] or "-"), x["outcome"]) for x in got), [("-", "exec"), ("ST-7", "review")])
+    c = usd({"models": {"gpt-6.1-sol": {"input": 2, "output": 10, "cache_read": 0.1}}}, "gpt-6.1-sol", got[0]["usage"])
+    check("codex inline: priced like a lane", round(c, 4), round((200_000 * 2 + 800_000 * 0.1 + 10_000 * 10) / 1e6, 4))
+    again = codex_inline(repo, "ST", os.path.join(home, "cache"), lane, home=home)
+    check("codex inline: the cache gives the same answer", len(again), 2)
+    check("codex inline: outside the window", codex_inline(repo, "ST", os.path.join(home, "cache"), lane,
+                                                           t0=epoch("2026-12-05T00:00:00Z"), home=home), [])
+    shutil.rmtree(home, ignore_errors=True)
+
+
 def selftest(check):
     """Builds a fake Claude projects folder and checks dedupe, pricing, attribution and backfill."""
+    selftest_codex_inline(check)
     import tempfile
     d = tempfile.mkdtemp(prefix="fleetcost-selftest-")
     repo = os.path.join(d, "repo")

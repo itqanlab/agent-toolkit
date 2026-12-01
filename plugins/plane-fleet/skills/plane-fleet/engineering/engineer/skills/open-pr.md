@@ -125,6 +125,14 @@
    engineer pushes to the same draft PR and leaves it as a draft. If the PR is already ready (a
    rework after approval), leave its state alone.
 
+   Then measure it: `fleet size <PR>` prints code lines and files, with tests, docs and lock
+   files counted apart, against the ceiling (`fleet.size`, default 2,000 lines or 20 files). Put
+   its first line in the handoff. When it says OVER, write `OVER SIZE` at the top of the handoff
+   and name the outcomes that could leave the PR, so the PM can send it to the planner before a
+   tester spends a session on it. (2026-12-01, one project, 92 tested tickets: over the ceiling
+   58% came back for rework, under it 21%.) If you see the diff pass the ceiling while you
+   build, stop and report it then. Finishing a ticket that will be split wastes the session.
+
 5. **Ticket → `In Review`** (priority preserved), post the handoff comment (`engineering/engineer/role.md` §6), hand back.
    Do **not** poll `gh pr checks`. CI runs on one self-hosted runner and queues behind every
    other push; waiting for it inside your session re-serializes the work. The tester starts on

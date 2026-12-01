@@ -31,6 +31,17 @@ uninstalling. `remove` takes it out. The command must be able to run with nobody
 permission prompt. How that's done depends on the agent CLI and the machine. Decide it
 deliberately, because the guard below is the only gate left.
 
+**On macOS, install tests the launch first.** It loads a one-off probe job through launchd that
+runs `fleet schedule probe` in the repo, and installs only when the probe reports back. A launchd
+job may not read an external volume (`/Volumes/...`) without Full Disk Access, and the error only
+lands in `launchd.log`. When the fleet or the repo sits on one, give Full Disk Access to
+`/bin/bash` and to the python3 the fleet runs (System Settings > Privacy & Security > Full Disk
+Access), or keep both on the internal disk. The agent starts `/bin/bash` by name, because macOS
+checks access against the program launchd starts, and the script's `#!/usr/bin/env bash` would
+make that `/usr/bin/env`. `fleet schedule status` and `fleet status` count the
+launches that failed before they reached `run-once`. (2026-12-01, one project: the timer failed
+110 of 110 launches over ten days with "Operation not permitted", and nothing showed it.)
+
 ## What may run
 
 | Step | Unattended |
