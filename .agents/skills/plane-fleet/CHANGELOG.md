@@ -4,6 +4,79 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [3.1.0] - 2026-12-01
+
+On one project, tickets over the planner's size ceiling came back for rework 58% of the time and
+cost $39 each on average. Tickets under it came back 21% of the time at $15. The ceiling was only
+text, and the median merged PR was 2,921 lines.
+
+### Added
+
+- `fleet size <PR | TICKET>` measures a ticket PR the same way every time: code lines and files,
+  with tests, docs, lock files, snapshots and generated files counted apart. It exits 3 when the
+  PR is over the ceiling. `fleet size allow <TICKET> --reason "..."` records the owner's yes to
+  test an over-ceiling ticket as it is.
+- `fleet.size` in the config: `ceiling_lines` (2000), `ceiling_files` (20), `enforce` (false),
+  `test_globs`, `ignore_globs`.
+- `fleet status` flags an open ticket PR over the ceiling with `OVER SIZE`.
+- With `fleet.size.enforce` on, the spawn hook refuses a first tester for an over-ceiling PR
+  until the ticket is split or the owner allows it. A retest is never gated. Switch file:
+  `size-gate-off`. It is off by default because 50 of the project's last 92 tested tickets were
+  over the ceiling.
+
+- A trial, `fleet.trials.small_groups`: a merge group holds at most N tickets, a red group drops
+  the failing branch before anyone fixes it in place, and work stacks one level only. In the last
+  finished run on one project, pass to merge was 67% of merged tickets' time.
+- `fleet status` prints the deepest chain of ticket PRs stacked on ticket PRs, warns past one
+  level, and shows how long each group PR has been open.
+
+- `fleet cost`, `fleet retro` and `fleet review` count Codex runs started inside Claude sessions
+  (an engineer's `codex review`, a tester's `codex exec`), read from `~/.codex/sessions` and
+  shown as `codex-inline` lanes. On one project, 2,825 such runs since 11-16 came to about
+  $1,090 at API list prices plus 140M tokens on models with no price, and none of it was counted.
+  A run inside a logged Codex lane is left out, so nothing counts twice. `fleet.cost.codex_inline:
+  false` turns it off.
+- `fleet pm` starts an attended PM session as `claude --autocompact <fleet.pm.autocompact>` (150k
+  by default) and `/plane-fleet run`, or `--resume <id>`. `fleet status` prints `PM CONTEXT:`
+  when the claude session running it compacts later than that. On one project the PM ran with
+  `--autocompact 300k`, averaged 191k to 255k context per call, and was 22% of spend.
+- `fleet status` lists engineer and tester sessions 4 to 48 hours old with no result row.
+- `fleet review` has a row for merged tickets with no tester session, and leaves them out of
+  the rework split, where they had counted as first-pass.
+
+- Prices for `gpt-6-sol`, `gpt-6.1-terra`, `gpt-6.2-astra`, `gpt-6-astra` and `gpt-5.6-terra`,
+  read 2026-12-01 from OpenAI's pricing page.
+
+### Changed
+
+- `gpt-5.6-sol` is priced at its list price, 5 / 0.5 / 30. The promotional price ended
+  2026-11-30, and older runs are priced the same way so runs compare on one price.
+- The engineer runs `fleet size` after opening the PR and writes `OVER SIZE` at the top of the
+  handoff when it is over. The PM sends such a PR to the planner, or to the owner, before a
+  tester starts on it.
+- The size rules in the planner, the ticket rules, the PM spawn step and the engineer role count
+  code only, with tests apart.
+
+### Fixed
+
+- `fleet schedule install` on macOS loads a one-off probe job through launchd first and refuses
+  to install when the probe does not report back, with the fix when the fleet or the repo is on
+  an external volume. `fleet schedule status` and `fleet status` count launches that failed
+  before they reached `run-once`. On one project the timer had failed 110 of 110 launches with
+  "Operation not permitted", because launchd may not read an external volume without Full Disk
+  Access.
+- The launchd agent starts `/bin/bash` with the fleet script, not the script itself. Started
+  through the script's `#!/usr/bin/env bash`, macOS checked access against `/usr/bin/env`, so
+  Full Disk Access given to `/bin/bash` did not apply. A working install moves the old
+  `launchd.log` aside, so status counts only failures after it.
+- `fleet status` shows a check GitHub never started (failed payment, spending limit) as `not
+  started`, with GitHub's reason on one line, instead of a failure. A required job not started
+  counts as missing, not red. On one project it had shown as a failed title check on every PR.
+- A group branch named `<area>/group-<date>-<n>` (for example `kernel/group-…`) is a group PR
+  everywhere. Before, only `release/` and `group/` were, so status never checked
+  `group.must_run` on such a PR, the retro left it out of the pass-to-merge split, and cost could
+  take it for a ticket's own PR.
+
 ## [3.0.1] - 2026-11-29
 
 ### Changed
