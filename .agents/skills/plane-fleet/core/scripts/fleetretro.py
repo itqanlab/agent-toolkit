@@ -67,6 +67,12 @@ def epoch(s):
     return fleetcost.epoch(s)
 
 
+def is_group_branch(branch):
+    """A merge group or release branch (fleetsize.py holds the one definition)."""
+    import fleetsize
+    return fleetsize.is_group_branch(branch)
+
+
 def iso(t):
     return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if t else None
 
@@ -298,7 +304,7 @@ def merge_split(rows, cost, prs, questions, project, waits):
     group: until the group PR that merged it was opened; ci: from then to the merge; owner: the
     part of either with an owner question open on the ticket or its PRs. A part is None when
     its data is not there (no group PR found, no questions file)."""
-    groups = [p for p in prs or [] if str(p.get("headRefName") or "").startswith(("release/", "group/"))
+    groups = [p for p in prs or [] if is_group_branch(p.get("headRefName"))
               and epoch(p.get("mergedAt")) and epoch(p.get("createdAt"))]
     out = {}
     for t in waits:

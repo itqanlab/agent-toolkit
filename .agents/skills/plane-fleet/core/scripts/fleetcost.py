@@ -38,6 +38,12 @@ def parse_ts(s):
     return d if d.tzinfo else d.astimezone()
 
 
+def is_group_branch(branch):
+    """A merge group or release branch (fleetsize.py holds the one definition)."""
+    import fleetsize
+    return fleetsize.is_group_branch(branch)
+
+
 def epoch(s):
     d = parse_ts(s)
     return d.timestamp() if d else None
@@ -531,7 +537,7 @@ def build_tickets(agents, lanes, prs, prices, identifier, t0, t1, log_rows):
         ps = sorted((p for p in by_ticket_prs.get(t, []) if (epoch(p.get("mergedAt")) or 0) >= x["first"]),
                     key=lambda p: p.get("mergedAt"))
         # the ticket's own PR, not the group PR that merged with it
-        own = [p for p in ps if not (p.get("headRefName") or "").startswith(("release/", "group/"))] or ps
+        own = [p for p in ps if not is_group_branch(p.get("headRefName"))] or ps
         if own:
             p = own[0]
             x["pr"] = p.get("number")
