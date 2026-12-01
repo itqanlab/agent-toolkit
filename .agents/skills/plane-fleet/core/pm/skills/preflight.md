@@ -6,13 +6,17 @@
 
 ## 0) Config, states, preflight
 
-**Run the PM with a low auto-compact threshold, about 150k: `claude --autocompact 150k`, then
-`/plane-fleet run`.** Why: every PM call re-reads the whole context. Nothing is lost at 150k:
-state lives in Plane, the FLEET RESUME NOTE and `fleet status`, and the `pm-recompact` hook adds
-the live `status` and your hard rules to the compacted context. After a compaction, trust that
-status and Plane over the summary. Started without the flag: say so in the opening summary, and
-when `fleet retro` reports `pm_ctx_per_call`, write the resume note and ask the owner to compact.
-(history §preflight-autocompact)
+**Start the PM with `core/scripts/fleet pm` (or `fleet pm --resume <id>`, with any other claude
+flags after `--`).** It runs `claude --autocompact <fleet.pm.autocompact, default 150k>` and
+`/plane-fleet run`, so the limit no longer depends on the command line typed. `fleet status`
+prints `PM CONTEXT:` when the session running it compacts later than that; then write the
+FLEET RESUME NOTE and restart through `fleet pm --resume`.
+
+Why: every PM call re-reads the whole context. Nothing is lost at 150k: state lives in Plane,
+the FLEET RESUME NOTE and `fleet status`, and the `pm-recompact` hook adds the live `status` and
+your hard rules to the compacted context. After a compaction, trust that status and Plane over
+the summary. (2026-12-01, one project: the PM ran with `--autocompact 300k` and averaged 191k
+to 255k per call. history §preflight-autocompact)
 
 **Start the guard before the first claim: `core/scripts/fleet guard start --hours 24 --cwd <repo>`.**
 It holds off sleep and calls `fleet.alert_command` when two 20-minute agent checks in a row
