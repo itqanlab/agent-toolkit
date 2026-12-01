@@ -1,11 +1,11 @@
 ---
 name: easyorders-theme
-description: "Build a custom, bilingual store design on top of an EasyOrders theme and publish it through the dashboard. Triggers: 'design my EasyOrders store', 'custom theme for EasyOrders', 'make my store not look like EasyOrders', 'restyle the checkout', 'add Arabic to my store', 'fix RTL on my store', 'audit my store pages', 'publish the store design', 'EasyOrders SEO', 'easyorders theme'. Works today, while EasyOrders does not accept merchant theme uploads: the design runs as a CSS and JS layer over the active theme (Hype first), keeps the platform's cart, checkout and pixels working, and covers every page including checkout. Includes a starter design, a build, a live preview with the local build, a route-by-route audit in both languages, a head-code generator for SEO and AI crawlers, and the platform knowledge from a full store build."
+description: "Build a custom, bilingual store design on top of an EasyOrders theme and publish it through the dashboard. Triggers: 'design my EasyOrders store', 'custom theme for EasyOrders', 'make my store not look like EasyOrders', 'restyle the checkout', 'add Arabic to my store', 'fix RTL on my store', 'audit my store pages', 'publish the store design', 'EasyOrders SEO', 'easyorders theme'. Works today, while EasyOrders does not accept merchant theme uploads: the design runs as a CSS and JS layer over the active theme (Hype first), keeps the platform's cart, checkout and pixels working, and covers every page including checkout. Starts with an HTML store built from the real catalogue for the owner to approve, then a starter design, a build, a live preview with the local build, a route-by-route audit in both languages, a head-code generator for SEO and AI crawlers, and the platform knowledge from a full store build."
 license: MIT
 compatibility: "Requires Node 18 or newer for builds and Node 22 or newer plus Chrome or Chromium for previews and audits; scripts/setup-deps.sh checks both. Needs network access to the store. Publishing is done in the EasyOrders dashboard by the merchant, or by an agent driving their browser with their approval."
 metadata:
   author: itqanlab
-  version: 1.0.0
+  version: 1.1.0
   category: commerce
   short: "Custom bilingual store designs on EasyOrders"
   starter: "make my EasyOrders store look like our brand"
@@ -38,19 +38,21 @@ node scripts/probe.mjs --project <dir> --local --path / --shot home.png
 
 Then, in this order:
 
-1. **Map the store.** Dashboard: active theme (only `hype` has an adapter today), languages app, products and categories, demo content (delete with the owner's yes: hidden products still have public URLs), store font, colour, logo. See `references/platform.md`.
-2. **Design.** Start from the brand's approved landing page or design if there is one. Port its tokens and sections into `brand/style.css` and `brand/render.js`. Follow `references/experience.md`: it lists what every store gets (no empty space on the product page, swipe gallery, curtain on refresh, brand header and footer on every route including checkout, no EasyOrders tells).
-3. **Two languages.** `references/bilingual.md`: pairs in `brand/copy.ar.json`, and the right-to-left rules for text over photos.
-4. **Store-owned pages.** Restyle the cart drawer (empty and full), checkout, thank-you page, store pages, search and 404 through their hooks (`references/platform.md`, "Parts the storefront owns").
-5. **Check.** `node scripts/audit.mjs --project <dir> --local`, then read `report.md` and look at the screenshots side by side (`references/qa.md`).
-6. **Publish** (`references/publish.md`): upload both files, generate the head code with `scripts/headcode.mjs`, paste it, check live.
-7. **SEO and GEO** (`references/seo-geo.md`): sitemap app, SEO settings, real policy and About/FAQ pages, crawler links and JSON-LD from the head code. Domain and Search Console wait until the name and content are final.
+1. **Map the store.** `node scripts/catalog.mjs --project <dir>` reads the theme, store settings, categories and every product with its options. In the dashboard: languages app, demo content (delete with the owner's yes: hidden products still have public URLs). Only `hype` has an adapter today; `references/themes/README.md` lists what is known about the others. See `references/platform.md`.
+2. **Design first, in HTML.** Build the design as a standalone HTML store from the real catalogue, in both languages, with a review notes panel, and get the owner's yes before touching the store (`references/design-first.md`). This step needs no adapter.
+3. **Port the design.** Move the approved page's tokens and sections into `brand/style.css` and `brand/render.js`. Port its tokens and sections into `brand/style.css` and `brand/render.js`. Follow `references/experience.md`: it lists what every store gets (no empty space on the product page, swipe gallery, curtain on refresh, brand header and footer on every route including checkout, no EasyOrders tells).
+4. **Two languages.** `references/bilingual.md`: pairs in `brand/copy.ar.json`, and the right-to-left rules for text over photos.
+5. **Store-owned pages.** Restyle the cart drawer (empty and full), checkout, thank-you page, store pages, search and 404 through their hooks (`references/platform.md`, "Parts the storefront owns").
+6. **Check.** `node scripts/audit.mjs --project <dir> --local`, then read `report.md` and look at the screenshots side by side (`references/qa.md`).
+7. **Publish** (`references/publish.md`): upload both files, generate the head code with `scripts/headcode.mjs`, paste it, check live.
+8. **SEO and GEO** (`references/seo-geo.md`): sitemap app, SEO settings, real policy and About/FAQ pages, crawler links and JSON-LD from the head code. Domain and Search Console wait until the name and content are final.
 
 ## Scripts
 
 | Script | Does |
 |---|---|
-| `scripts/new.mjs` | starts a brand pack from `template/` |
+| `scripts/new.mjs` | starts a brand pack from `template/`, with the store's active theme |
+| `scripts/catalog.mjs [--images N]` | the real catalogue for the design: settings, categories, products with options; photos with `--images` |
 | `scripts/build.mjs [--watch]` | engine + adapter + brand pack → `<out>/<name>.css` and `.js` |
 | `scripts/probe.mjs` | one page in headless Chrome: `--local`, `--lang ar`, `--width`, `--eval`, `--shot`, `--full` |
 | `scripts/audit.mjs` | every route × language × width, with checks and screenshots |
@@ -60,7 +62,7 @@ All take `--project <dir>`. Nothing writes to the store; publishing is a dashboa
 
 ## Another theme
 
-Write an adapter: `references/themes/README.md` has the contract and the steps, `references/themes/hype.md` the worked example. Each adapter adds to what this skill knows about the platform. Record what you measure there.
+Write an adapter: `references/themes/README.md` has the contract and the steps, `references/themes/hype.md` the worked example, `references/themes/luxify.md` what is measured on a theme without one. Each adapter adds to what this skill knows about the platform. Record what you measure there.
 
 ## Updates
 
