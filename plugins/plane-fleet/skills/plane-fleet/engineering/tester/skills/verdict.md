@@ -72,6 +72,14 @@ no shared fixed ids, and no assumption about which test ran first. The suite may
 workers (`test.e2e_workers`). Two specs that passed locally on one worker broke trunk on
 2026-10-05.
 
+### Record the verdict (with `fleet.rework.gates` on)
+
+Before Plane and the labels, record your findings with their tags
+(`engineering/references/verdict-tags.md` §2), at the head you tested:
+`fleet verdict <T> --role tester --head <sha> --finding "<P> <tag>: <text>" ...` or `--pass`.
+What it prints is your outcome: REWORK only when it says so. Findings it marks follow-up go in
+the non-blocking notes, not in the Rework list.
+
 ### Teardown, then report
 
 Tear down the slot (`engineering/tester/role.md` §0) and end with `fleet slot verify-clean`; its

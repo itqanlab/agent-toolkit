@@ -5,6 +5,15 @@
 
 ## 4) Spawn a tester the moment a PR opens — no CI wait
 
+**With `fleet.rework.gates` on (`engineering/references/verdict-tags.md`), this replaces the
+review-then-tester order below.** When a PR opens, start the reviewer and the tester on the same
+head at the same time. Both record `fleet verdict <T> --role ... --head <sha>` with tagged
+findings; the reviewer's brief says so and points at that file. When both are in, the rework
+brief carries both lists in one message, plus every open path-list item. The spawn hook refuses a
+rework engineer while a verdict is missing or nothing blocks, and after `fleet.rework.hard_max`
+failed rounds. A finding the tool marked follow-up is not argued back into the round: it goes on
+the board after the run. A P1 from either check may send the PR back before the other finishes.
+
 The moment **any** engineer reports "In Review · PR #n" **with a clean review** (below), that
 PR is testable. If any slot is free, spawn tester on it right away:
 
@@ -109,11 +118,13 @@ registry or a project override names a lane, start it with `fleet --role tester`
        the PM routine at once and propose the rest to the owner. `fleet retro` names these
        tickets too (`rework_rounds`, `ticket_cause_failures`); its findings go in the same
        ledger (`core/pm/skills/retro.md`).
-    2. **At the cap, put three options to the owner** with that cause: narrow the ticket, split
-       the leftovers into a follow-up, or go on. Keep it open in `fleet questions`. Don't start
-       another round on your own.
+    2. **At the cap, put the options to the owner** with that cause: merge what holds and file
+       the rest as a follow-up (recommend this one), narrow the ticket, or one more round. Never
+       mark "one more round" as the recommended option. Keep it open in `fleet questions`. Don't
+       start another round on your own. With `fleet.rework.gates` on, no allowance passes
+       `fleet.rework.hard_max`; only a split or a follow-up does.
     3. **Record the answer** with `fleet rounds allow <T> --reason "<the owner's words>"`. It is
-       good for one rework spawn. A round that goes ahead fixes the design, not one more guard
+       good for one rework spawn at the round it was given; it does not carry to a later round. A round that goes ahead fixes the design, not one more guard
        (one check computed from everything the result depends on, instead of a check per case),
        on a different, stronger executor.
   - **A tester finding outside the ticket is a scope decision, not a Rework.** If the ticket

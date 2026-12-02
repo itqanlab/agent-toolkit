@@ -59,7 +59,11 @@ git push -u origin <type>/<IDENTIFIER>-<n>-<slug>
   --files <comma-separated test files> --run "<the one command that runs exactly these tests>" --visual <N>
 ```
 
-Then post one ticket comment that starts with `SPEC:`: the branch, the commit, the run command,
+Then record the path list (`engineering/references/verdict-tags.md` §1): `fleet paths set <T> --path "file:line what" ...`
+for a rule over many places, found with grep, or `fleet paths none <T> --reason "..."`. The
+first engineer cannot start without one.
+
+Then post one ticket comment that starts with `SPEC:`: the numbered path list, the branch, the commit, the run command,
 the numbered case table (case, input or state, expected, which test), the visual list, and the
 red run's summary line. Tear down your worktree and slot as the role says.
 

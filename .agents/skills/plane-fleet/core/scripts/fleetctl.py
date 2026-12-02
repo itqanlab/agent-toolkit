@@ -1505,8 +1505,14 @@ def round_state(rows, ticket, project, cap):
     (a respawn of the same round, after a crash or a refused spawn, needs no second allowance)."""
     n = failed_rounds(rows, ticket, project)
     allows = [a for a in read_jsonl(state_file("rounds-allow", project)) if a.get("ticket") == ticket]
+    # An allowance is for the round it was given at. It does not carry to later rounds:
+    # 2026-12-02, HLMNA-1730 ran 8 rounds on a cap of 2 because unused allowances piled up.
+    last_fail = max((r.get("ts") or "" for r in rows if r.get("ticket") == ticket and r.get("outcome") == "verify_fail"
+                     and (not project or not r.get("project") or r.get("project") == project)), default="")
+    live = [a for a in allows if not a.get("used")
+            and (a.get("for_round") == n if "for_round" in a else (a.get("ts") or "") > last_fail)]
     st = {"ticket": ticket, "project": project, "rounds": n, "cap": cap, "allowances": len(allows),
-          "unused": sum(1 for a in allows if not a.get("used"))}
+          "unused": len(live)}
     if cap <= 0 or n < cap:
         st.update(allowed=True, needs_allowance=False)
     else:
@@ -1522,7 +1528,7 @@ def consume_allowance(project, ticket, rounds):
     if any(a.get("ticket") == ticket and a.get("used") and a.get("used_at_rounds") == rounds for a in allows):
         return None
     for a in allows:
-        if a.get("ticket") == ticket and not a.get("used"):
+        if a.get("ticket") == ticket and not a.get("used") and a.get("for_round", rounds) == rounds:
             a.update(used=True, used_ts=now_iso(), used_at_rounds=rounds)
             write_jsonl(path, allows)
             return a.get("id")
@@ -1532,8 +1538,9 @@ def consume_allowance(project, ticket, rounds):
 def rework_refusal(st):
     t = st["ticket"]
     return (f"rework cap: {t} has {st['rounds']} failed test rounds (cap {st['cap']}, fleet.test_rounds_max). Do not start "
-            f"another rework session. Write the rework ledger entry, put the three options to the owner (narrow the ticket, "
-            f"split the leftovers into a follow-up, go on). When the owner allows one more round, record it with: "
+            f"another rework session. Write the rework ledger entry and put the options to the owner: merge what holds and file "
+            f"the rest as a follow-up ticket (the recommended one), narrow the ticket, or one more round. Never mark one more "
+            f"round as recommended. When the owner allows one more round, record it with: "
             f"fleet rounds allow {t} --reason \"<the owner's words>\". Off switch, on the owner's word only: "
             f"touch {STATE_HOME}/rework-cap-off.")
 
@@ -1589,12 +1596,12 @@ def run_rounds(args, reg, ap):
             ap.error("rounds allow needs --reason: the owner's words, as said")
         path = state_file("rounds-allow", project)
         rows = read_jsonl(path)
+        n = failed_rounds(load_rows(reg), ticket, project)
         row = {"id": next_id(rows, "a"), "ts": now_iso(), "project": project, "ticket": ticket,
-               "reason": args.reason.strip(), "used": False}
+               "reason": args.reason.strip(), "used": False, "for_round": n}
         add_jsonl(path, row)
-        st = round_state(load_rows(reg), ticket, project, cap)
-        print(f"allowed one more rework round for {ticket} ({row['id']}): {st['rounds']} failed rounds, cap {cap}. "
-              "The next engineer spawn for it uses this allowance.")
+        print(f"allowed one more rework round for {ticket} ({row['id']}): {n} failed rounds, cap {cap}. "
+              "The next engineer spawn for it uses this allowance. It does not carry to a later round.")
         return 0
     ticket = args.ticket or (args.action if args.action and TICKET_RE.fullmatch(args.action) else None)
     if args.action and not ticket:
@@ -1758,12 +1765,25 @@ def selftest_214(check, d, reg, base):
     check("rounds allow without --reason is refused", refused, True)
     with contextlib.redirect_stdout(out):
         q(["rounds", "allow", "RX-1", "--project", "st", "--reason", "go on, owner"])
+
+    def at_round(n):  # the fixture rows are not in the log `rounds allow` reads
+        path = state_file("rounds-allow", "st")
+        write_jsonl(path, [dict(a, for_round=n) if not a.get("used") else a for a in read_jsonl(path)])
+    at_round(failed_rounds(fx, "RX-1", "st"))
     st = round_state(fx, "RX-1", "st", 2)
     check("rounds allow: one more round allowed", (st["allowed"], st["needs_allowance"]), (True, True))
     consume_allowance("st", "RX-1", st["rounds"])
     check("allowance used: a respawn of the same round still passes", round_state(fx, "RX-1", "st", 2)["allowed"], True)
     fx.append({"ts": at(300), "ticket": "RX-1", "role": "tester", "outcome": "verify_fail", "agent_id": "t3"})
     check("allowance used: the next failed round needs a new one", round_state(fx, "RX-1", "st", 2)["allowed"], False)
+    with contextlib.redirect_stdout(out):
+        q(["rounds", "allow", "RX-1", "--project", "st", "--reason", "owner, a second allowance"])
+        q(["rounds", "allow", "RX-1", "--project", "st", "--reason", "owner, a third allowance"])
+    at_round(failed_rounds(fx, "RX-1", "st"))
+    st = round_state(fx, "RX-1", "st", 2)
+    consume_allowance("st", "RX-1", st["rounds"])
+    fx.append({"ts": at(400), "ticket": "RX-1", "role": "tester", "outcome": "verify_fail", "agent_id": "t4"})
+    check("allowances do not bank: a spare one is not good for the next round", round_state(fx, "RX-1", "st", 2)["allowed"], False)
     check("rework_refusal names the allow command", "fleet rounds allow RX-1" in rework_refusal(round_state(fx, "RX-1", "st", 2)), True)
     open(os.path.join(STATE_HOME, "rework-cap-off"), "w").close()
     check("rework-cap-off switch turns the gate off", rework_gate(d, "work RX-1"), None)

@@ -121,15 +121,16 @@ can still find. A heuristic tool always has one more edge case.
 
 | Ticket | Rework rounds | After that |
 |---|---|---|
-| urgent or high, or anything touching money, stock, permissions, security or live data | as many as it takes | n/a |
+| urgent or high, or anything touching money, stock, permissions, security or live data | 2, then a follow-up ticket (no more than `fleet.rework.hard_max` failed rounds; owner 2026-12-03) | follow-up ticket for what is left |
 | medium product work | 2, then the PM decides: ship with a follow-up ticket, or keep going | follow-up ticket for what is left |
 | low priority tooling, docs, guards, catalogs, test-only | **1** | the rest becomes a non-blocking note, an "advisory" label on the tool, or one follow-up ticket |
 
 - The PM records that call as a `PM SCOPE DECISION:` comment, so the next tester judges the
   narrower scope.
 - The usage-pacer hook refuses any rework spawn past `fleet.test_rounds_max` failed test rounds
-  until the owner allows one more (`fleet rounds allow`). "As many as it takes" means the PM asks
-  the owner each time, with this table (`core/pm/skills/spawn-tester.md`, rounds cap).
+  until the owner allows one more (`fleet rounds allow`), and with `fleet.rework.gates` on no
+  ticket passes `fleet.rework.hard_max` failed rounds at all. "As many as it takes" was the rule
+  until 2026-12-03; then one money ticket ran 8 rounds in a day (`engineering/references/verdict-tags.md`).
 - A helper script inside a docs or catalog ticket is advisory unless the ticket says it is a
   CI gate. Measured 2026-10-14: a low-priority docs ticket took 7 sessions and about 1.2M tokens,
   mostly review rounds on its scanner, while the catalog itself was right after round 2.

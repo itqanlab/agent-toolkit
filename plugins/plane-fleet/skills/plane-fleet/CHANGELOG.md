@@ -4,6 +4,40 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [3.3.0] - 2026-12-03
+
+One project, run 11-30 to 12-02: 37 tickets started, 3 merged, $1,374, 54 failed checks. The
+reviewer failed PRs 34 times and the tester 18, one after the other, each with its own list.
+Most heavy tickets were one rule over many paths, and each round found the next path. Rounds
+were also spent on P3s, a missing test, a fault already on base, and a case the PM overruled.
+12 of the 15 spec-first tickets still failed. The round cap stopped two spawns, and then owner
+allowances piled up: one ticket ran 8 rounds on a cap of 2. The owner stopped the run.
+
+### Added
+
+- `fleet paths set | none | add | show`: every place a ticket's rule must hold, listed before the
+  build. The first engineer of a ticket needs a list or a `none`.
+- `fleet verdict <T> --role reviewer|tester --head <sha>`: findings with a tag (`diff`, `case:N`,
+  `ticket:"..."`, `path:N`, `newpath`, `other`). Only a P1, or a P2 the ticket asked for, blocks.
+  P3s and untagged findings go to `followups-<project>.jsonl`.
+- `fleet rework check | show`, and the spawn hook gate under `fleet.rework.gates`: a rework engineer
+  needs a reviewer and a tester verdict at the same head with a blocking finding (a P1 alone is
+  enough), and no engineer starts after `fleet.rework.hard_max` failed rounds (default 3), whatever
+  the allowances. Switch files: `rework-gates-off`, `rework-hard-off`.
+- `engineering/references/verdict-tags.md`: the tags, the path list and the combined round.
+
+### Changed
+
+- With the gates on, the PM runs the reviewer and the tester in parallel on one head, and the
+  engineer gets one combined list.
+- Money, stock, permission and security tickets no longer get "as many rounds as it takes".
+- At the round cap the recommended option is merge plus a follow-up, never one more round.
+
+### Fixed
+
+- An owner allowance for one more round is for the round it was given at. Unused allowances no
+  longer carry to later rounds.
+
 ## [3.2.0] - 2026-12-01
 
 523 failed test rounds and 57 ticket threads on one project: first tests failed 35-52% of the
