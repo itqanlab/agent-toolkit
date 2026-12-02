@@ -238,6 +238,12 @@ by key; lists and plain values replace.
       "warm_rework": false               // a rework resumes the engineer that built the ticket (SendMessage)
                                          // instead of a fresh one, when it ended within about an hour
     },
+    "rework": {                          // spawn hook gates on rework rounds (engineering/references/verdict-tags.md)
+      "gates": false,                    // first engineer needs `fleet paths`; a rework engineer needs a reviewer and a
+                                         // tester `fleet verdict` at one head with a blocking finding (a P1 alone will do)
+      "hard_max": 3,                     // no engineer after this many failed rounds, whatever the allowances; 0 = off
+      "require_both": true               // false: one verdict with a blocking finding is enough
+    },
     "slot_recipe": {                     // exact per-repo commands, <placeholders> from the slot
       "prereq": [], "free_check": [], "env": [], "up": [], "down": []
     },

@@ -33,6 +33,11 @@ tester's spec mark and no open owner question, and a tester after the build need
 run at the branch head, the spec files untouched and the branch current with its base
 (fleetspec.py). Switch file: spec-gate-off.
 
+Rework gates (3.3): when fleet.rework.gates is on, the first engineer of a ticket needs a path
+list, and a rework engineer needs a reviewer and a tester verdict at the same head with a finding
+the ticket asked for, and no ticket gets an engineer after fleet.rework.hard_max failed rounds
+(fleetrework.py). Switch files: rework-gates-off, rework-hard-off.
+
 Every error inside the hook allows the spawn: a broken gate must not stop the fleet.
 
 Switch files in PLANE_FLEET_HOME: pacer-off / pacer-off-claude (no gate), pace-off /
@@ -135,6 +140,19 @@ def spec_state(role, tool_input):
         return None  # an unreadable config or git error never blocks a spawn
 
 
+def rework_gate_state(role, tool_input):
+    """Rework gates (fleetrework.py): the refusal for this engineer spawn, else None."""
+    if role != "team-engineer":
+        return None
+    try:
+        sys.path[:0] = LANES_DIRS
+        import fleetrework  # noqa
+        text = tool_input.get("prompt") if isinstance(tool_input.get("prompt"), str) else json.dumps(tool_input)
+        return fleetrework.engineer_gate(os.getcwd(), text)
+    except Exception:
+        return None  # an unreadable config or state never blocks a spawn
+
+
 def main():
     try:
         event = json.load(sys.stdin)
@@ -155,6 +173,14 @@ def main():
                 {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "role": role, "decision": "rework-cap",
                  "ticket": cap.get("ticket"), "rounds": cap.get("rounds"), "cap": cap.get("cap")})
             print(fleetctl.rework_refusal(cap), file=sys.stderr)
+            return 2
+        gate = rework_gate_state(role, tool_input)
+        if gate:
+            import fleetrework  # noqa (loaded by rework_gate_state)
+            log(os.environ.get("USAGE_PACER_LOG") or os.path.join(STATE_HOME, "pacer-log.jsonl"),
+                {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "role": role, "decision": "rework-gate",
+                 "ticket": gate.get("ticket"), "why": gate.get("why")})
+            print(fleetrework.refusal(gate), file=sys.stderr)
             return 2
         spec = spec_state(role, tool_input)
         if spec:

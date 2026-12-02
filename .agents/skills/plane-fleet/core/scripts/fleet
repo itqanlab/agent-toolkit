@@ -35,6 +35,9 @@
 #                                       Sentry and other feeds -> ticket candidates (fleetintake.py)
 #   fleet pm [--resume ID] [-- <claude args>] | check   an attended PM session with the auto-compact limit (fleetpm.py)
 #   fleet spec mark|amend|waive|green|check|show <TICKET> ...   tests first: the spec and its gates (fleetspec.py)
+#   fleet paths set|none|add|show <TICKET>      every path a ticket's rule must hold on, before the build (fleetrework.py)
+#   fleet verdict <TICKET> --role R --head SHA  a reviewer's or tester's tagged findings; only tagged ones send back
+#   fleet rework check|show <TICKET>            what the spawn hook says for the next engineer
 #   fleet size <PR | TICKET> | allow <TICKET> --reason "..."   a ticket PR against the size ceiling (fleetsize.py)
 #   fleet schedule install --every 2h | remove | status | pause | resume | run-once | heartbeat [--cwd DIR]
 #                                       unattended PM runs on a timer, never production (fleetschedule.py)
@@ -66,6 +69,7 @@ case "${1:-}" in
   size) shift; exec python3 "$here/fleetsize.py" "$@" ;;
   pm) shift; exec python3 "$here/fleetpm.py" "$@" ;;
   spec) shift; exec python3 "$here/fleetspec.py" "$@" ;;
+  paths|verdict|rework) exec python3 "$here/fleetrework.py" "$@" ;;
   pick|budget|log|stats|report|cost|retro|review|selftest|apply|seed|config|free-models|status|held|rounds|queue|questions) exec python3 "$here/fleetctl.py" "$@" ;;
 esac
 exec node "$here/run-lane.mjs" "$@"
