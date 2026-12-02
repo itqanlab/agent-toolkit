@@ -6,6 +6,7 @@ EasyOrders does not accept merchant theme uploads yet. This skill makes the desi
 
 ## What you get
 
+- **Design first** (`references/design-first.md`, `scripts/catalog.mjs`): the real catalogue pulled from the store, and an HTML store built from it for the owner to approve before anything runs on the live store.
 - **Engine** (`engine/`): the loop, the failsafe, a splash and refresh curtain, the brand header and footer on checkout, a second-language layer, small hooks on the cart and store pages.
 - **Theme adapters** (`engine/adapters/`): Hype today. Adding a theme is one file plus its notes.
 - **Starter brand pack** (`template/`): a plain, working design to start a store from.

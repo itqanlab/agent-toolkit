@@ -48,7 +48,7 @@ Skills are the flagship: written to the open standard, they work everywhere unch
 | [`toolkit-credentials`](plugins/toolkit-credentials/skills/toolkit-credentials) | productivity | [2.1.1](plugins/toolkit-credentials/skills/toolkit-credentials/CHANGELOG.md) | Shared credential setup and storage for skills that need an API key or token. | `node` |
 | [`toolkit-updates`](plugins/toolkit-updates/skills/toolkit-updates) | productivity | [2.2.0](plugins/toolkit-updates/skills/toolkit-updates/CHANGELOG.md) | Check whether the toolkit skills installed on this machine are up to date, and see exactly what changed in each newer version before updating. | `node` |
 | [`zernio-ops`](plugins/zernio-ops/skills/zernio-ops) | productivity | [1.0.0](plugins/zernio-ops/skills/zernio-ops/CHANGELOG.md) | Use every Zernio workspace from one MCP server. | `node` |
-| [`easyorders-theme`](plugins/easyorders-theme/skills/easyorders-theme) | commerce | [1.0.0](plugins/easyorders-theme/skills/easyorders-theme/CHANGELOG.md) | Build a store's own bilingual design on top of an EasyOrders theme, cover every page including checkout, audit it route by route, and publish it through the dashboard. | `node` |
+| [`easyorders-theme`](plugins/easyorders-theme/skills/easyorders-theme) | commerce | [1.1.0](plugins/easyorders-theme/skills/easyorders-theme/CHANGELOG.md) | Build a store's own bilingual design on top of an EasyOrders theme, cover every page including checkout, audit it route by route, and publish it through the dashboard. | `node` |
 <!-- skills:end -->
 
 ---

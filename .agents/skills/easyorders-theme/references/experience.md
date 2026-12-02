@@ -45,3 +45,5 @@ Things that came back from a store owner and are now rules:
 - Empty states are part of the design (an empty cart looked like a different product).
 - "Refresh takes a second to show anything" is a bug report: fix it with the curtain, not by making the splash longer.
 - Customer copy never carries internal notes, demo wording or placeholder names.
+- An old price shows the number only, struck through, after the current price. With the currency in it, the strike runs through the currency too, and in Arabic the currency jumps to the wrong side of the number.
+- Two crossed marquee tapes under the hero were a favourite and were asked for again on the next store: a dark band holding one bold tape (brand colour, display face, uppercase, brand mark between items) and one light tape at the opposite angle (small facts: shipping, sizes, offers). They drift slowly and speed up with scroll speed. Give each item its own `dir`, because the band is `ltr` and mixed Arabic and Latin items scramble without it. Stop them when off screen and with reduced motion.

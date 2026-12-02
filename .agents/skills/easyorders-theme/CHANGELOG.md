@@ -2,6 +2,20 @@
 
 Latest: https://agent-toolkit.itqanlab.com/s/easyorders-theme/CHANGELOG.md
 
+## [1.1.0] - 2026-12-01
+
+### Added
+
+- A design-first step: the design is built as a standalone HTML store from the real catalogue, in both languages, with a review notes panel, and approved by the owner before the brand pack touches the store (`references/design-first.md`).
+- `scripts/catalog.mjs`: reads store settings, categories, every product with its sizes, colours and description, category membership, and optionally the photos, from the storefront's public endpoints.
+- Notes on the Luxify theme, measured on a live store, and a table of known themes.
+- The storefront's catalogue endpoints, the rate limit and the photo host's user-agent check in `platform.md`.
+- Two owner preferences in `experience.md`: the old price as a bare struck number, and the crossed marquee tapes under the hero.
+
+### Changed
+
+- `scripts/new.mjs` reads the store's active theme instead of assuming Hype, and still starts the brand pack when the theme has no adapter yet.
+
 ## [1.0.0] - 2026-11-29
 
 ### Added

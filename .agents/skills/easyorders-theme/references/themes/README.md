@@ -2,6 +2,15 @@
 
 The engine knows nothing about any one theme. An adapter tells it where each part is and how to read it. Supporting another EasyOrders theme means writing one adapter. Every adapter written adds to what we know about the platform, so record what you measure.
 
+## Known themes
+
+| Theme | Adapter | Notes |
+|---|---|---|
+| `hype` | yes | `hype.md`. Liquid sections inside a React page. Same code as the CLI starter. |
+| `luxify` | no | `luxify.md`. React only, no Liquid containers found. |
+
+The store's theme is `appSettings.theme` in `__NEXT_DATA__`; `scripts/catalog.mjs` and `scripts/new.mjs` print it.
+
 ## The contract
 
 `engine/adapters/<theme>.js` sets `EOKit.adapters.<theme>` and `EOKit.adapter` to an object with:
