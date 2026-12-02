@@ -20,8 +20,8 @@ the build, and the spawn hook enforces the order.
 | Step | Who | Done when | The hook checks |
 |---|---|---|---|
 | 1. Ready | you, the planner, the owner | the ticket is under the size ceiling and every rule it needs is decided | no open `fleet questions` item on the ticket before the first engineer |
-| 2. Spec | a tester in spec mode (`engineering/tester/skills/spec.md`) | failing tests pushed on the ticket branch, `fleet spec mark` recorded, `SPEC:` comment posted | — |
-| 3. Build | an engineer | the spec green at the head, recorded with `fleet spec green`, base merged in, PR open | the first engineer spawn needs the spec mark |
+| 2. Spec | a tester in spec mode (`engineering/tester/skills/spec.md`) | failing tests pushed on the ticket branch, `fleet spec mark` and `fleet paths` recorded, `SPEC:` comment posted | — |
+| 3. Build | an engineer | the spec green at the head, recorded with `fleet spec green`, every path-list item done, base merged in, PR open | the first engineer spawn needs the spec mark and, with `fleet.rework.gates` on, the path list |
 | 4. Verify | a tester | spec green in its slot, visual cases walked, regression specs run | spec files untouched, green record at the head, branch current with its base |
 | 5. Merge | you | as in `core/pm/skills/merge-queue.md`, with `small_groups` when it is on | — |
 
@@ -47,7 +47,8 @@ in the spec is a question for the tester: amend the spec first, then spawn.
 
 ### After a failed verify
 
-1. The tester committed a failing test for each failed case and recorded `fleet spec amend`.
+1. Both checks recorded `fleet verdict` on the same head (`engineering/references/verdict-tags.md`).
+   Only blocking findings go into the round. The tester committed a failing test for each failed case and recorded `fleet spec amend`.
    If it did not, it is not a valid rework: ask it to.
 2. Rework brief: "turn the amended spec green". The same spec, nothing added.
 3. **Warm rework (trial `fleet.trials.warm_rework`):** when the engineer that built the ticket

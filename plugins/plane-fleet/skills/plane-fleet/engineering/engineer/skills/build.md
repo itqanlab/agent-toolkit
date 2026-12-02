@@ -22,6 +22,14 @@ checks every row in round 1. Why: measured 2026-11-16 on one project, most faile
 were the same rule breaking on a path nobody had listed yet, found one path per round, and three
 releases of "fix the class" rules did not move the rework rate (39-67% in every run).
 
+### 3d. The path list (with `fleet.rework.gates` on)
+
+`fleet paths show <T>` prints every place the ticket's rule must hold. Fix every item in this
+round, not the ones a test happens to reach, and list each with its `file:line` in the handoff.
+Found a place the list missed? Fix it too and name it in the handoff under "added paths"; the
+checker adds it to the list. A rework round fixes the blocking findings in the
+brief and nothing else (`engineering/references/verdict-tags.md`).
+
 ### 3c. Build to the spec (trial: `fleet.trials.spec_first`)
 
 The tester wrote the ticket as failing tests before you started (`SPEC:` comment, the
