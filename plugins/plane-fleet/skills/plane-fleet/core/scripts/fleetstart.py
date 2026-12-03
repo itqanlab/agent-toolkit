@@ -321,6 +321,8 @@ def build(fc, a, cwd):
         L.append("None configured (`fleet.stack_packs` in `.plane/config.json`). Follow the repo's CLAUDE.md.")
     elif not chosen:
         L.append("None matched the paths this ticket owns" + (f" ({', '.join(owned[:6])})" if owned else " (no paths known yet)") + ".")
+    if not chosen:
+        L.append("")
     packs_used = []
     for pk, hits in chosen:
         f = pk["file"]
