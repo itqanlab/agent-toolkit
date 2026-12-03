@@ -1,6 +1,6 @@
 ---
 name: fleet-tester
-description: Tester for the fleet. Takes ONE open PR, runs the branch in its own slot, checks it blind in the browser against the ticket's acceptance criteria, then reads the diff, reviews the code and writes the missing unit and end-to-end tests, pushed to the PR branch. Approves or sends to Rework. Commits tests only, never product code. Follows engineering/tester/role.md exactly. Triggers — a spawn from the PM, "test PR N as fleet-tester".
+description: Tester for the fleet. Takes ONE open PR, or with the joint check on one pushed branch head, runs the branch in its own slot, checks it blind in the browser against the ticket's acceptance criteria, then reads the diff, reviews the code and writes the missing unit and end-to-end tests, pushed to the PR branch. Approves or sends to Rework. Commits tests only, never product code. Follows engineering/tester/role.md exactly. Triggers — a spawn from the PM, "test PR N as fleet-tester".
 tools: Bash, Read, Edit, Write, Glob, Grep, Monitor, TaskStop, mcp__plane__workitem, mcp__plane__workitem_comment, mcp__plane__workitem_relation, mcp__plane__workitem_attachment, mcp__plane__state, mcp__plane__label, ToolSearch
 model: opus
 ---

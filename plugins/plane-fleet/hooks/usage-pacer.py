@@ -38,6 +38,15 @@ list, and a rework engineer needs a reviewer and a tester verdict at the same he
 the ticket asked for, and no ticket gets an engineer after fleet.rework.hard_max failed rounds
 (fleetrework.py). Switch files: rework-gates-off, rework-hard-off.
 
+Plan first (4.0): when fleet.plan_first.gates is on, the spec tester (a tester before any engineer,
+with no spec mark yet) needs a passing `fleet pack check`; with spec first off, the first engineer
+needs it instead (fleetpack.py). Switch file: pack-gate-off.
+
+Joint check (4.0): when fleet.joint_check.gates is on, after fleet.joint_check.reread_after failed
+joint checks (default 2) the engineer is refused until the planner's Reread is recorded with
+`fleet pack reread` (fleetjoint.py). The Reread lets one round past the rounds cap. Switch file:
+reread-gate-off.
+
 Every error inside the hook allows the spawn: a broken gate must not stop the fleet.
 
 Switch files in PLANE_FLEET_HOME: pacer-off / pacer-off-claude (no gate), pace-off /
@@ -153,6 +162,34 @@ def rework_gate_state(role, tool_input):
         return None  # an unreadable config or state never blocks a spawn
 
 
+def pack_state(role, tool_input):
+    """Plan first (fleetpack.py): the refusal for a spec tester or first engineer with no work pack, else None."""
+    if role not in ("team-engineer", "team-tester"):
+        return None
+    try:
+        sys.path[:0] = LANES_DIRS
+        import fleetpack  # noqa
+        text = tool_input.get("prompt") if isinstance(tool_input.get("prompt"), str) else json.dumps(tool_input)
+        who = "engineer" if role == "team-engineer" else "tester"
+        st = fleetpack.spawn_gate(os.getcwd(), text, who)
+        return (st, who) if st else None
+    except Exception:
+        return None  # an unreadable config or pack never blocks a spawn
+
+
+def reread_state(role, tool_input):
+    """Joint check (fleetjoint.py): the refusal for an engineer that must wait for a Reread, else None."""
+    if role != "team-engineer":
+        return None
+    try:
+        sys.path[:0] = LANES_DIRS
+        import fleetjoint  # noqa
+        text = tool_input.get("prompt") if isinstance(tool_input.get("prompt"), str) else json.dumps(tool_input)
+        return fleetjoint.engineer_gate(os.getcwd(), text)
+    except Exception:
+        return None
+
+
 def main():
     try:
         event = json.load(sys.stdin)
@@ -166,6 +203,15 @@ def main():
     if not role:
         return 0
     try:
+        # 4.0: the Reread comes before the rounds cap, so the refusal at the cap names the Reread
+        rr = reread_state(role, tool_input)
+        if rr:
+            import fleetjoint  # noqa (loaded by reread_state)
+            log(os.environ.get("USAGE_PACER_LOG") or os.path.join(STATE_HOME, "pacer-log.jsonl"),
+                {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "role": role, "decision": "reread",
+                 "ticket": rr.get("ticket"), "why": rr.get("why")})
+            print(fleetjoint.refusal(rr), file=sys.stderr)
+            return 2
         cap = rework_state(role, tool_input)
         if cap and not cap.get("allowed"):
             import fleetctl  # noqa (loaded by rework_state)
@@ -189,6 +235,14 @@ def main():
                 {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "role": role, "decision": "spec-first",
                  "ticket": spec[0].get("ticket"), "why": spec[0].get("why")})
             print(fleetspec.refusal(*spec), file=sys.stderr)
+            return 2
+        pack = pack_state(role, tool_input)
+        if pack:
+            import fleetpack  # noqa (loaded by pack_state)
+            log(os.environ.get("USAGE_PACER_LOG") or os.path.join(STATE_HOME, "pacer-log.jsonl"),
+                {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "role": role, "decision": "plan-first",
+                 "ticket": pack[0].get("ticket"), "why": pack[0].get("why")})
+            print(fleetpack.refusal(*pack), file=sys.stderr)
             return 2
         size = size_state(role, tool_input)
         if size:

@@ -42,6 +42,13 @@
 #   fleet schedule install --every 2h | remove | status | pause | resume | run-once | heartbeat [--cwd DIR]
 #                                       unattended PM runs on a timer, never production (fleetschedule.py)
 #   fleet guard start|stop|status|check [--hours N]   holds off sleep and alerts when the agent login fails
+#   --- 4.0 plan first and joint check (ATK-61, ATK-62; fleetpack.py, fleetjoint.py) ---
+#   fleet pack path|init|show|check <TICKET>   the planner's work pack; check exits 3 on a missing section
+#   fleet pack reread <TICKET> --outcome cases|plan|split|question --note "..."   the planner's Reread is done
+#   fleet check merge <TICKET> --head SHA       tester + reviewer verdicts at one head -> one report, PASS or REWORK
+#   fleet check angles <TICKET> [--head REF]    review angles from the touched paths: client, server, data
+#   fleet check reread <TICKET>                 what the Reread gate says for the next engineer
+#   --- end 4.0 plan first and joint check ---
 #   fleet antigravity-setup             register Plane and the read-only rules with agy, once
 #   fleet mcp-exec <name>               start an MCP server from ~/.claude.json (agy runs this)
 # Lanes run in run-lane.mjs (node); selection, budget and the log are fleetctl.py (python).
@@ -70,6 +77,10 @@ case "${1:-}" in
   pm) shift; exec python3 "$here/fleetpm.py" "$@" ;;
   spec) shift; exec python3 "$here/fleetspec.py" "$@" ;;
   paths|verdict|rework) exec python3 "$here/fleetrework.py" "$@" ;;
+  # 4.0 plan first and joint check (ATK-61, ATK-62)
+  pack) shift; exec python3 "$here/fleetpack.py" "$@" ;;
+  check) shift; exec python3 "$here/fleetjoint.py" "$@" ;;
+  # end 4.0 plan first and joint check
   pick|budget|log|stats|report|cost|retro|review|selftest|apply|seed|config|free-models|status|held|rounds|queue|questions) exec python3 "$here/fleetctl.py" "$@" ;;
 esac
 exec node "$here/run-lane.mjs" "$@"

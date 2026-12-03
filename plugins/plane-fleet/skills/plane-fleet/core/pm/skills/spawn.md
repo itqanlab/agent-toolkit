@@ -6,6 +6,20 @@
 
 ## 3) Spawn engineers — in parallel, each with a slot
 
+**The order of one ticket (4.0, with `fleet.plan_first.gates` and `fleet.joint_check.gates` on):**
+planner work pack → spec tester → engineer → joint check → PR → group.
+
+1. `planner <T> work pack`: `fleet-planner`, no slot. Done when `fleet pack check <T>` passes.
+2. `tester <T> spec`: the spec tester (`core/pm/skills/spec-first.md`). The hook refuses it
+   without a passing pack.
+3. `engineer <T>`: the brief carries the line `JOINT CHECK: push the branch, no PR.` and the pack
+   path (`fleet pack path <T>`). The engineer ends with a pushed branch and its head sha.
+4. The joint check on that head (`core/pm/skills/spawn-tester.md`, "Joint check").
+5. PASS: you open the draft PR, and it joins a group (`core/pm/skills/merge-queue.md`).
+
+A ticket that already had an engineer, or a spec mark, before the gates turned on carries on
+under the old order.
+
 One engineer session per claimed ticket, launched **together in a single message** when
 picking more than one:
 

@@ -17,6 +17,11 @@ Teams of agent roles that work a Plane board the way small teams do, one section
 work. Nobody waits for anybody: an engineer opens a PR and moves on, a tester picks up any open
 PR at once, the PM lands what is approved and green.
 
+With the 4.0 gates on (`fleet.plan_first.gates`, `fleet.joint_check.gates`), one ticket runs:
+planner work pack → spec tester → engineer (pushes a branch, no PR) → joint check (tester and
+reviewer separately, one merged report) → draft PR → group. Two failed joint checks send the
+ticket to Reread: the planner rereads the area as a class, then one round against the full list.
+
 All paths below are relative to this folder, the one that holds this file.
 
 ## Sections
@@ -68,7 +73,10 @@ In the `engineering` section's references folder:
 
 - `standing-brief.md` — the boundaries every engineer and tester keeps
 - `ticket-rules.md` — when to file a ticket, and how big one may be
-- `brief-checklist.md` — defect classes that caused repeat rework; the PM copies the ones that apply into each brief
+- `brief-checklist.md`: defect classes that caused repeat rework; the planner turns the ones that apply into work pack classes
+- `verdict-tags.md`: tagged findings, the joint check and the Reread
+
+The work pack template is `core/planner/work-pack.md`; `fleet pack init <TICKET>` copies it.
 - `notify.md` — telling the client, with a screenshot
 
 ## The fleet command
@@ -80,6 +88,8 @@ scripts/fleet config --cwd <repo>          # the project config, merged
 scripts/fleet status                       # machine gate, budget, slots, lanes, held work, open PRs, trunk CI
 scripts/fleet pm                           # start the PM with the auto-compact limit set (--resume <id> to continue one)
 scripts/fleet spec check PROJ-12            # tests first: may a tester start on this ticket's build? exit 3 = no
+scripts/fleet pack check PROJ-12            # the planner's work pack has every required section; exit 3 = no
+scripts/fleet check merge PROJ-12 --head <sha>   # tester + reviewer verdicts at one head -> one report, PASS or REWORK
 scripts/fleet size 212                     # a ticket PR's code lines and files against the size ceiling; exit 3 = over
 scripts/fleet held set PROJ-12 --blocked-by PROJ-11   # a ticket skipped for its blockers; status says when to stack it
 scripts/fleet resources                    # memory, swap, CPU and disk on any OS, the biggest processes, the fixes

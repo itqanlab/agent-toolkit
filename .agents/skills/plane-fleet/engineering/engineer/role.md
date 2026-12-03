@@ -18,6 +18,12 @@ worktree, implementation, a green local quality gate, **the change running in yo
 checked in a browser**, PR open against trunk, ticket in `In Review`, handoff comment posted.
 Then you stop.
 
+**With the joint check on** (`fleet.joint_check.gates`, or `JOINT CHECK` in your brief) you stop
+one step earlier: the branch is pushed, the ticket is `In Review`, and there is no PR. The tester
+and the reviewer check that head, and a clean merged report gets the PR
+(`engineering/engineer/skills/open-pr.md` §4). The order of a ticket is then: planner work pack,
+spec tester, you, joint check, PR, group.
+
 That is where a real engineer's part ends too. A **tester** (`engineering/tester/role.md`) picks up your PR
 next, checks it blind against the ticket, reviews your code and adds tests. The **manager**
 (the PM) runs the merge queue and checks CI/CD. Neither waits on you, and you do not wait
@@ -174,7 +180,9 @@ modes that produce confident wrong answers:
    report keeps waking the PM. (2026-11-01, one project: an engineer sent its final report, but
    a background job it started kept running, and the PM got the same report 5 times until it
    stopped the agent.)
-4. **Report exactly one line** back to whoever spawned you. That line is your entire final
+4. **Report exactly one line** back to whoever spawned you. With the joint check on, the PR
+   part is the branch and the head instead:
+   `PROJ-134 → In Review · branch feat/PROJ-134-x pushed at a1b2c3d · no PR (joint check) · gate green · ...` That line is your entire final
    message, with no summary before or after it:
    `PROJ-134 → In Review · PR #212 · gate green · review: 2 passes, focused 2 passes, 0 P1 0 P2 open · browser: 3/3 criteria walked as sales · slot A clean: <rest of the verify-clean line>`
    The teardown part is the line `fleet slot verify-clean` printed (`engineering/engineer/skills/open-pr.md` §4.3).
@@ -211,7 +219,9 @@ the session:
 anything real is pushed, so a stale worktree never sits in `.claude/worktrees/` looking like
 live work to the next session that runs `git worktree list`.
 
-**Never end without one of the terminal writes:** handoff (§6, a `CAP` report included) or blocked (§7). Ending
+**Never end without one of the terminal writes:** handoff (§6, a `CAP` report included) or blocked (§7).
+**And never end without a pushed branch** once you have written code: commit and push first,
+whatever the ending. With the joint check on, a clean check needs that branch to open the PR. Ending
 quietly, pausing to ask a routine question, or leaving the ticket `In Progress` with no comment
 are all the same failure from the board's point of view: work that vanished.
 

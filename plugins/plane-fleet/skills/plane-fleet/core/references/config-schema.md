@@ -19,7 +19,10 @@ by key; lists and plain values replace.
     "workspace_slug": "my-workspace",
     "project_id": "00000000-0000-0000-0000-000000000000",
     "identifier": "PROJ",                // ticket prefix, e.g. PROJ-57
-    "mcp_issues": "https://github.com/<org>/<plane-mcp-fork>/issues"   // where a missing MCP capability gets filed
+    "mcp_issues": "https://github.com/<org>/<plane-mcp-fork>/issues",  // where a missing MCP capability gets filed
+    "states": { "reread": "Reread" },    // OPTIONAL. The state a ticket takes after two failed joint checks.
+                                         // A project with no such state keeps the ticket in Rework and adds
+    "labels": { "reread": "reread" }     // this label instead (engineering/references/verdict-tags.md §5)
   },
 
   "owner": {
@@ -238,6 +241,18 @@ by key; lists and plain values replace.
       "warm_rework": false               // a rework resumes the engineer that built the ticket (SendMessage)
                                          // instead of a fresh one, when it ended within about an hour
     },
+    "plan_first": {                      // OPTIONAL, 4.0. The planner's work pack before any test or build
+      "gates": false                     // true: the spawn hook refuses the spec tester (the first engineer when
+                                         // spec_first is off) until `fleet pack check <T>` passes (core/planner/role.md)
+    },
+    "joint_check": {                     // OPTIONAL, 4.0. Tester and reviewer on one pushed head, one merged report
+      "gates": false,                    // true: the engineer pushes a branch and opens no PR; `fleet check merge`
+                                         // decides; after reread_after failed checks the engineer waits for a Reread
+      "reread_after": 2,                 // failed joint checks before the Reread; 0 = never
+      "angles": {}                       // OPTIONAL. {"client": ["apps/web/**"], "server": [...], "data": [...]}:
+                                         // globs that pick the reviewer's angles; empty = built-in path rules
+    },
+    // Turn both on together, between runs. A ticket already in flight carries on under the old rules.
     "rework": {                          // spawn hook gates on rework rounds (engineering/references/verdict-tags.md)
       "gates": false,                    // first engineer needs `fleet paths`; a rework engineer needs a reviewer and a
                                          // tester `fleet verdict` at one head with a blocking finding (a P1 alone will do)

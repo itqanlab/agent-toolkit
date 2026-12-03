@@ -5,6 +5,25 @@
 
 ## 4) Local gate, browser review, PR — then stop, do not wait for CI
 
+**Joint check (`fleet.joint_check.gates` on, or `JOINT CHECK` in your brief): no PR.** Build to
+green, run the local gate, commit and push the branch. That is the end of your part. The tester
+and the reviewer then check that pushed head, each on its own, and `fleet check merge` writes one
+report. Only a clean report gets a PR, which the PM opens as a draft. So in this section:
+- step 3b: one self-review pass on your own diff, as with spec first. A P1 or P2 your diff adds
+  or that breaks a spec case is fixed; the rest is named in the handoff. The joint check is the
+  real review.
+- step 4: push the branch, do not run `gh pr create`. `fleet size` takes the ticket id
+  (`fleet size <T>`) once a PR exists; before that, report the estimate from the work pack and
+  your own `git diff --stat origin/<base>...HEAD` count.
+- step 5: the ticket goes to `In Review` with the branch and the head sha in the handoff.
+- **You cannot end without a pushed branch.** Commit what you have (any type the hook takes,
+  `fix:` or `feat:`, never a `wip` type it refuses) and push before any report, a `CAP` or a
+  blocker included. Work that is only in your worktree is lost when the worktree goes.
+  (2026-12-03, one project: a ticket sat In Progress three days with unpushed work and no agent;
+  another engineer ended without a PR.)
+- A rework round after a failed joint check gets the whole merged report. Fix every item in
+  every class it lists, push the same branch, and stop. Do not open a PR in a rework either.
+
 1. **Local gate — run it once, through the push.** The repo's pre-push hook runs exactly
    `quality.pre_push`. Don't run the gate by hand and then push, which runs it again. On
    2026-09-29 that double run cost about 8 minutes between commit and PR. While iterating, run
@@ -118,7 +137,8 @@
    (9 rounds). Two P2s left open "on purpose" came back as blockers.
 
 4. Push once, after the last clean review pass. Review fixes stay local commits until then. The
-   hook runs the full gate here; a failure means fix and push again. Then open the PR:
+   hook runs the full gate here; a failure means fix and push again. With the joint check on,
+   stop after the push: no PR (above). Otherwise open the PR:
    ```bash
    git push -u origin <branch>
    gh pr create --draft --base <trunk> --title "<type>(<scope>): <what> (<TICKET>)" \

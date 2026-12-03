@@ -1365,6 +1365,11 @@ def selftest():
         fleetpm.selftest(check)
         import fleetspec
         fleetspec.selftest(check)
+        # 4.0 plan first and joint check (ATK-61, ATK-62)
+        import fleetpack
+        fleetpack.selftest(check)
+        import fleetjoint
+        fleetjoint.selftest(check)
         guard = os.path.join(FLEET_ROOT, "..", "..", "hooks", "unattended-guard.py")
         if os.path.exists(guard):
             g = subprocess.run([sys.executable, guard, "--selftest"], capture_output=True, text=True)
@@ -1518,7 +1523,26 @@ def round_state(rows, ticket, project, cap):
     else:
         same = any(a.get("used") and a.get("used_at_rounds") == n for a in allows)
         st.update(allowed=bool(same or st["unused"]), needs_allowance=not same)
+        if not st["allowed"] and reread_cleared(project, ticket):
+            st.update(allowed=True, needs_allowance=False, via="reread")
     return st
+
+
+# 4.0 (ATK-62): after two failed joint checks the planner rereads the area (`fleet pack reread`).
+# That reread, newer than the last failed joint check, lets one round past the cap without an
+# owner allowance. The round after it fails again: the reread is older than that failure, so the
+# cap holds again. fleetjoint.py holds the rest of the Reread gate.
+def reread_cleared(project, ticket):
+    """True when a Reread (outcome cases or plan) is newer than the ticket's last failed joint check."""
+    last = {}
+    for r in read_jsonl(state_file("joint", project)):
+        if r.get("ticket") == ticket:
+            last[r.get("head")] = r
+    fails = sorted((r.get("ts") or "") for r in last.values() if r.get("result") == "REWORK")
+    if not fails:
+        return False
+    return any(r.get("ticket") == ticket and r.get("outcome") in ("cases", "plan") and (r.get("ts") or "") > fails[-1]
+               for r in read_jsonl(state_file("reread", project)))
 
 
 def consume_allowance(project, ticket, rounds):
