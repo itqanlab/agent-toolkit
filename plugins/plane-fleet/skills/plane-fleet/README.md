@@ -47,7 +47,7 @@ files by resolving the fleet folder physically, so a symlinked install works.
    finds the agent cards in `agents/<section>/` by itself, named `plane-fleet:<section>:<agent>`. On a
    linked install, link each card file (`agents/core/*.md`, `agents/engineering/*.md`) straight
    into your agents folder, without the section folder: user agents are named by their file, so
-   the PM spawns `fleet-engineer`, `fleet-tester`, `fleet-planner`, `fleet-board` and
+   the PM spawns `fleet-engineer`, `fleet-tester`, `fleet-reviewer`, `fleet-planner`, `fleet-board` and
    `fleet-scanner`. New agent types show up in the next session.
 2. Set the three Plane variables in the environment your agent starts from.
 3. In each repo, let the PM or solo role write `.plane/config.json` on first run, or write it
@@ -108,7 +108,7 @@ the hard stop. Without a meter configured it judges nothing. Turn it off with
 ## The cache keeper hook
 
 `hooks/cache-keeper.py` runs before every `Bash` and `Monitor` call and acts only inside the
-fleet agents (`fleet-engineer`, `fleet-tester`, `fleet-planner`, `fleet-board`, `fleet-scanner`). An agent's
+fleet agents (`fleet-engineer`, `fleet-tester`, `fleet-reviewer`, `fleet-planner`, `fleet-board`, `fleet-scanner`). An agent's
 prompt cache lives 5 minutes, and a call that waits longer makes the next call write the whole
 context again. So it refuses a foreground Bash timeout over 270000 ms and a Monitor deadline
 over 270000 ms, and tells the agent to run the job in the background and check it every 4
