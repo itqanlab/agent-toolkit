@@ -9,8 +9,10 @@
 review-then-tester order below.** When a PR opens, start the reviewer and the tester on the same
 head at the same time. The reviewer is the `fleet-reviewer` agent type, never a general agent:
 it starts at about 20k tokens with a short tool list, where `code-logic-reviewer` started at 56k
-and 52 of its 53 runs compacted (2026-12-02). Brief: fleet folder, ticket, PR, branch, base, head
-sha. Both record `fleet verdict <T> --role ... --head <sha>` with tagged findings. When both are in, the rework
+and 52 of its 53 runs compacted (2026-12-02). Its start file:
+`$L start <T> --role reviewer --cwd <repo> --pr <n> --branch <b> --base <trunk> --head <sha>`; the
+branch's changed files pick its stack packs, so a client-only diff gets the client pack. Prompt:
+fleet folder, ticket, PR, branch, head sha and the start file path. Both record `fleet verdict <T> --role ... --head <sha>` with tagged findings. When both are in, the rework
 brief carries both lists in one message, plus every open path-list item. The spawn hook refuses a
 rework engineer while a verdict is missing or nothing blocks, and after `fleet.rework.hard_max`
 failed rounds. A finding the tool marked follow-up is not argued back into the round: it goes on
@@ -70,10 +72,14 @@ When it finds a per-PR defect, log it as a review escape (`log add --reason "rev
 a run of escapes means the per-PR review isn't working.
 
 ```
+$L start PROJ-134 --role tester --cwd <repo> --slot C --pr 212 --branch <b> --head <sha> --mode verify
 Agent(description: "tester PROJ-134", subagent_type: "fleet-tester", model: "opus",
       run_in_background: true,
-      prompt: "Fleet folder: <fleet>. Test PROJ-134, PR #212, branch <b>. Slot: C. ...")
+      prompt: "Fleet folder: <fleet>. Test PROJ-134, PR #212, branch <b>. Slot C. Read your start file at <path> first; it is your brief.")
 ```
+
+A spec session is the same with `--mode spec` and no PR. The tester's start file never holds the
+diff, the PR body or the engineer's notes; do not add them with `--extra` either.
 
 Pick the tester's executor the same way as an engineer's (`core/pm/skills/spawn.md` §3 Executors). Today's default is
 claude `opus` (`sonnet` for copy/i18n-only), so this is usually the `Agent` call above. If the
