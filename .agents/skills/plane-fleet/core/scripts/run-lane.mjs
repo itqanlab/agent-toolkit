@@ -162,15 +162,21 @@ const added = (before, after, ticket) => {
 // ---------- prompt ----------
 function composePrompt(o, role) {
   const parts = [];
+  const brief = readFileSync(o.brief, "utf8").trim();
+  // A start file (`fleet start`) already holds the role card and links to the long role files;
+  // an old-style brief still gets the full role skill and the standing brief.
+  const startFile = brief.startsWith("<!-- fleet start file");
   parts.push(`# Fleet lane: ${o.role} for ${o.ticket}`);
   parts.push(`Executor: ${o.executor} · model: ${o.model} · sandbox: ${o.sandbox} · working dir: ${o.cwd}`);
   parts.push("");
   // A claude-cli lane is Claude Code itself: skills, hooks and CLAUDE.md work natively, no adapter.
   if (o.kind !== "claude-cli") parts.push(`FIRST read ${ADAPTER} and follow it. It explains how to run a skill written for Claude Code from ${o.executor}.`);
-  if (role?.skill) {
+  if (startFile) {
+    parts.push("Your brief below is your start file: your role card, the ticket's work pack, the tests or check list, the stack packs, and links to read when needed. Follow it; open a linked file only when its moment comes.");
+  } else if (role?.skill) {
     parts.push(`Your role skill: read ${resolve(FLEET_ROOT, expand(role.skill))} in full and follow it exactly, as the ${o.role}. Paths like core/... and engineering/... in it are relative to ${FLEET_ROOT}. Read each file in its skills/ folder only when its step comes, as the role file says. Where it names another role, its file is <section>/<role>/role.md under ${FLEET_ROOT}.`);
   }
-  if (role?.standing_brief) {
+  if (role?.standing_brief && !startFile) {
     parts.push(`FIRST read ${STANDING} and follow it exactly; it is part of this brief.`);
   }
   if (o.sandbox === "read-only") {
@@ -183,7 +189,7 @@ function composePrompt(o, role) {
   parts.push("");
   parts.push("## Brief from the PM");
   parts.push("");
-  parts.push(readFileSync(o.brief, "utf8").trim());
+  parts.push(brief);
   parts.push("");
   parts.push("## Final message");
   parts.push("Your final message is ONLY the report line or block your role skill specifies (or the brief asks for). Nothing before or after it.");

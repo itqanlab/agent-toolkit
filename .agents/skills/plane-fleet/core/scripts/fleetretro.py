@@ -781,10 +781,18 @@ def run(fleetctl, args):
     mark_repeats(findings, os.path.join(fleetctl.STATE_HOME, "retro", f"{ctx['project']}.json"), now,
                  record=not args.no_record and not args.until)
     err = ctx["merge_error"]
+    try:
+        import fleetstart
+        ss = fleetstart.measure(fleetctl, cwd, t0, t1, args.project, args.claude_dir)
+        start_line = fleetstart.summary_line(ss)
+    except Exception as e:
+        start_line = f"start size: not measured ({e})"
     if args.json:
-        print(json.dumps({**d, "thresholds": th, "levels": lv, "findings": findings, "merge_error": err}, indent=2, default=str))
+        print(json.dumps({**d, "thresholds": th, "levels": lv, "findings": findings, "merge_error": err,
+                          "start_size": start_line}, indent=2, default=str))
     else:
         print(render(d, findings, err))
+        print(start_line)
     return 3 if any(f["level"] == "alert" for f in findings) else 0
 
 

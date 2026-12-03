@@ -259,6 +259,20 @@ by key; lists and plain values replace.
       "hard_max": 3,                     // no engineer after this many failed rounds, whatever the allowances; 0 = off
       "require_both": true               // false: one verdict with a blocking finding is enough
     },
+    "stack_packs": [                     // OPTIONAL, `fleet start`: a pack goes into a start file when a path the ticket
+                                         // owns (path list, work pack, --paths, a reviewer's branch diff) matches its glob
+      { "glob": "libs/client/**", "file": "docs/agents/packs/angular.md" },   // file relative to the repo root
+      { "glob": "libs/server/**", "file": "docs/agents/packs/nestjs.md" },
+      { "glob": "**/*.prisma", "file": "docs/agents/packs/data.md", "roles": ["engineer", "reviewer"] },
+                                         // roles: only these roles get it; "always": true adds it to every start file
+      { "glob": "libs/client/**", "file": "docs/agents/packs/review-client.md", "name": "client review", "roles": ["reviewer"] }
+                                         // a reviewer angle is a pack, not another agent type
+    ],
+    "start_budget": {                    // OPTIONAL, `fleet startsize`, `fleet status`, `fleet retro`: first-call context
+      "engineer": 25000, "tester": 25000, // per role, in tokens (input + cache writes + cache reads of the first call).
+      "reviewer": 20000, "planner": 25000, // Defaults shown. A Claude agent's floor is its system prompt, tools, CLAUDE.md
+      "scanner": 15000                   // and memory, so measure a quiet run before you lower one
+    },
     "slot_recipe": {                     // exact per-repo commands, <placeholders> from the slot
       "prereq": [], "free_check": [], "env": [], "up": [], "down": []
     },

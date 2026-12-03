@@ -91,6 +91,8 @@ scripts/fleet spec check PROJ-12            # tests first: may a tester start on
 scripts/fleet pack check PROJ-12            # the planner's work pack has every required section; exit 3 = no
 scripts/fleet check merge PROJ-12 --head <sha>   # tester + reviewer verdicts at one head -> one report, PASS or REWORK
 scripts/fleet size 212                     # a ticket PR's code lines and files against the size ceiling; exit 3 = over
+scripts/fleet start PROJ-12 --role engineer --cwd <repo> --slot A   # one start file: role card, work pack, tests, stack packs, links
+scripts/fleet startsize --since <run start>   # each agent's first-call tokens per role against fleet.start_budget; exit 3 = over
 scripts/fleet held set PROJ-12 --blocked-by PROJ-11   # a ticket skipped for its blockers; status says when to stack it
 scripts/fleet resources                    # memory, swap, CPU and disk on any OS, the biggest processes, the fixes
 scripts/fleet cache-server env --cwd <repo> # one Nx cache for every worktree (eval its output)

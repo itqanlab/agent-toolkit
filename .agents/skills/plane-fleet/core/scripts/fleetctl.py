@@ -1370,6 +1370,8 @@ def selftest():
         fleetpack.selftest(check)
         import fleetjoint
         fleetjoint.selftest(check)
+        import fleetstart
+        fleetstart.selftest(check)
         guard = os.path.join(FLEET_ROOT, "..", "..", "hooks", "unattended-guard.py")
         if os.path.exists(guard):
             g = subprocess.run([sys.executable, guard, "--selftest"], capture_output=True, text=True)

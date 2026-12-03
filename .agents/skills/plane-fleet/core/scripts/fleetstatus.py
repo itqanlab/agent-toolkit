@@ -659,7 +659,12 @@ def collect(fleetctl, cwd):
     except Exception as e:
         dirty = [("?", [f"slot check failed: {e}"])]
     project = reg.get("_project")
-    return {"held_work": held_items, "held_recorded": len(held),
+    try:
+        import fleetstart
+        start_size = fleetstart.status_line(fleetctl, cwd)
+    except Exception as e:
+        start_size = f"start size: not measured ({e})"
+    return {"start_size": start_size, "held_work": held_items, "held_recorded": len(held),
             "machine": machine, "rounds_cap": cap, "dirty_slots": dirty,
             "size_allowed": sorted(size_allowed(fleetctl, project)),
             "stacks": stack_chains(prs, trunk), "one_level": one_level, "pm_context": pm_context_line(cfg), "unlogged": unlogged_spawns(rows), "timer": timer_line(fleetctl.STATE_HOME, project),
@@ -690,7 +695,10 @@ def render(s):
     L += [f"  warning: {w}" for w in m["warnings"]]
     if s.get("timer"):
         L.append(s["timer"])
-    L += [f"budget: {s['budget']}", "slots: " + (" · ".join(s["slots"]) or "none configured")]
+    L += [f"budget: {s['budget']}"]
+    if s.get("start_size"):
+        L.append(s["start_size"] + " (24h)")
+    L += ["slots: " + (" · ".join(s["slots"]) or "none configured")]
     L += held_lines(s.get("held_work"), free_slot_count(s["slots"]))
     for slot, left in s.get("dirty_slots") or []:
         L.append(f"  slot {slot} DIRTY (ports free): {', '.join(left)} · `fleet slot verify-clean {slot}`")
