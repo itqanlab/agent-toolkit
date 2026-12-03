@@ -129,7 +129,8 @@ def apply_policy(reg, role, cands, st, now=None):
     free models, whatever the registry or an override lists."""
     pol = policy(reg)
     notes = []
-    allowed = role in (pol.get("roles") or [])
+    names = ("scan", "scanner") if role in ("scan", "scanner") else (role,)  # scan is scanner's old name
+    allowed = any(n in (pol.get("roles") or []) for n in names)
     is_fresh = fresh(st, pol, now)
     models = st.get("models") or {}
     out = []

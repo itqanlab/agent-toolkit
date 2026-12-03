@@ -294,34 +294,98 @@
     }
   },
   "roles": {
+    "$comment": "4.0 (ATK-67): every fleet role can run on any executor in its `executors` list, with the same start file (`start_role`, from `fleet start`), card, sandbox, timeout and report. `plane` says what the role does on Plane: read, write, or none. Every lane reaches Plane through its own plane MCP server (codex: mcp_approve; claude-ollama: mcp_servers; antigravity: antigravity-setup; opencode: its own config). A read-only lane never writes Plane or the fleet's state files: `via_pm` names what the PM records from its report (`fleet verdict --from-result`). run-lane refuses an executor outside `executors`; `fleet pick` leaves it out.",
+    "planner": {
+      "skill": "core/planner/role.md",
+      "card": "core/planner/card.md",
+      "start_role": "planner",
+      "modes": ["pack", "reread", "plan"],
+      "standing_brief": false,
+      "writes": "the work pack or plan file under {state_home}, `fleet pack check` and `fleet pack reread`; never code, never Plane",
+      "plane": "read",
+      "sandbox": "full",
+      "sandbox_why": "the pack and the Reread are files under {state_home}, outside the repo. Codex read-only and restricted cannot write there, so the lane runs full and the card forbids code edits.",
+      "timeout_sec": 3600,
+      "executors": ["claude", "codex", "claude-ollama", "antigravity", "opencode"]
+    },
     "engineer": {
       "skill": "engineering/engineer/role.md",
+      "card": "engineering/engineer/card.md",
+      "start_role": "engineer",
+      "modes": ["build", "rework"],
       "standing_brief": true,
       "writes": "code, commits, push, PR, Plane",
+      "plane": "write",
       "sandbox": "full",
-      "timeout_sec": 7200
+      "timeout_sec": 7200,
+      "executors": ["claude", "codex", "claude-ollama", "antigravity", "opencode"]
     },
     "tester": {
       "skill": "engineering/tester/role.md",
+      "card": "engineering/tester/card.md",
+      "start_role": "tester",
+      "modes": ["spec", "verify", "case-list", "retest"],
       "standing_brief": true,
-      "writes": "test commits, PR labels, Plane",
+      "writes": "test commits, PR labels, Plane, `fleet spec`, `fleet paths`, `fleet verdict`",
+      "plane": "write",
       "sandbox": "full",
-      "timeout_sec": 5400
+      "timeout_sec": 5400,
+      "executors": ["claude", "codex", "claude-ollama", "antigravity", "opencode"]
+    },
+    "reviewer": {
+      "skill": "engineering/reviewer/card.md",
+      "card": "engineering/reviewer/card.md",
+      "start_role": "reviewer",
+      "standing_brief": false,
+      "writes": "nothing in a lane: the verdict and the REVIEW comment go back in the report",
+      "plane": "read",
+      "via_pm": ["fleet verdict (from the report: fleet verdict <T> --from-result <out>/result.json)", "the REVIEW comment"],
+      "sandbox": "read-only",
+      "timeout_sec": 2700,
+      "executors": ["claude", "codex", "claude-ollama", "antigravity", "opencode"]
+    },
+    "scanner": {
+      "skill": "core/scanner/role.md",
+      "card": "core/scanner/role.md",
+      "start_role": "scanner",
+      "standing_brief": false,
+      "writes": "nothing (report only)",
+      "plane": "read",
+      "sandbox": "read-only",
+      "timeout_sec": 1800,
+      "executors": ["claude", "codex", "claude-ollama", "antigravity", "opencode"],
+      "note": "read-only scans: triage, counting, log reading, summaries."
+    },
+    "board": {
+      "skill": "core/board/role.md",
+      "card": "core/board/role.md",
+      "start_role": "board",
+      "standing_brief": false,
+      "writes": "Plane only: tickets, relations, labels, states, through the plane MCP",
+      "plane": "write",
+      "sandbox": "read-only",
+      "sandbox_why": "no file writes; Plane writes go through the MCP server, which runs outside the file sandbox. Antigravity's read-only guard denies Plane writes and opencode's plan agent is untested for them, so neither runs this role.",
+      "timeout_sec": 2700,
+      "executors": ["claude", "codex", "claude-ollama"]
     },
     "ticket-writer": {
       "skill": "core/planner/skills/write-ticket.md",
       "standing_brief": false,
       "writes": "Plane tickets",
+      "plane": "read",
       "sandbox": "read-only",
-      "timeout_sec": 2700
+      "timeout_sec": 2700,
+      "note": "before 4.0: the planner plans and the board files. Kept for older briefs."
     },
     "scan": {
-      "skill": null,
+      "alias_of": "scanner",
+      "skill": "core/scanner/role.md",
       "standing_brief": false,
       "writes": "nothing (report only)",
+      "plane": "read",
       "sandbox": "read-only",
       "timeout_sec": 1800,
-      "note": "read-only scans: triage, counting, log reading, summaries. No role skill; the brief is the whole task."
+      "note": "the old name of scanner. Its candidates, history and free-model policy still count for scanner."
     },
     "pm": {
       "skill": "core/pm/role.md",
@@ -405,7 +469,8 @@
     "no_explore": "urgent or trunk-red fixes, kinds with allow_explore=false, any second attempt after Rework, and the tester of an experimental engineer",
     "portable_roles": [
       "engineer",
-      "scan"
+      "scan",
+      "scanner"
     ],
     "$comment": "Portable work moves to another candidate when its champion has no budget. Pinned work (testers, escalations) waits."
   },
@@ -474,6 +539,30 @@
           "model": "sonnet"
         }
       ]
+    },
+    "planner": {
+      "*": [
+        {
+          "executor": "claude",
+          "model": "opus"
+        }
+      ]
+    },
+    "reviewer": {
+      "*": [
+        {
+          "executor": "claude",
+          "model": "opus"
+        }
+      ]
+    },
+    "board": {
+      "*": [
+        {
+          "executor": "claude",
+          "model": "sonnet"
+        }
+      ]
     }
   },
   "fallback": {
@@ -490,6 +579,22 @@
       "model": "haiku"
     },
     "ticket-writer": {
+      "executor": "claude",
+      "model": "sonnet"
+    },
+    "planner": {
+      "executor": "claude",
+      "model": "opus"
+    },
+    "reviewer": {
+      "executor": "claude",
+      "model": "opus"
+    },
+    "scanner": {
+      "executor": "claude",
+      "model": "haiku"
+    },
+    "board": {
       "executor": "claude",
       "model": "sonnet"
     }

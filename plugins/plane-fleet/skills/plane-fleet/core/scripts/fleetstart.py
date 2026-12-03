@@ -35,17 +35,21 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROLES = ("engineer", "tester", "reviewer", "planner")
-BUDGET_ROLES = ("engineer", "tester", "reviewer", "planner", "scanner")
-DEFAULT_BUDGET = {"engineer": 25000, "tester": 25000, "reviewer": 20000, "planner": 25000, "scanner": 15000}
+# 4.0 (ATK-67): every fleet role has a start file, whichever executor runs it. The scanner and the
+# board have no card of their own: their role files are short enough to be one.
+ROLES = ("engineer", "tester", "reviewer", "planner", "scanner", "board")
+BUDGET_ROLES = ("engineer", "tester", "reviewer", "planner", "scanner", "board")
+DEFAULT_BUDGET = {"engineer": 25000, "tester": 25000, "reviewer": 20000, "planner": 25000, "scanner": 15000, "board": 15000}
 CARDS = {"engineer": "engineering/engineer/card.md", "tester": "engineering/tester/card.md",
-         "reviewer": "engineering/reviewer/card.md", "planner": "core/planner/card.md"}
+         "reviewer": "engineering/reviewer/card.md", "planner": "core/planner/card.md",
+         "scanner": "core/scanner/role.md", "board": "core/board/role.md"}
 MARK = "<!-- fleet start file v1 -->"
-START_RE = re.compile(r"start-(engineer|tester|reviewer|planner|scanner)\.md\b")
+START_RE = re.compile(r"start-(engineer|tester|reviewer|planner|scanner|board)\.md\b")
 AGENT_ROLE = {"fleet-engineer": "engineer", "fleet-tester": "tester", "fleet-reviewer": "reviewer",
               "fleet-planner": "planner", "fleet-scanner": "scanner", "fleet-board": "board"}
 LOG_ROLE = {"engineer": "engineer", "worker": "engineer", "rework": "engineer", "tester": "tester", "retest": "tester",
-            "review": "reviewer", "reviewer": "reviewer", "planner": "planner", "scan": "scanner", "scanner": "scanner"}
+            "review": "reviewer", "reviewer": "reviewer", "planner": "planner", "scan": "scanner", "scanner": "scanner",
+            "board": "board", "plane": "board"}
 PATH_TOKEN = re.compile(r"(?<![\w@/.-])((?:[\w.-]+/)+[\w.*-]*)")
 
 # What each role may need later, with the moment it is needed. Links only, never content.
@@ -90,6 +94,16 @@ READ_LATER = {
         ("core/planner/skills/write-ticket.md", "you investigate an outcome or write a ticket body"),
         ("core/references/config-schema.md", "a config key the plan depends on"),
         ("core/references/plane-api.md", "before your first board query"),
+        ("core/references/non-claude-adapter.md", "you run as a Codex or opencode lane"),
+    ],
+    "scanner": [
+        ("core/references/plane-api.md", "before your first board query"),
+        ("core/references/non-claude-adapter.md", "you run as a Codex or opencode lane"),
+    ],
+    "board": [
+        ("core/references/plane-api.md", "before your first call: every call, its cost, how to read a write back"),
+        ("engineering/references/ticket-rules.md", "the filing ladder, the size table and the shape rules"),
+        ("core/planner/skills/write-ticket.md", "§0, §3 and §4: the board, the ticket template, the filing rules"),
         ("core/references/non-claude-adapter.md", "you run as a Codex or opencode lane"),
     ],
 }
@@ -301,12 +315,14 @@ def build(fc, a, cwd):
                      "chars 0. Then its comments: `SPEC:`, `CASE LIST:`, `PM SCOPE DECISION:` and rulings are part of it.")
     L.append("")
 
-    # 3. tests or check list
-    L.append("## 3. Tests or check list")
-    L.append("")
-    sec, items = spec_section(fc, project, ticket, a.role)
-    L += sec
-    L.append("")
+    # 3. tests or check list (not for the scanner or the board: they read or file, they do not check a build)
+    items = []
+    if a.role not in ("scanner", "board"):
+        L.append("## 3. Tests or check list")
+        L.append("")
+        sec, items = spec_section(fc, project, ticket, a.role)
+        L += sec
+        L.append("")
 
     # 4. stack packs
     owned = [p.strip() for p in (a.paths or "").split(",") if p.strip()]
