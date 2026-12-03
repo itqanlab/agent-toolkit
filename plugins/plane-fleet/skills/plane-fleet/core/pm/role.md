@@ -167,3 +167,50 @@ live customer flow (§8), or — every session, not a blocker but still a requir
 Backlog census (`core/pm/skills/preflight.md` §0.5) that turned up a stranded chain or an undecided ticket parked where
 nothing will ever pick it up. Report the blocker (or the census question) in a sentence and
 carry on with the rest of the queue rather than idling once you have an answer.
+
+---
+
+## Environment and board hygiene (ATK-64, ATK-65)
+
+Commands that catch what went wrong on 2026-12-03 in one project's run. Each line says when you
+run it. Paths are under `<fleet>/core/scripts/`.
+
+- **Every report and every owner message goes through `fleet lint-report` first.** Write the
+  text to a file (or pipe it) and run `fleet lint-report <file|-> --cwd <repo>`. A ticket is
+  `PROJ-N`, a PR is `#N`, and nothing else is a bare 3 to 5 digit number. Fix each flagged
+  number before you send. (That day the PM mixed up HLMNA-1711 and PR #1711 three times, and
+  ten ticket numbers were also PR numbers.)
+- **Before `fleet questions add`, read the ticket's comments** (`workitem_comment list`) and
+  pass them: `fleet questions add --ticket T --text "..." --comments <file|->`. It refuses
+  (exit 3) when a comment already carries an owner ruling ("Owner answer", "Owner ruling",
+  "Owner decision") or a closed question on T has an answer, and prints that ruling: act on it.
+  `--force` only for a question that is really new. When the owner answers on the ticket,
+  `fleet questions check --ticket T --comments <file|->` closes the open questions with that
+  ruling in the same step. When the owner answers in chat, `fleet questions close <id> --answer
+  "..."` prints an `Owner ruling (qN): ...` line: post it on the ticket so the next check finds it.
+- **When the machine gate refuses, read why.** A refused `fleet resources --gate heavy` and a
+  closed `fleet resources` now name the biggest CPU and memory users outside the fleet and any
+  orphan (parent 1, older than `fleet.resources.orphan_hours`). `fleet resources --hogs` gives
+  the whole list. It never kills anything. Tell the owner what it names, with the kill command
+  it prints, and wait for their word before you run it on anything that is not fleet work.
+- **After you accept an agent's final report, run `fleet agent-end <TICKET> --cwd <repo>`.** It
+  stops the Nx daemons running from that ticket's worktrees and the watchers named after the
+  ticket, nothing else. The SubagentStop hook already sweeps the daemons of agents that have
+  really ended (`fleet agent-end --ended`); watchers are only stopped by name, because a live
+  watcher means the agent waits.
+- **At the start of a run and once an hour, run `fleet stale --in-progress <the In Progress
+  ids from Plane> --cwd <repo>`.** It names worktrees with uncommitted or unpushed work and no
+  live agent, and In Progress tickets nobody works on. `fleet status` shows the worktree count
+  too. Save that work with `fleet stale --save [--ticket T]`: it commits as is with
+  `fleet.stale.commit_type` and pushes, never with `--no-verify`. A hook that refuses is
+  reported; then set a commit type the hook allows or tell the owner. Then respawn the ticket,
+  or move it back to Todo with a comment. (A ticket sat In Progress 3 days with 2 local
+  commits and 14 unsaved files, and the hook refused a "wip" type.)
+- **Blocked and held counts are exact now.** Read relations with `workitem tree` (an epic or a
+  parent: every child's `blocked_by` in one call) or `workitem_relation list` (one ticket), and
+  feed them in: `fleet held sync --relations <file|-> --cwd <repo>`. Never call a blocked count
+  a lower bound again; a scanner can read the relations for you and return the JSON.
+- **Before a group CI, run the isolation precheck** (`core/pm/skills/merge-queue.md`, "Isolation
+  precheck before a group CI").
+- **A split ticket's parent is closed by fleet-board**, with a comment naming its children
+  (`core/board/role.md`). Brief the board with the split; do not leave the parent open.
