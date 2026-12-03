@@ -22,6 +22,11 @@ planner work pack → spec tester → engineer (pushes a branch, no PR) → join
 reviewer separately, one merged report) → draft PR → group. Two failed joint checks send the
 ticket to Reread: the planner rereads the area as a class, then one round against the full list.
 
+Any role (planner, engineer, tester, reviewer, scanner, board) can run on Claude or on another
+coding CLI with the same start file, gates and report. The PM picks per spawn: `fleet pick`
+gives a default from owner pins and history, the PM takes it or overrides it with a reason,
+then `fleet start`, `fleet gates check` and the spawn (`core/pm/skills/spawn.md` §3).
+
 All paths below are relative to this folder, the one that holds this file.
 
 ## Sections
@@ -99,7 +104,8 @@ scripts/fleet cache-server env --cwd <repo> # one Nx cache for every worktree (e
 scripts/fleet slot-template clone A --cwd <repo>   # slot A's DB from the migrated, seeded template; exit 3 = run the recipe
 scripts/fleet gate-stamp check --pr 212    # a group PR may merge on the local gate stamp
 scripts/fleet watch PROJ-12-ci -- gh run watch 123   # one background watcher per name; a second start is refused
-scripts/fleet pick --role engineer --kind api --cwd <repo>
+scripts/fleet pick --role engineer --kind api --ticket PROJ-12 --cwd <repo> --text   # a default executor and model, and why
+scripts/fleet gates check --role engineer --ticket PROJ-12   # the spawn gate the Claude hook and every lane run; exit 3 = refused
 scripts/fleet cost --since 2026-10-01      # real spend and time per merged ticket
 scripts/fleet cost --ticket PROJ-12        # one ticket's sessions in order
 scripts/fleet retro --since <run start> --cwd <repo>   # numbered findings on the run: cause, fix, owner; exit 3 on an alert

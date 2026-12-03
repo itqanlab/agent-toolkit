@@ -1,6 +1,7 @@
 # Running a fleet role from Codex, opencode or Antigravity
 
-You are a fleet session (engineer, tester, scan, ...) started by the PM through `fleet`.
+You are a fleet session (planner, engineer, tester, reviewer, scanner or board) started by the
+PM through `fleet`.
 The role skills were written for Claude Code. This page says how to follow them from Codex,
 opencode or the Antigravity CLI (agy). Everything else in your role skill and the standing brief applies to you unchanged.
 
@@ -22,6 +23,12 @@ opencode or the Antigravity CLI (agy). Everything else in your role skill and th
   upload a screenshot, log or file to an outside host (catbox, imgur, pastebins, file drops), and never open a tunnel (cloudflared, ngrok, localtunnel) to make a local file reachable
   to get a URL: that publishes the app's screens to anyone with the link. (Same run: a lane
   uploaded a slot screenshot to catbox.moe.)
+- What your role may do on Plane is in the lane prompt (`roles.<role>.plane` in `executors.json`):
+  `write` (engineer, tester, board), or `read` (planner, reviewer, scanner). A read role never
+  creates, updates or comments, even though the MCP would let it.
+- A read-only lane cannot write the fleet's state files (`fleet verdict`, `fleet spec`, ...).
+  When your role would run one, end your report with the exact command lines instead. The PM
+  records them (`fleet verdict --from-result`). Never look for a way around the sandbox.
 - The rules in `core/references/plane-api.md` apply to you: raw HTML in
   `description_html` and `comment_html`, send `priority` with every state change, read each
   write back.
@@ -60,6 +67,9 @@ Don't use it, and say so in your final message.
   `npx husky` first, as the standing brief says.
 - Claude Code's own PreToolUse hooks (the Plane API blocker, the usage pacer) do not run in
   your session. Their rules still bind you. Follow them by hand.
+- The spawn gates do run for you: `run-lane` asks the same `fleetgates` check the Claude hook
+  asks before your lane starts (work pack, Reread, rounds cap, spec, size). If you are running,
+  the gates let you in.
 - Never raise a budget, threshold or timeout to get green. Report it.
 
 ## Antigravity only
@@ -95,6 +105,8 @@ Your last message is the role skill's report line or block, nothing else. The PM
 `result.json` and acts on it. Examples:
 
 - engineer: `PROJ-134 → In Review · PR #212 · gate green · browser: 3/3 criteria walked as sales · slot A torn down`
+- reviewer: the `review — …` block from its card, then its `fleet verdict` lines and the
+  `REVIEW` comment text
 - engineer blocked: `PROJ-134 BLOCKED → Todo · waiting on <what>`
 - tester: the `test — …` block from the tester skill
 - scan: whatever the brief's report contract asks for
