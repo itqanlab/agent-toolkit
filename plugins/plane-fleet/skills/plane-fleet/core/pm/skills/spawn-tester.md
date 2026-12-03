@@ -5,6 +5,41 @@
 
 ## 4) Spawn a tester the moment a PR opens — no CI wait
 
+**Joint check (`fleet.joint_check.gates` on): this section replaces the PR-first order below for
+tickets that started after the gate.** The engineer reports a pushed branch and a head sha, and
+no PR. Then:
+
+1. `fleet check angles <T> --head origin/<branch>` prints the review angles (client, server,
+   data) from the touched paths.
+2. Spawn both on that head, at the same time, each blind to the other: the tester (`fleet-tester`,
+   a slot, brief: ticket, branch, head sha, `JOINT CHECK`) and the reviewer (`fleet-reviewer`, no
+   slot, brief: ticket, branch, base, head sha, the angles). Never paste one's list into the
+   other's brief.
+3. When both have recorded `fleet verdict` at that head:
+   `fleet check merge <T> --head <sha>`. It writes one report
+   (`<state_home>/packs/<project>/<T>/joint-<sha7>.md`): duplicates removed, severity, grouped by
+   class, and one PASS or REWORK. Exit 4 means a verdict is missing.
+4. **PASS** (exit 0): open the PR as a draft,
+   `gh pr create --draft --base <trunk> --head <branch> --title "<type>(<scope>): <what> (<T>)" --body "<the report's path and result>"`,
+   label it `qa-approved`, set the ticket `Approved` (priority kept), and queue it for a group.
+   Run `fleet size <PR>` now; over the ceiling with no allowance is the planner's split, as below.
+   Log the tester's row as `verify_pass`.
+5. **REWORK** (exit 3): ticket to `Rework`, log `verify_fail` as usual, and spawn ONE engineer
+   with the whole report as the brief: every class and every item, nothing added.
+6. **Second REWORK: Reread.** The report says so. Set the ticket to the `Reread` state
+   (`plane.states.reread`); a project without one keeps `Rework` and gets the label `reread`. The
+   hook refuses the engineer. Spawn `fleet-planner` with "Reread <T>" (`core/planner/role.md`,
+   "Reread"). Its outcome decides the next step: `cases` or `plan` → the spec tester adds the new
+   cases as failing tests (`fleet spec amend`), then one engineer round; `split` → fleet-board
+   files the plan; `question` → `fleet questions add`, then the planner records `cases` once it is
+   answered. The Reread replaces asking the owner for one more round. `fleet check reread <T>`
+   tells you what the hook will say.
+7. The round after a Reread fails too: merge what holds and file the rest, or split. Only now is
+   it an owner question (`fleet rounds allow`), and `fleet.rework.hard_max` still holds.
+
+The focused review and the review gate below are the reviewer's half of the joint check now;
+do not run them again as a separate step.
+
 **With `fleet.rework.gates` on (`engineering/references/verdict-tags.md`), this replaces the
 review-then-tester order below.** When a PR opens, start the reviewer and the tester on the same
 head at the same time. The reviewer is the `fleet-reviewer` agent type, never a general agent:

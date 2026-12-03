@@ -19,10 +19,12 @@ the build, and the spawn hook enforces the order.
 
 | Step | Who | Done when | The hook checks |
 |---|---|---|---|
+| 0. Work pack | the planner (`core/planner/role.md`, "Work pack") | `fleet pack check <T>` passes, `WORK PACK:` comment posted | with `fleet.plan_first.gates` on, the spec tester spawn needs a passing pack |
 | 1. Ready | you, the planner, the owner | the ticket is under the size ceiling and every rule it needs is decided | no open `fleet questions` item on the ticket before the first engineer |
 | 2. Spec | a tester in spec mode (`engineering/tester/skills/spec.md`) | failing tests pushed on the ticket branch, `fleet spec mark` and `fleet paths` recorded, `SPEC:` comment posted | — |
 | 3. Build | an engineer | the spec green at the head, recorded with `fleet spec green`, every path-list item done, base merged in, PR open | the first engineer spawn needs the spec mark and, with `fleet.rework.gates` on, the path list |
 | 4. Verify | a tester | spec green in its slot, visual cases walked, regression specs run | spec files untouched, green record at the head, branch current with its base |
+| 4b. Joint check | the tester and fleet-reviewer, separately, then `fleet check merge` | one merged report, PASS or REWORK (`engineering/references/verdict-tags.md` §5) | with `fleet.joint_check.gates` on, no PR before PASS; Reread after two REWORKs |
 | 5. Merge | you | as in `core/pm/skills/merge-queue.md`, with `small_groups` when it is on | — |
 
 ### Spawning the spec session
@@ -56,7 +58,9 @@ in the spec is a question for the tester: amend the spec first, then spawn.
    `SendMessage` instead of spawning a fresh engineer. It still holds the code and the reasons.
    Log it like a spawn, with `--set warm=true`, so the review can compare the two.
 4. The rework cap (`fleet rounds`) stays. At the cap the owner decides, as in
-   `core/pm/skills/spawn-tester.md`.
+   `core/pm/skills/spawn-tester.md`. With `fleet.joint_check.gates` on, the cap is met by the
+   Reread instead: the planner rereads the area, the tester amends the spec with the new cases,
+   and one round goes ahead without an owner allowance (`engineering/references/verdict-tags.md` §5).
 
 ### The ticket is frozen once its spec is marked
 

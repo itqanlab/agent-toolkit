@@ -66,6 +66,14 @@ trunk or in a group, never on a branch that is itself stacked (`core/pm/skills/m
 **With `fleet.trials.spec_first` on, a ticket is picked for a build only when its spec is marked**
 (`fleet spec show <T>`), and spec sessions run ahead of the builds (`core/pm/skills/spec-first.md`).
 
+**With `fleet.plan_first.gates` on, the planner writes the work pack first.** A claimed code ticket
+gets a `fleet-planner` spawn (`planner <T> work pack`, no slot) before the spec tester. Its open
+questions go to the owner once, with the planner's recommendation, through `fleet questions add`.
+A pack with an `Allowance:` other than none: record it at once with
+`fleet size allow <T> --reason "work pack allowance: <the pack's line>"`, so nobody rules on size
+mid-run. `fleet pack check <T>` must pass before the spec tester; the spawn hook refuses it
+otherwise. Packs run ahead like specs: while engineers build, the planner packs the next tickets.
+
 **One rule: a held-work line is answered in the same turn.** Either spawn the ticket stacked on
 the named branch (`core/pm/skills/spawn.md`, stacked brief), or log why not:
 `fleet log add --role pm --ticket PROJ-12 --executor claude --model <yours> --outcome decision

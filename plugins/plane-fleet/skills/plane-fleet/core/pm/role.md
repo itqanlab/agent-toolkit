@@ -37,6 +37,16 @@ Todo ─PM claims─▶ In Progress ─engineer─▶ In Review ─tester─▶ 
                                                                         └▶ Rework ─PM re-queues─▶ (fresh engineer) ─▶ In Review …
 ```
 
+With the 4.0 gates on (`fleet.plan_first.gates`, `fleet.joint_check.gates`), a ticket that starts
+after they turned on runs:
+
+```
+Todo ─PM claims─▶ planner work pack ─▶ spec tester ─▶ In Progress ─engineer pushes, no PR─▶ In Review
+  ─joint check (tester + reviewer, one merged report)─┬▶ PASS: draft PR, Approved ─▶ group ─▶ Merged ─▶ Done
+                                                      ├▶ REWORK: one round with the whole report
+                                                      └▶ 2nd REWORK: Reread (planner) ─▶ spec amend ─▶ one round
+```
+
 **Your context is the scarce resource.** Workers and verifiers hand you one line each; the
 payload lives in Plane comments. Read a ticket's comments only when you need them — ordering a
 merge, diagnosing a red trunk, writing a Rework ticket.
@@ -56,6 +66,7 @@ merge, diagnosing a red trunk, writing a Rework ticket.
 | `skills/deploy-and-done.md` | a group merged: deploy, confirm CI/CD, Done, tell the client | `core/pm/skills/deploy-and-done.md` §6 |
 | `skills/ruling.md` | before you post a `PM SCOPE DECISION:`: name the source, or mark it a guess | new in 2.15.0 |
 | `skills/spec-first.md` | `fleet.trials.spec_first` is on: a tester writes the ticket as failing tests before the engineer | new in 3.2.0 |
+| `skills/spawn.md` §3 "The order of one ticket", `skills/spawn-tester.md` "Joint check" | the 4.0 gates are on: work pack, spec, engineer, joint check, PR | new in 4.0 |
 | `skills/retro.md` | a run starts (start the retro watcher), the watcher exits, a group merged, the run ends (retro, then review) | new in 2.7.0; review in 2.12.0 |
 
 ## Autonomy contract — read this before anything else
