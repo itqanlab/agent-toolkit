@@ -16,6 +16,13 @@ holds a heavy Claude spawn while the gate is closed.
   fleet resources [--cwd DIR] [--json] [--top N]
   fleet resources --wait [--max-wait SEC]    block until the gate opens (lanes run this
                                              before Jest, Playwright or a server)
+  fleet resources --hogs [--json]            the top CPU and memory users that are not fleet
+                                             work, and orphaned processes (parent 1) older than
+                                             orphan_hours, with the kill command (fleetproc.py)
+
+A refused gate (`--gate` that holds, `--wait` still closed, a plain run past ok) also names the
+biggest users outside the fleet and any orphan, so "closed" always says why (2026-12-03: four
+42-hour ffmpeg orphans held load 28 on 12 cores and the gate only said "closed").
 
 Levels and exit codes: 0 ok · 1 tight (spawn light work only) · 2 closed (spawn nothing)
 · 3 critical (spawn nothing, and free memory now: see `fixes`).
@@ -549,10 +556,16 @@ def main(argv):
     ap.add_argument("--wait", action="store_true"); ap.add_argument("--max-wait", type=int, default=240)
     ap.add_argument("--gate", choices=["heavy", "light"], help="exit 0 when a new session of this weight may start, 2 when not")
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--hogs", action="store_true", help="name the machine's users outside the fleet and its orphans")
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import fleetproc
+    if a.hogs:
+        return fleetproc.hogs_main(a.cwd or os.getcwd(), a.json)
     cfg, paths, wdirs = context(a.cwd or os.getcwd())
+    why = lambda: fleetproc.gate_why(paths, wdirs, cfg)
     if a.wait:
         # light samples (no process list) until the gate opens or the wait runs out; at most
         # 240 s by default so a Claude session's prompt cache survives the call
@@ -563,20 +576,27 @@ def main(argv):
                 break
             time.sleep(min(20, max(1, end - time.time())))
         print(f"machine: {summary_line(s, j)}" + ("" if j["code"] <= 1 else " · still closed, wait again or report"))
+        if j["code"] > 1:
+            print("\n".join(why()))
         return j["code"]
     s = attach_tool_caches(probe(paths, top_n=a.top), cfg); j = judge(s, cfg, wdirs)
     if a.gate:
         ok = admit(j, a.gate == "heavy")
+        w = [] if ok else why()
         if a.json:
             print(json.dumps({"admit": ok, "level": j["level"], "room_heavy": j["room_heavy"], "summary": summary_line(s, j),
-                              "reasons": j["reasons"], "hogs": j["hogs"], "warnings": j["warnings"]}))
+                              "reasons": j["reasons"], "hogs": j["hogs"], "warnings": j["warnings"], "why": w}))
         else:
             print(("admit" if ok else "hold") + f" {a.gate}: {summary_line(s, j)}")
+            if w:
+                print("\n".join([f"  {r}" for r in j["reasons"]] + w))
         return 0 if ok else 2
     if a.json:
         print(json.dumps({**j, "summary": summary_line(s, j), "sample": {k: v for k, v in s.items() if k != "procs"}}, indent=2))
     else:
         print(render(s, j))
+        if j["code"] >= 1:
+            print("\n".join(why()))
     return j["code"]
 
 
