@@ -202,7 +202,7 @@ function composePrompt(o, role) {
   else if (role?.plane === "read") parts.push("Plane: read only, through your plane MCP server. Never create, update or comment.");
   if (o.sandbox === "read-only") {
     const viaPm = Array.isArray(role?.via_pm) && role.via_pm.length
-      ? ` You cannot write the fleet's state files either: end your report with the exact commands your role would run for ${role.via_pm.join(" and ")}, one per line, and the PM records them.`
+      ? ` You cannot write the fleet's state files either. End your report with ${role.via_pm.join(", then ")}. The PM records them for you.`
       : "";
     parts.push(role?.plane === "write"
       ? "This lane is READ-ONLY for files. Do not edit files, commit or push. Your Plane writes go through the plane MCP only." + viaPm

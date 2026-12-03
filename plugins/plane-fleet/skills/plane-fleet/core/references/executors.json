@@ -339,7 +339,8 @@
       "standing_brief": false,
       "writes": "nothing in a lane: the verdict and the REVIEW comment go back in the report",
       "plane": "read",
-      "via_pm": ["fleet verdict (from the report: fleet verdict <T> --from-result <out>/result.json)", "the REVIEW comment"],
+      "via_pm": ["the exact `fleet verdict` command(s) you would run, one per line", "the text of your `REVIEW <sha>:` comment"],
+      "via_pm_note": "the PM records them: `fleet verdict --from-result <out>/result.json`, and posts the comment",
       "sandbox": "read-only",
       "timeout_sec": 2700,
       "executors": ["claude", "codex", "claude-ollama", "antigravity", "opencode"]
