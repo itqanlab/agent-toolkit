@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Needs git, the GitHub CLI (gh) signed in, python3 and node 18 or newer, and a Plane MCP server named plane (see README.md). Optional: other coding CLIs for non-default executors. Network access to Plane and GitHub."
 metadata:
   author: itqanlab
-  version: 3.3.1
+  version: 3.4.0
   category: devops
   short: "Run a Plane board with sections of agent roles"
   starter: "fleet run: work the board until the queue is empty"
@@ -50,7 +50,7 @@ Read the role file and follow it exactly. It names its skill files and when to r
 
 The plugin's `agents/` folder holds one short card per role, grouped by section, each carrying
 only the tools its role uses: `core/` holds `fleet-planner`, `fleet-board` and `fleet-scanner`;
-`engineering/` holds `fleet-engineer`, `fleet-tester` and `fleet-reviewer`. A card points its agent at the role
+`engineering/` holds `fleet-engineer`, `fleet-tester`, `fleet-reviewer` and `fleet-frontend`; `core/` also holds `fleet-research`. A card points its agent at the role
 file. The PM spawns them as sub-sessions, one per ticket or PR. With no sub-sessions, run solo
 mode, or one engineer or tester role by hand. Install notes are in `README.md`.
 
