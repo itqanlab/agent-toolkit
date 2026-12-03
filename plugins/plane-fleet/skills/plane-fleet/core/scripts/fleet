@@ -48,6 +48,7 @@
 #   fleet stale [--save [--no-push] [--ticket T]] [--in-progress T1,T2 | --board FILE|-] [--alert]
 #                                       unsaved worktrees and In Progress tickets with no live agent
 #   fleet group-precheck [--cwd DIR] [--base REF] [--dry-run]   fleet.group_precheck_cmd on a group branch
+#   fleet lint-report <file|-> [--ident PROJ]   bare ticket or PR numbers in a report (PROJ-N and #N only)
 #   --- end ---
 #   fleet antigravity-setup             register Plane and the read-only rules with agy, once
 #   fleet mcp-exec <name>               start an MCP server from ~/.claude.json (agy runs this)
@@ -63,6 +64,12 @@ if ! command -v node >/dev/null 2>&1 || ! command -v opencode >/dev/null 2>&1 ||
   export PATH
 fi
 case "${1:-}" in
+  # --- machine, environment and board hygiene (ATK-64, ATK-65) ---
+  agent-end) shift; exec python3 "$here/fleetproc.py" "$@" ;;
+  stale) shift; exec python3 "$here/fleetstale.py" "$@" ;;
+  group-precheck) shift; exec python3 "$here/fleetprecheck.py" "$@" ;;
+  lint-report) shift; exec python3 "$here/fleetlint.py" "$@" ;;
+  # --- end ---
   resources) shift; exec python3 "$here/fleetres.py" "$@" ;;
   watch) shift; exec python3 "$here/fleetwatch.py" "$@" ;;
   findings) shift; exec python3 "$here/fleetfindings.py" "$@" ;;
@@ -77,9 +84,6 @@ case "${1:-}" in
   pm) shift; exec python3 "$here/fleetpm.py" "$@" ;;
   spec) shift; exec python3 "$here/fleetspec.py" "$@" ;;
   paths|verdict|rework) exec python3 "$here/fleetrework.py" "$@" ;;
-  agent-end) shift; exec python3 "$here/fleetproc.py" "$@" ;;
-  stale) shift; exec python3 "$here/fleetstale.py" "$@" ;;
-  group-precheck) shift; exec python3 "$here/fleetprecheck.py" "$@" ;;
   pick|budget|log|stats|report|cost|retro|review|selftest|apply|seed|config|free-models|status|held|rounds|queue|questions) exec python3 "$here/fleetctl.py" "$@" ;;
 esac
 exec node "$here/run-lane.mjs" "$@"
