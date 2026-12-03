@@ -472,7 +472,12 @@
       "scan",
       "scanner"
     ],
+    "history_margin": 0.05,
+    "history_comment": "fleet pick (4.0): when the champion and another candidate both have min_samples scored runs for this role (and kind, else the whole role), the one with the higher first-pass rate by more than history_margin is the default; ties go to fewer rounds, then lower cost. Owner pins (`pins`) always win.",
     "$comment": "Portable work moves to another candidate when its champion has no budget. Pinned work (testers, escalations) waits."
+  },
+  "pins": {
+    "$comment": "Owner pins (4.0): `pins.<role>.<kind>` or `pins.<role>.*` = {executor, model, effort?, reason}. A pin is the default for every spawn of that role and kind, whatever history says; set it in the user override or .plane/config.json fleet.executors.pins. The PM may still override one spawn with a reason. None shipped."
   },
   "candidates": {
     "$comment": "Per role, per task kind ('*' = any kind without its own list). First is the champion, the rest are challengers. Claude only by default; add codex/opencode entries in your user override to opt in.",

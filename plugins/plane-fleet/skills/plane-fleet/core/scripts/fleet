@@ -3,9 +3,10 @@
 #   fleet <codex|opencode|antigravity|claude-ollama> --model <m> --role <role> --ticket <ID> --cwd <dir> \
 #               --brief <file> --out <dir> [--sandbox restricted|full|read-only] \
 #               [--timeout <sec>] [--effort <level>] [--dry-run] [--ignore-budget]
-#   fleet pick   --role <role> [--kind K] [--triggers a,b] [--urgent] [--attempt N] [--pair-with exe:model]
+#   fleet pick   --role <role> [--kind K] [--ticket T] [--text] [--triggers a,b] [--urgent] [--attempt N] [--pair-with exe:model]
+#               the default executor and model for one spawn, from owner pins and history; the PM decides
 #   fleet budget [line|status|check EXE|backoff EXE]
-#   fleet log    add|backfill ... [--set k=v ...] [--from-result <out>/result.json]
+#   fleet log    add|backfill ... [--set k=v ...] [--from-result <out>/result.json] [--picked exe:model [--override "why"]]
 #   fleet stats  [--role R] [--project P]   fleet report --project P --since ISO   fleet selftest
 #   fleet cost   [--since ISO] [--ticket T] [--json] [--backfill]   real spend and time per ticket
 #   fleet apply  [--dry-run]           fleet seed       fleet models

@@ -4,13 +4,17 @@
 One module, used by the PM (through the fleet command), by run-lane.mjs before it launches a lane,
 and by the Claude usage-pacer hook. Standard library only. Never prints secrets.
 
-  fleetctl.py pick    --role R [--kind K] [--triggers a,b] [--urgent] [--attempt N]
-                      [--pair-with exe:model [--pair-experiment]] [--cwd DIR] [--seed N]
+  fleetctl.py pick    --role R [--kind K] [--ticket T] [--triggers a,b] [--urgent] [--attempt N]
+                      [--pair-with exe:model [--pair-experiment]] [--cwd DIR] [--seed N] [--text]
+                      the default executor and model for one spawn: owner pin > escalation > history
+                      (executor-outcomes.jsonl: first pass, rounds, minutes, cost per role and kind)
+                      > the configured champion; 1 in 5 an experiment. The PM decides.
   fleetctl.py budget  [status|line|check EXE [--model M]|backoff EXE [--minutes M] [--reason TEXT]|lane-start EXE] [--json]
   fleetctl.py log     add --ticket T --role R --executor E --model M --outcome O [--kind K]
                       [--set k=v ...] [k=v ...] [--from-result <lane>/result.json] [--force]
                       verify_fail: --cause C [--defect D] [--in-list yes|no] [--severity s1|s2|s3] [--repeat yes|no]
                       --outcome spawn: the row written when a session starts; its result row is not a repeat
+                      --picked exe:model: the pick's default; a different executor/model needs --override "<why>"
                       (a row matching one already logged is refused without --force)
   fleetctl.py log     backfill --ticket T --role R --set k=v [k=v ...]
   fleetctl.py stats   [--role R] [--kind K] [--project P] [--json]
@@ -826,27 +830,209 @@ def candidates_for(reg, role, kind, notes=None):
     return cands, (kind if kind in table else "*")
 
 
-def pick(reg, role, kind=None, triggers=(), urgent=False, attempt=0, pair_with=None, pair_experiment=False, rng=random):
+# ---------------------------------------------------------------- pick: history and pins (4.0, ATK-67)
+# Any role can run on any executor its registry entry lists. `fleet pick` gives the PM a default
+# for each spawn: an owner pin, else an escalation, else what history says works best for this
+# role and kind, else the configured champion. The PM decides; `fleet log --picked` records
+# whether it took the default and why not.
+ROLE_ALIASES = {"scan": ("scan", "scanner"), "scanner": ("scanner", "scan")}
+
+
+def role_names(role):
+    return ROLE_ALIASES.get(role, (role,))
+
+
+def role_allows(reg, role, executor):
+    """False when roles.<role>.executors exists and leaves this executor out."""
+    ent = (reg.get("roles") or {}).get(role) or {}
+    if ent.get("alias_of"):
+        ent = {**((reg.get("roles") or {}).get(ent["alias_of"]) or {}), **ent}
+    lst = ent.get("executors")
+    return not isinstance(lst, list) or executor in lst
+
+
+def pin_for(reg, role, kind):
+    """The owner's pin for this role and kind: pins.<role>.<kind>, pins.<role>.*, or pins.<role> itself."""
+    for name in role_names(role):
+        tab = (reg.get("pins") or {}).get(name)
+        if not isinstance(tab, dict):
+            continue
+        if tab.get("executor"):
+            return tab
+        for k in (kind, "*"):
+            p = tab.get(k) if k else None
+            if isinstance(p, dict) and p.get("executor") and p.get("model"):
+                return p
+    return None
+
+
+def session_rows(rows):
+    """Rows that are sessions with a result: no start rows, PM markers, deferrals or usage rows."""
+    return [r for r in rows if r.get("type", "spawn") == "spawn" and not r.get("usage_only")
+            and r.get("outcome") not in ("deferred", *START_OUTCOMES) and r.get("outcome") not in MARKER_OUTCOMES]
+
+
+FINISHED = ("pr_opened", "verify_pass", "verify_fail", "done")
+
+
+def history_for(reg, rows, role, kind, cands):
+    """Per candidate: n, the score it is judged on, failed rounds on the tickets it built (engineer),
+    mean minutes and mean cost, for this kind; the whole role when the kind has too little history
+    for the champion. Also `others`: executors with history in this role that the list leaves out.
+
+    The score: an engineer's first pass (its first joint check, else its first test). Other roles
+    use their own first-pass signal once min_samples runs are scored, else the share of sessions
+    that finished with a result (a verdict, a PR) rather than blocked, failed or stale."""
+    m = int((reg.get("selection") or {}).get("min_samples", 5))
+    names = set(role_names(role))
+    sess = [r for r in session_rows(rows) if r.get("role") in names]
+    by_ticket = {}
+    for r in rows:
+        if r.get("ticket"):
+            by_ticket.setdefault((r.get("project"), r.get("ticket")), []).append(r)
+
+    def stats(key, k):
+        rs = [r for r in sess if rkey(r) == key and (k == "*" or r.get("task_kind") == k)]
+        s = summarize(reg, rs)
+        rounds = None
+        if role == "engineer":
+            ts = {(r.get("project"), r.get("ticket")) for r in rs if r.get("ticket")}
+            vals = [failed_rounds(by_ticket.get(t, []), t[1], t[0]) for t in ts]
+            rounds = (sum(vals) / len(vals)) if vals else None
+        fin = (sum(1 for r in rs if r.get("outcome") in FINISHED) / len(rs)) if rs else None
+        if role == "engineer" or s["n_fp"] >= m:
+            signal, score, score_n = "first pass", s["first_pass"], s["n_fp"]
+        else:
+            signal, score, score_n = "finished", fin, len(rs)
+        return {"candidate": key, "kind": k, "n": s["n"], "n_scored": s["n_fp"], "first_pass": s["first_pass"],
+                "finished": fin, "signal": signal, "score": score, "score_n": score_n,
+                "rounds": rounds, "minutes": s["mean_duration_min"], "cost": s["mean_cost"]}
+    use = kind if kind and kind != "*" else "*"
+    table = [stats(ckey(c), use) for c in cands]
+    note = None
+    if use != "*" and cands and table[0]["score_n"] < m:
+        use = "*"
+        table = [stats(ckey(c), use) for c in cands]
+        note = f"kind {kind} has little history; the whole {role} role is used"
+    listed = {h["candidate"] for h in table}
+    others = sorted({rkey(r) for r in sess} - listed)
+    others = [h for h in (stats(k, use) for k in others) if h["score_n"] >= m]
+    others.sort(key=lambda h: -(h["score"] or 0))
+    return table, note, m, others[:5]
+
+
+def fmt_hist(h):
+    rate = fmt_pct(h["score"]) if h["score"] is not None else "—"
+    bits = [f"{h['candidate']}: {h['signal']} {rate} (n={h['score_n']}" + (f" of {h['n']}" if h["score_n"] != h["n"] else "") + ")"]
+    if h.get("rounds") is not None:
+        bits.append(f"{h['rounds']:.1f} failed rounds/ticket")
+    if h.get("minutes") is not None:
+        bits.append(f"{h['minutes']:.0f} min")
+    if h.get("cost") is not None:
+        bits.append(f"cost {h['cost']:.2f}")
+    return ", ".join(bits)
+
+
+def history_default(reg, table, m, auto=True):
+    """(index of the default in the candidate list, why). 0 = the champion. A challenger takes over
+    only when both have m scored runs on the same signal and its score is higher by more than
+    selection.history_margin; ties go to fewer rounds, then lower cost."""
+    if not table:
+        return 0, "no candidates"
+    margin = float((reg.get("selection") or {}).get("history_margin", 0.05))
+    ch = table[0]
+    if ch["score_n"] < m or ch["score"] is None:
+        return 0, f"configured default {ch['candidate']}: too little history to judge (n={ch['score_n']}, need {m})"
+    proven = [(i, h) for i, h in enumerate(table)
+              if h["score_n"] >= m and h["score"] is not None and h["signal"] == ch["signal"]]
+    key = lambda ih: (ih[1]["score"], -(ih[1]["rounds"] if ih[1]["rounds"] is not None else 99),
+                      -(ih[1]["cost"] if ih[1]["cost"] is not None else 1e9))
+    best_i, best = max(proven, key=key)
+    if best_i == 0 or best["score"] <= ch["score"] + margin:
+        return 0, f"history keeps {ch['candidate']} ({ch['signal']} {fmt_pct(ch['score'])}, n={ch['score_n']})"
+    why = (f"history: {best['candidate']} {best['signal']} {fmt_pct(best['score'])} (n={best['score_n']}) "
+           f"against {ch['candidate']} {fmt_pct(ch['score'])} (n={ch['score_n']})")
+    if not auto:
+        return 0, f"{why}; this kind is never changed by history (auto_promote false), so {ch['candidate']} stays"
+    return best_i, why
+
+
+def ticket_context(reg, rows, ticket, role):
+    """What the log says about this ticket for the pick: failed rounds so far, and who built it."""
+    project = reg.get("_project")
+    mine = [r for r in rows if r.get("ticket") == ticket and (not project or not r.get("project") or r.get("project") == project)]
+    eng = [r for r in session_rows(mine) if r.get("role") == "engineer"] or \
+          [r for r in mine if r.get("role") == "engineer"]
+    out = {"ticket": ticket, "failed_rounds": failed_rounds(mine, ticket, project),
+           "engineer": rkey(eng[-1]) if eng else None,
+           "kinds": sorted({r.get("task_kind") for r in mine if r.get("task_kind") not in (None, "unknown")})}
+    return out
+
+
+def pick(reg, role, kind=None, triggers=(), urgent=False, attempt=0, pair_with=None, pair_experiment=False, rng=random,
+         ticket=None, rows=None):
     sel = reg.get("selection", {})
     kinds = reg.get("task_kinds", {})
     kind = kind or "*"
     out = {"role": role, "task_kind": kind, "experiment": False, "registry": reg.get("_sources"), "project": reg.get("_project")}
+    why = []
+    if ticket:
+        rows = rows if rows is not None else load_rows(reg)
+        tc = ticket_context(reg, rows, ticket, role)
+        out["ticket"] = tc
+        if role == "engineer" and not attempt and tc["failed_rounds"]:
+            attempt = tc["failed_rounds"]
+            why.append(f"{ticket} has {attempt} failed round(s): a rework, no experiment")
+        if role in ("tester", "reviewer") and not pair_with and tc["engineer"]:
+            pair_with = tc["engineer"].split("@", 1)[0]
+            why.append(f"{ticket} was built by {pair_with}")
     esc = (reg.get("escalation") or {}).get(role) or {}
     fired = [t for t in triggers if t in (esc.get("triggers") or [])]
-    portable = role in sel.get("portable_roles", [])
+    portable = any(n in sel.get("portable_roles", []) for n in role_names(role))
+    pin = None if fired else pin_for(reg, role, kind)
+    hist_auto = (kinds.get(kind) or {}).get("auto_promote", True) is not False
     if fired:
         cands, list_kind, pinned = [esc["to"]], "escalation", True
         out["reason"] = "escalated: " + ", ".join(fired)
+        out["source"] = "escalation"
+    elif pin:
+        cands, list_kind, pinned = [{k: v for k, v in pin.items() if k in ("executor", "model", "effort", "sandbox")}], "pin", True
+        out["reason"] = "owner pin" + (f": {pin['reason']}" if pin.get("reason") else "")
+        out["source"] = "pin"
     else:
         free_notes = []
-        cands, list_kind = candidates_for(reg, role, kind, free_notes)
+        cands, list_kind = [], "*"
+        for name in role_names(role):
+            cands, list_kind = candidates_for(reg, name, kind, free_notes)
+            if cands:
+                break
         if free_notes:
             out["free_models"] = free_notes
+        dropped = [ckey(c) for c in cands if not role_allows(reg, role, c["executor"])]
+        cands = [c for c in cands if role_allows(reg, role, c["executor"])]
+        if dropped:
+            why.append(f"{', '.join(dropped)} cannot run the {role} role (roles.{role}.executors)")
         pinned = not portable
         out["reason"] = f"champion for {role}/{list_kind}"
+        out["source"] = "champion"
+        if cands:
+            rows = rows if rows is not None else load_rows(reg)
+            table, note, m, others = history_for(reg, rows, role, kind, cands)
+            out["history"] = table
+            if others:
+                out["history_outside_list"] = others
+            if note:
+                why.append(note)
+            i, hwhy = history_default(reg, table, m, hist_auto)
+            why.append(hwhy)
+            if i:
+                cands = [cands[i]] + [c for j, c in enumerate(cands) if j != i]
+                out["reason"] = hwhy
+                out["source"] = "history"
     if not cands:
         fb = (reg.get("fallback") or {}).get(role) or {"executor": "claude", "model": None}
         cands, out["reason"] = [fb], "no candidates: fallback"
+        out["source"] = "fallback"
     execs = sorted({c["executor"] for c in cands} | {((reg.get("fallback") or {}).get(role) or {}).get("executor", "claude")})
     order = list(reg.get("budget", {}).get("executors", {})) + [e for e in execs if e not in reg.get("budget", {}).get("executors", {})]
     checks = {e: budget_check(reg, e) for e in order}
@@ -883,6 +1069,7 @@ def pick(reg, role, kind=None, triggers=(), urgent=False, attempt=0, pair_with=N
         chosen = min(challengers, key=lambda c: (count(c), newest(c)))
         out["experiment"] = True
         out["reason"] = f"experiment: {ckey(chosen)} for {role}/{list_kind}"
+        out["source"] = "experiment"
     elif no_explore:
         out["no_explore"] = no_explore
 
@@ -898,10 +1085,12 @@ def pick(reg, role, kind=None, triggers=(), urgent=False, attempt=0, pair_with=N
             if nxt:
                 chosen = nxt
                 out["reason"] = f"budget: {champ['executor']} {check_of(champ)['state']} → {ckey(nxt)}"
+                out["source"] = "budget"
         if chosen is None:
             resumes = [check_of(c)["resume_at"] for c in cands if check_of(c).get("resume_at")]
             out.update(decision="wait", resume_at=min(resumes) if resumes else None,
                        reason=f"no budget for {role}/{list_kind} ({'pinned' if pinned or fired else 'all candidates held'})")
+            out["why"] = why
             return out
 
     # tester pairing: proven, preferably another model family than the engineer
@@ -922,7 +1111,12 @@ def pick(reg, role, kind=None, triggers=(), urgent=False, attempt=0, pair_with=N
     out.update(decision="spawn", executor=chosen["executor"], model=chosen["model"], effort=chosen.get("effort"),
                sandbox=chosen.get("sandbox") or (reg.get("roles", {}).get(role) or {}).get("sandbox"),
                fallback=(reg.get("fallback") or {}).get(role))
-    out["pick_line"] = f"{role}/{kind} · {ckey(chosen)}" + (" · EXPERIMENT" if out["experiment"] else "") + f" · {out['reason']} · {out['budget']}"
+    out["default"] = ckey(chosen)
+    out["why"] = why
+    out["pick_line"] = (f"{role}/{kind}" + (f" {ticket}" if ticket else "") + f" · {ckey(chosen)}"
+                        + (" · EXPERIMENT" if out["experiment"] else "") + f" · {out['reason']} · {out['budget']}")
+    out["log_hint"] = (f"fleet log add --ticket {ticket or '<T>'} --role {role} --kind {kind} --executor <exe> --model <m> "
+                       f"--outcome spawn --picked {ckey(chosen)} [--override \"<one line: why not the default>\"]")
     return out
 
 
@@ -1393,6 +1587,7 @@ def selftest():
         # 4.0 one spawn gate for the hook and every lane (ATK-67)
         import fleetgates
         fleetgates.selftest(check)
+        selftest_pick(check, d)
         guard = os.path.join(FLEET_ROOT, "..", "..", "hooks", "unattended-guard.py")
         if os.path.exists(guard):
             g = subprocess.run([sys.executable, guard, "--selftest"], capture_output=True, text=True)
@@ -1408,6 +1603,84 @@ def selftest():
             os.environ["PLANE_FLEET_HOME"] = old_env
     print("selftest passed" if ok else "selftest FAILED")
     return 0 if ok else 1
+
+
+def selftest_pick(check, d):
+    """fleet pick defaults: no history, history that keeps the champion, history that moves it,
+    an owner pin, a kind with too little history, --ticket, and fleet log --picked."""
+    import contextlib, io
+    log = os.path.join(d, "pick-outcomes.jsonl")
+    reg = {"selection": {"min_samples": 5, "explore_rate": 0, "history_margin": 0.05, "portable_roles": ["engineer"]},
+           "task_kinds": {"schema": {"auto_promote": False, "allow_explore": False}},
+           "roles": {"engineer": {"sandbox": "full", "executors": ["claude", "codex"]},
+                     "tester": {"sandbox": "full"}, "board": {"executors": ["claude", "codex"]}},
+           "candidates": {"engineer": {"*": [{"executor": "claude", "model": "sonnet"}, {"executor": "codex", "model": "gpt-x"},
+                                             {"executor": "antigravity", "model": "g"}],
+                                       "schema": [{"executor": "claude", "model": "opus"}, {"executor": "codex", "model": "gpt-x"}]},
+                          "tester": {"*": [{"executor": "claude", "model": "opus"}, {"executor": "codex", "model": "gpt-x"}]}},
+           "budget": {"executors": {}}, "log": {"path": log}, "_project": "pk"}
+    rng = random.Random(0)
+    p0 = pick(reg, "engineer", "api", rng=rng, rows=[])
+    check("pick: no history falls back to the configured default", (p0["executor"], p0["model"], p0["source"]), ("claude", "sonnet", "champion"))
+    check("pick: no history says so", any("too little history" in w for w in p0["why"]), True)
+    check("pick: an executor the role does not allow is left out", any("antigravity:g cannot run" in w for w in p0["why"]), True)
+    rows = []
+    def eng(i, exe, model, passed, kind="api"):
+        t = f"PK-{exe}-{i}"
+        rows.append({"type": "spawn", "ts": f"2026-12-01T10:{i:02d}:00Z", "project": "pk", "ticket": t, "role": "engineer",
+                     "task_kind": kind, "executor": exe, "model": model, "outcome": "pr_opened", "duration_ms": 600000})
+        rows.append({"type": "spawn", "ts": f"2026-12-01T11:{i:02d}:00Z", "project": "pk", "ticket": t, "role": "tester",
+                     "task_kind": kind, "executor": "claude", "model": "opus",
+                     "outcome": "verify_pass" if passed else "verify_fail", **({} if passed else {"fail_cause": "missed"})})
+    for i in range(6):
+        eng(i, "claude", "sonnet", i < 3)          # 50%
+        eng(10 + i, "codex", "gpt-x", i < 5)       # 83%
+    derive_quality(rows)
+    p1 = pick(reg, "engineer", "api", rng=rng, rows=rows)
+    check("pick: history moves the default to the better candidate", (p1["default"], p1["source"]), ("codex:gpt-x", "history"))
+    check("pick: and explains it with both rates", "83%" in p1["reason"] and "50%" in p1["reason"], True)
+    check("pick: the history table has rounds per ticket", p1["history"][0]["rounds"] is not None, True)
+    p2 = pick(reg, "engineer", "ui", rng=rng, rows=rows)
+    check("pick: a kind with little history uses the whole role", any("little history" in w for w in p2["why"]), True)
+    reg_pin = {**reg, "pins": {"engineer": {"*": {"executor": "claude", "model": "opus", "reason": "owner 12-04"}}}}
+    p3 = pick(reg_pin, "engineer", "api", rng=rng, rows=rows)
+    check("pick: an owner pin wins over history", (p3["default"], p3["source"], "owner 12-04" in p3["reason"]),
+          ("claude:opus", "pin", True))
+    for i in range(6):
+        eng(20 + i, "claude", "opus", i < 1, "schema")
+        eng(30 + i, "codex", "gpt-x", True, "schema")
+    derive_quality(rows)
+    p4 = pick(reg, "engineer", "schema", rng=rng, rows=rows)
+    check("pick: a kind with auto_promote false keeps its default", (p4["default"], "never changed" in " ".join(p4["why"])),
+          ("claude:opus", True))
+    rows.append({"type": "spawn", "ts": "2026-12-02T09:00:00Z", "project": "pk", "ticket": "PK-9", "role": "engineer",
+                 "task_kind": "api", "executor": "codex", "model": "gpt-x", "outcome": "pr_opened"})
+    rows.append({"type": "spawn", "ts": "2026-12-02T10:00:00Z", "project": "pk", "ticket": "PK-9", "role": "tester",
+                 "task_kind": "api", "executor": "claude", "model": "opus", "outcome": "verify_fail", "fail_cause": "missed"})
+    p5 = pick(reg, "engineer", "api", rng=random.Random(0), rows=rows, ticket="PK-9")
+    check("pick --ticket: a failed round makes it a rework with no experiment", ("second attempt after Rework" in (p5.get("no_explore") or []),
+          p5["ticket"]["failed_rounds"]), (True, 1))
+    p6 = pick(reg, "tester", "api", rng=random.Random(0), rows=rows, ticket="PK-9")
+    check("pick --ticket: the tester knows who built it", p6["ticket"]["engineer"], "codex:gpt-x")
+    check("pick --ticket: and pairs from another family", p6["default"], "claude:opus")
+    check("pick: --text reads", pick_text(p1).splitlines()[0].startswith("engineer/api: codex:gpt-x (history)"), True)
+    # fleet log --picked / --override, through the real CLI
+    base = ["log", "add", "--project", "pk", "--ticket", "PK-1", "--role", "engineer", "--kind", "api", "--outcome", "spawn"]
+    check("log --picked: following the default logs", main(base + ["--executor", "codex", "--model", "gpt-x", "--picked", "codex:gpt-x"], quiet=True), 0)
+    with contextlib.redirect_stderr(io.StringIO()):
+        try:
+            main(base[:5] + ["PK-2"] + base[6:] + ["--executor", "claude", "--model", "sonnet", "--picked", "codex:gpt-x"], quiet=True)
+            refused = False
+        except SystemExit:
+            refused = True
+    check("log --picked: a different choice needs --override", refused, True)
+    main(base[:5] + ["PK-2"] + base[6:] + ["--executor", "claude", "--model", "sonnet", "--picked", "codex:gpt-x",
+                                          "--override", "codex budget at 90%"], quiet=True)
+    lreg = load_registry(None, "pk")
+    got = {r["ticket"]: r for r in load_rows(lreg) if r.get("project") == "pk"}
+    check("log --picked: the row says it followed", (got["PK-1"].get("pick_default"), got["PK-1"].get("pick_followed")), ("codex:gpt-x", True))
+    check("log --picked: the override and its reason are kept",
+          (got["PK-2"].get("pick_followed"), got["PK-2"].get("override_reason")), (False, "codex budget at 90%"))
 
 
 # ---------------------------------------------------------------- rounds, queue, questions (2.14)
@@ -1913,6 +2186,28 @@ def selftest_214(check, d, reg, base):
     check("questions list shows only the open one", ("q2" in buf.getvalue(), "q1" in buf.getvalue()), (True, False))
 
 
+def pick_text(res):
+    """fleet pick --text: the default, where it came from, and the numbers behind it."""
+    if res.get("decision") == "wait":
+        L = [f"{res['role']}/{res['task_kind']}: WAIT until {hhmm(res['resume_at']) if res.get('resume_at') else '?'} · {res['reason']}"]
+    else:
+        L = [f"{res['role']}/{res['task_kind']}" + (f" {res['ticket']['ticket']}" if res.get("ticket") else "")
+             + f": {res['default']} ({res.get('source')})" + (" EXPERIMENT" if res.get("experiment") else "")
+             + (f" · sandbox {res['sandbox']}" if res.get("sandbox") else "")]
+        L.append(f"  why: {res['reason']}")
+    for w in res.get("why") or []:
+        if w != res.get("reason"):
+            L.append(f"  - {w}")
+    for h in res.get("history") or []:
+        L.append(f"  history {h['kind']}: {fmt_hist(h)}")
+    for h in res.get("history_outside_list") or []:
+        L.append(f"  not in the list, for comparison: {fmt_hist(h)}")
+    L.append(f"  budget: {res.get('budget')}")
+    if res.get("log_hint"):
+        L.append(f"  log it: {res['log_hint']}")
+    return "\n".join(L)
+
+
 # ---------------------------------------------------------------- project config
 def project_config(cwd):
     """<repo>/.plane/config.json, deep-merged with {state_home}/projects/<repo>.json (the user's
@@ -1935,6 +2230,8 @@ def main(argv=None, quiet=False):
     p.add_argument("--triggers", default=""); p.add_argument("--urgent", action="store_true")
     p.add_argument("--attempt", type=int, default=0); p.add_argument("--pair-with")
     p.add_argument("--pair-experiment", action="store_true"); p.add_argument("--cwd"); p.add_argument("--seed", type=int)
+    p.add_argument("--ticket", help="read the ticket's rounds and its engineer from the log (rework, tester pairing)")
+    p.add_argument("--text", action="store_true", help="a few readable lines instead of JSON")
     b = sub.add_parser("budget"); b.add_argument("action", nargs="?", default="line")
     b.add_argument("executor", nargs="?"); b.add_argument("--minutes", type=float); b.add_argument("--reason", default="rate limited")
     b.add_argument("--json", action="store_true"); b.add_argument("--cwd")
@@ -1950,6 +2247,8 @@ def main(argv=None, quiet=False):
     lg.add_argument("--in-list", choices=["yes", "no"], help="verify_fail: was the finding in the case list")
     lg.add_argument("--severity", choices=SEVERITIES, help="verify_fail: s1 blocks (data, money, customer send, security, main path), s2 has a workaround, s3 polish")
     lg.add_argument("--repeat", choices=["yes", "no"], help="verify_fail: was the same finding raised in an earlier round")
+    lg.add_argument("--picked", help="the default `fleet pick` gave, exe:model[@effort]; a different executor/model needs --override")
+    lg.add_argument("--override", help="one line: why the PM did not take the pick's default")
     rd = sub.add_parser("rounds", description="Failed test rounds per ticket against fleet.test_rounds_max; `allow` records the owner's go-ahead for one more.")
     rd.add_argument("action", nargs="?", help="allow, or a ticket id"); rd.add_argument("target", nargs="?", help="allow: the ticket")
     rd.add_argument("--ticket"); rd.add_argument("--reason", help="allow: the owner's words"); rd.add_argument("--cwd")
@@ -2015,7 +2314,9 @@ def main(argv=None, quiet=False):
     if args.cmd == "pick":
         rng = random.Random(args.seed) if args.seed is not None else random
         trig = [t.strip() for t in args.triggers.split(",") if t.strip()]
-        print(json.dumps(pick(reg, args.role, args.kind, trig, args.urgent, args.attempt, args.pair_with, args.pair_experiment, rng), indent=2))
+        res = pick(reg, args.role, args.kind, trig, args.urgent, args.attempt, args.pair_with, args.pair_experiment, rng,
+                   ticket=(args.ticket or "").strip().upper() or None)
+        print(pick_text(res) if args.text else json.dumps(res, indent=2))
     elif args.cmd == "budget":
         if args.action in ("line", "status"):
             checks = [budget_check(reg, e) for e in reg.get("budget", {}).get("executors", {})]
@@ -2062,6 +2363,16 @@ def main(argv=None, quiet=False):
             if args.repeat:
                 fields["repeat"] = args.repeat == "yes"
             row.update(fields)
+            if args.picked:
+                chosen = ckey({"executor": row["executor"], "model": row["model"], "effort": row.get("effort")})
+                followed = args.picked.strip() in (chosen, chosen.split("@", 1)[0])
+                if not followed and not (args.override or "").strip():
+                    ap.error(f"you spawned {chosen} but the pick said {args.picked}: add --override \"<one line why>\"")
+                row.update(pick_default=args.picked.strip(), pick_followed=followed)
+                if not followed:
+                    row["override_reason"] = args.override.strip()
+            elif args.override:
+                row["override_reason"] = args.override.strip()
             if row["outcome"] not in OUTCOMES:
                 ap.error(f"outcome must be one of {', '.join(OUTCOMES)}")
             if row["outcome"] in REASON_OUTCOMES and not (row.get("reason") or "").strip():
