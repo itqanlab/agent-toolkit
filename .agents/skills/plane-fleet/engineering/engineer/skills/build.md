@@ -22,6 +22,17 @@ checks every row in round 1. Why: measured 2026-11-16 on one project, most faile
 were the same rule breaking on a path nobody had listed yet, found one path per round, and three
 releases of "fix the class" rules did not move the rework rate (39-67% in every run).
 
+### 3e. The work pack (with `fleet.plan_first.gates` on)
+
+The planner wrote a work pack before anyone tested or built (`fleet pack show <T>`). Its tasks
+are your list, its owned paths are your files, and every line of "Flows that exist today" must
+still work when you are done: run each one, and name each in the handoff as kept. A "Data
+check" gives the numbers your change must produce. A task you cannot do as written is a
+`SPEC DISPUTE:` comment, never a quiet change of plan.
+
+Build to green, then the local gate, then commit and push (`open-pr.md` §4). With the joint
+check on, that push is the end of your part: no PR.
+
 ### 3d. The path list (with `fleet.rework.gates` on)
 
 `fleet paths show <T>` prints every place the ticket's rule must hold. Fix every item in this
