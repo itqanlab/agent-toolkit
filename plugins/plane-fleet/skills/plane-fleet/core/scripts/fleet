@@ -47,6 +47,7 @@
 #   fleet agent-end <TICKET> | --slot S | --ended [--dry-run]   stop an ended agent's Nx daemons and watchers
 #   fleet stale [--save [--no-push] [--ticket T]] [--in-progress T1,T2 | --board FILE|-] [--alert]
 #                                       unsaved worktrees and In Progress tickets with no live agent
+#   fleet group-precheck [--cwd DIR] [--base REF] [--dry-run]   fleet.group_precheck_cmd on a group branch
 #   --- end ---
 #   fleet antigravity-setup             register Plane and the read-only rules with agy, once
 #   fleet mcp-exec <name>               start an MCP server from ~/.claude.json (agy runs this)
@@ -78,6 +79,7 @@ case "${1:-}" in
   paths|verdict|rework) exec python3 "$here/fleetrework.py" "$@" ;;
   agent-end) shift; exec python3 "$here/fleetproc.py" "$@" ;;
   stale) shift; exec python3 "$here/fleetstale.py" "$@" ;;
+  group-precheck) shift; exec python3 "$here/fleetprecheck.py" "$@" ;;
   pick|budget|log|stats|report|cost|retro|review|selftest|apply|seed|config|free-models|status|held|rounds|queue|questions) exec python3 "$here/fleetctl.py" "$@" ;;
 esac
 exec node "$here/run-lane.mjs" "$@"
