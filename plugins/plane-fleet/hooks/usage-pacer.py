@@ -51,7 +51,9 @@ STATE_HOME = os.environ.get("PLANE_FLEET_HOME") or os.path.expanduser("~/.config
 # A general-purpose spawn is a fleet role when its prompt names the role file (old names: before 2.0).
 FLEET = {"engineering/engineer/role.md": "team-engineer", "engineering/tester/role.md": "team-tester",
          "core/planner/skills/write-ticket.md": "team-ticket-writer",
-         "team-engineer": "team-engineer", "team-tester": "team-tester", "team-ticket-writer": "team-ticket-writer"}
+         "team-engineer": "team-engineer", "team-tester": "team-tester", "team-ticket-writer": "team-ticket-writer",
+         # a start file from `fleet start` names the role too
+         "start-engineer.md": "team-engineer", "start-tester.md": "team-tester"}
 # Agent types spawned by subagent_type; logged under the role they run so history stays comparable.
 FLEET_AGENTS = {"fleet-engineer": "team-engineer", "fleet-tester": "team-tester", "fleet-reviewer": "fleet-reviewer",
                 "fleet-planner": "fleet-planner", "fleet-board": "fleet-board", "fleet-plane": "fleet-board",
