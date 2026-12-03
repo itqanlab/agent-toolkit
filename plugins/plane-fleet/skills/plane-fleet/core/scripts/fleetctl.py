@@ -1966,7 +1966,8 @@ def main(argv=None, quiet=False):
     stt = sub.add_parser("status"); stt.add_argument("--cwd"); stt.add_argument("--json", action="store_true")
     hd = sub.add_parser("held", description="Todo tickets the PM skipped for their blockers. `fleet status` names the ones "
                         "that can start now, stacked on the blockers' pushed branches.")
-    hd.add_argument("action", choices=["set", "clear", "list"]); hd.add_argument("tickets", nargs="*")
+    hd.add_argument("action", choices=["set", "clear", "list", "sync"]); hd.add_argument("tickets", nargs="*")
+    hd.add_argument("--relations", help="sync: Plane relations fed in (workitem tree or workitem_relation list JSON), - for stdin")
     hd.add_argument("--blocked-by", help="set: the blocker tickets, comma separated"); hd.add_argument("--cwd")
     hd.add_argument("--json", action="store_true")
     fm = sub.add_parser("free-models"); fm.add_argument("action", nargs="?", default="list", choices=["list", "refresh"])
