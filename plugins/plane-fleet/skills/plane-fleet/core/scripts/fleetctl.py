@@ -588,8 +588,8 @@ def not_the_models_fault(row):
 
 def derive_quality(rows):
     """'quality' = the signal each role is scored on.
-    engineer: verify_first_pass if set, else the first tester verdict after it on the same ticket
-              (legacy rows put the engineer's first-pass flag on the tester row).
+    engineer: verify_first_pass if set, else its joint check (joint_pass, 4.0), else the first tester
+              verdict after it on the same ticket (legacy rows put the engineer's flag on the tester row).
     tester:   verdict held = not reverted and no bug filed, only once those are back-filled.
     others:   verify_first_pass if set."""
     by_ticket = {}
@@ -600,6 +600,9 @@ def derive_quality(rows):
         q = r.get("verify_first_pass") if isinstance(r.get("verify_first_pass"), bool) else None
         if q is False and not_the_models_fault(r):
             q = None
+        # 4.0: the joint check's result, written onto the engineer row by `fleet check merge`
+        if role == "engineer" and q is None and isinstance(r.get("joint_pass"), bool):
+            q = r["joint_pass"]
         if role == "engineer" and q is None and r.get("outcome") in ("pr_opened", "done", "verify_pass", "verify_fail"):
             for t in by_ticket.get((r.get("project"), r.get("ticket")), []):
                 if t.get("role") in ("tester", "verifier-legacy") and (t.get("ts") or "") > (r.get("ts") or "") \
