@@ -4,7 +4,21 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
-## [Unreleased]
+## [4.0.0] - 2026-12-04
+
+The order of one ticket changes: planner work pack, then the spec tester writes failing tests,
+then one engineer builds to green and pushes a branch, then a joint check (the tester and the
+reviewer separately, one merged report), then the PR and the group. After two failed joint
+checks the ticket goes to Reread instead of another round. Every agent starts from one small
+start file, and any role runs on Claude or Codex: the PM picks per spawn from history.
+
+Built from one project's run (2026-12-03): rounds that each found the next neighbour (one
+ticket took eight), a lost feature no spec listed, prod data met only at release, slot
+databases that drifted from CI, a machine held by orphaned jobs, unsaved work, and ticket and
+PR numbers mixed up. Tickets: ATK-60 to ATK-67.
+
+The new gates are off until a project turns them on (`fleet.plan_first.gates`,
+`fleet.joint_check.gates`). A ticket already in flight finishes under the old rules.
 
 ### Added
 
