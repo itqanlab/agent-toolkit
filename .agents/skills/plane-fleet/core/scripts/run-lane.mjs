@@ -16,7 +16,8 @@
 //   After a lane: fleet log add --from-result <out>/result.json --outcome O [--kind K] takes
 //   ticket, role, executor, model, durationMs and usage from result.json.
 //
-// Exit codes: 0 completed · 2 usage error (no result.json) · 75 deferred (no budget, or the
+// Exit codes: 0 completed · 2 usage error (no result.json) · 77 refused by a spawn gate
+// (fleetgates.py, the same refusal the Claude hook gives) · 75 deferred (no budget, or the
 // machine's resource gate is closed: see fleetres.py; budget deferrals carry
 // resumeAt) · 124 timeout · 127 executor missing · 130 aborted · otherwise the executor's
 // own non-zero exit (or 1).
@@ -42,6 +43,17 @@ const FLEETCTL = join(FLEET_ROOT, "core/scripts/fleetctl.py");
 function fleetctl(args) {
   const r = spawnSync("python3", [FLEETCTL, ...args], { encoding: "utf8", timeout: 30000 });
   return { code: r.status, out: (r.stdout || "").trim(), err: (r.stderr || "").trim() };
+}
+
+// The ticket gates (Reread, rework cap, rework gates, spec first, plan first, size), decided by the
+// same function the Claude spawn hook calls (fleetgates.py), so a lane is refused exactly when an
+// Agent spawn would be, with the same message. A gate that cannot run lets the lane go, as in the hook.
+const FLEETGATES = join(FLEET_ROOT, "core/scripts/fleetgates.py");
+function spawnGate(action, role, ticket, cwd, dry = false) {
+  const r = spawnSync("python3", [FLEETGATES, action, "--role", role, "--ticket", ticket, "--cwd", cwd, "--via", "lane", "--json",
+                                  ...(dry ? ["--no-log"] : [])],
+                      { encoding: "utf8", timeout: 120000 });
+  try { return JSON.parse((r.stdout || "").trim()); } catch { return { ok: true, error: (r.stderr || "").trim().slice(-300) || "gate did not run" }; }
 }
 
 // ~ and $HOME expand; {fleet_root} is this plugin's skill folder; {state_home} is PLANE_FLEET_HOME.
@@ -107,7 +119,9 @@ function freeModelRefusal(registry, executor, model, role, sandbox) {
   try { state = JSON.parse(readFileSync(join(STATE_HOME, "free-models.json"), "utf8")); } catch {}
   const known = new Set([...Object.keys(state.models || {}), ...(registry.executors?.[executor]?.free_models || [])]);
   if (!known.has(model) && !/^opencode\/.+-free$/.test(model)) return null;
-  if (!pol.roles.includes(role)) return `${model} is a free model and may keep prompts: free_model_policy allows it only for ${pol.roles.join(", ") || "no role"}, not ${role}`;
+  // scan is scanner's old name: a policy written for either covers both
+  const names = ["scan", "scanner"].includes(role) ? ["scan", "scanner"] : [role];
+  if (!names.some((n) => pol.roles.includes(n))) return `${model} is a free model and may keep prompts: free_model_policy allows it only for ${pol.roles.join(", ") || "no role"}, not ${role}`;
   if (sandbox !== "read-only") return `${model} is a free model: it runs read-only only, not ${sandbox}`;
   return null;
 }
@@ -173,14 +187,26 @@ function composePrompt(o, role) {
   if (o.kind !== "claude-cli") parts.push(`FIRST read ${ADAPTER} and follow it. It explains how to run a skill written for Claude Code from ${o.executor}.`);
   if (startFile) {
     parts.push("Your brief below is your start file: your role card, the ticket's work pack, the tests or check list, the stack packs, and links to read when needed. Follow it; open a linked file only when its moment comes.");
+  } else if (role?.card && existsSync(resolve(FLEET_ROOT, expand(role.card)))) {
+    // 4.0: the short card first, the long role file only when the card does not answer
+    parts.push(`Your role card: read ${resolve(FLEET_ROOT, expand(role.card))} and follow it, as the ${o.role}. Paths like core/... and engineering/... in it are relative to ${FLEET_ROOT}.` +
+      (role.skill && role.skill !== role.card ? ` The long role file is ${resolve(FLEET_ROOT, expand(role.skill))}: open it only when the card does not answer a question.` : ""));
   } else if (role?.skill) {
     parts.push(`Your role skill: read ${resolve(FLEET_ROOT, expand(role.skill))} in full and follow it exactly, as the ${o.role}. Paths like core/... and engineering/... in it are relative to ${FLEET_ROOT}. Read each file in its skills/ folder only when its step comes, as the role file says. Where it names another role, its file is <section>/<role>/role.md under ${FLEET_ROOT}.`);
   }
   if (role?.standing_brief && !startFile) {
     parts.push(`FIRST read ${STANDING} and follow it exactly; it is part of this brief.`);
   }
+  // How this role reaches Plane (roles.<role>.plane): the lane's own plane MCP server, never the REST API.
+  if (role?.plane === "write") parts.push("Plane: read and write through your plane MCP server, as your role says. Never the REST API.");
+  else if (role?.plane === "read") parts.push("Plane: read only, through your plane MCP server. Never create, update or comment.");
   if (o.sandbox === "read-only") {
-    parts.push("This lane is READ-ONLY. Do not edit files, commit, push, or write to Plane. Report only.");
+    const viaPm = Array.isArray(role?.via_pm) && role.via_pm.length
+      ? ` You cannot write the fleet's state files either. End your report with ${role.via_pm.join(", then ")}. The PM records them for you.`
+      : "";
+    parts.push(role?.plane === "write"
+      ? "This lane is READ-ONLY for files. Do not edit files, commit or push. Your Plane writes go through the plane MCP only." + viaPm
+      : "This lane is READ-ONLY. Do not edit files, commit, push, or write to Plane. Report only." + viaPm);
     // the lane guard allows only these; saying so up front saves denied calls
     if (o.kind === "antigravity" && o.allow?.length) {
       parts.push(`Shell here runs only commands that start with: ${o.allow.join(", ")}. One command per call, no pipes, redirects, && or $(...). Prefer your own file tools (view_file, grep_search, find_by_name, list_dir) for reading and searching.`);
@@ -308,9 +334,15 @@ async function run(opts) {
   if (!exe) usage(`unknown executor "${executor}" (have: ${Object.keys(registry.executors || {}).join(", ")})`);
   if (exe.kind !== executor && !["codex", "opencode", "claude-cli", "antigravity"].includes(exe.kind)) usage(`executor kind ${exe.kind} is not runnable here`);
   const kind = exe.kind;
-  const role = registry.roles?.[opts.role];
-  if (!role) usage(`unknown role "${opts.role}" (have: ${Object.keys(registry.roles || {}).join(", ")})`);
   if (opts.role === "pm") usage("the PM never runs as a lane");
+  // An old role name (scan) runs as its 4.0 role (scanner) but keeps its own name in the log.
+  const named = registry.roles?.[opts.role];
+  const role = named?.alias_of ? { ...(registry.roles?.[named.alias_of] || {}), ...named, alias_of: named.alias_of } : named;
+  if (!role || opts.role.startsWith("$")) usage(`unknown role "${opts.role}" (have: ${Object.keys(registry.roles || {}).filter((r) => !r.startsWith("$")).join(", ")})`);
+  // Every role names the executors that can do its whole job (executors.json roles.<role>.executors).
+  if (Array.isArray(role.executors) && !role.executors.includes(executor)) {
+    usage(`${executor} cannot run the ${opts.role} role: ${role.sandbox_why || "not in roles." + opts.role + ".executors"} (allowed: ${role.executors.join(", ")})`);
+  }
   const model = opts.model;
   const modelWarning = (exe.models || []).includes(model.replace(/^[^/]+\//, "")) ? null : `model "${model}" is not in the registry list for ${executor}; running it anyway`;
   const sandbox = opts.sandbox || role.sandbox || "read-only";
@@ -386,8 +418,13 @@ async function run(opts) {
     }
   }
 
+  // Before anything starts: the same spawn gate as the Claude hook (dry run shows it, never acts on it).
+  const gate = spawnGate("check", opts.role, opts.ticket, cwd, !!opts["dry-run"]);
   if (opts["dry-run"]) {
     process.stdout.write(JSON.stringify({ bin, argv, cwd, sandbox, timeoutSec, prompt: paths.prompt, registry: source, modelWarning,
+      role: opts.role, roleCard: role.card ? resolve(FLEET_ROOT, expand(role.card)) : null, plane: role.plane || null,
+      startFile: readFileSync(brief, "utf8").trimStart().startsWith("<!-- fleet start file"), brief,
+      gate: { ok: gate.ok !== false, gate: gate.gate || null, message: gate.message || null },
       ...(laneMcp ? { mcpServers: (exe.mcp_servers || []).filter((n) => !laneMcp.missing.includes(n)), mcpMissing: laneMcp.missing } : {}),
       ...(kind === "claude-cli" ? { providerKey: env.ANTHROPIC_AUTH_TOKEN ? "set" : "MISSING" } : {}),
       ...(kind === "antigravity" ? { mcpMissing: agyMcpMissing(exe) } : {}) }, null, 2) + "\n");
@@ -432,6 +469,11 @@ async function run(opts) {
     return result;
   };
 
+  if (gate.ok === false) {
+    finish({ status: "refused", exitCode: 77, signal: null, lastMessage: "", gate: gate.gate, error: gate.message });
+    process.stderr.write(gate.message + "\n");
+    return 77;
+  }
   // Resource gate (fleetres.py): a lane is not launched on a machine that is already short of
   // memory, swap, CPU or disk. Engineers and testers are heavy unless read-only; a heavy lane
   // also needs room for one more. 2026-10-29: four sessions plus an 11 GB watchman took a
@@ -472,6 +514,8 @@ async function run(opts) {
     finish({ status: "unavailable", exitCode: 127, signal: null, lastMessage: "", error: `${bin} not found or --version failed` });
     return 127;
   }
+  // The launch is certain now: use the owner's round allowance if the rework cap needed one (as the hook does).
+  spawnGate("consume", opts.role, opts.ticket, cwd);
   writeFileSync(paths.started, JSON.stringify({ ...base, pid: process.pid }, null, 2) + "\n");
   writeLane({ status: "running" });
   fleetctl(["budget", "lane-start", executor, "--cwd", cwd]);

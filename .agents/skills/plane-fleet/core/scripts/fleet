@@ -3,9 +3,10 @@
 #   fleet <codex|opencode|antigravity|claude-ollama> --model <m> --role <role> --ticket <ID> --cwd <dir> \
 #               --brief <file> --out <dir> [--sandbox restricted|full|read-only] \
 #               [--timeout <sec>] [--effort <level>] [--dry-run] [--ignore-budget]
-#   fleet pick   --role <role> [--kind K] [--triggers a,b] [--urgent] [--attempt N] [--pair-with exe:model]
+#   fleet pick   --role <role> [--kind K] [--ticket T] [--text] [--triggers a,b] [--urgent] [--attempt N] [--pair-with exe:model]
+#               the default executor and model for one spawn, from owner pins and history; the PM decides
 #   fleet budget [line|status|check EXE|backoff EXE]
-#   fleet log    add|backfill ... [--set k=v ...] [--from-result <out>/result.json]
+#   fleet log    add|backfill ... [--set k=v ...] [--from-result <out>/result.json] [--picked exe:model [--override "why"]]
 #   fleet stats  [--role R] [--project P]   fleet report --project P --since ISO   fleet selftest
 #   fleet cost   [--since ISO] [--ticket T] [--json] [--backfill]   real spend and time per ticket
 #   fleet apply  [--dry-run]           fleet seed       fleet models
@@ -57,6 +58,8 @@
 #   fleet group-precheck [--cwd DIR] [--base REF] [--dry-run]   fleet.group_precheck_cmd on a group branch
 #   fleet lint-report <file|-> [--ident PROJ]   bare ticket or PR numbers in a report (PROJ-N and #N only)
 #   --- end ---
+#   fleet gates check --role R --ticket T [--cwd DIR] [--json]   the spawn gate the hook and every lane call;
+#                                       exit 3 with the refusal. A lane refused by it exits 77, status refused.
 #   fleet antigravity-setup             register Plane and the read-only rules with agy, once
 #   fleet mcp-exec <name>               start an MCP server from ~/.claude.json (agy runs this)
 # Start packs (fleetstart.py):
@@ -101,6 +104,8 @@ case "${1:-}" in
   # 4.0 plan first and joint check (ATK-61, ATK-62)
   pack) shift; exec python3 "$here/fleetpack.py" "$@" ;;
   check) shift; exec python3 "$here/fleetjoint.py" "$@" ;;
+  # 4.0 one spawn gate for every executor (ATK-67)
+  gates) shift; exec python3 "$here/fleetgates.py" "$@" ;;
   # end 4.0 plan first and joint check
   pick|budget|log|stats|report|cost|retro|review|selftest|apply|seed|config|free-models|status|held|rounds|queue|questions) exec python3 "$here/fleetctl.py" "$@" ;;
 esac

@@ -47,6 +47,11 @@ joint checks (default 2) the engineer is refused until the planner's Reread is r
 `fleet pack reread` (fleetjoint.py). The Reread lets one round past the rounds cap. Switch file:
 reread-gate-off.
 
+One gate for every executor (4.0, ATK-67): the ticket gates above (Reread, rework cap, rework
+gates, spec first, plan first, size) are decided in fleetgates.check_spawn. run-lane calls the same
+function before a Codex, opencode, claude-ollama or Antigravity lane, so a refused spawn is refused
+on every executor with the same message. The hook keeps the machine gate and the Claude budget.
+
 Every error inside the hook allows the spawn: a broken gate must not stop the fleet.
 
 Switch files in PLANE_FLEET_HOME: pacer-off / pacer-off-claude (no gate), pace-off /
@@ -111,85 +116,17 @@ def resources_hold(role):
             f"Override once only on the owner's word: touch {STATE_HOME}/resources-off.")
 
 
-def rework_state(role, tool_input):
-    """The round state when this engineer spawn would pass the rework cap, else None."""
-    if role != "team-engineer":
-        return None
+def spawn_gate(role, tool_input):
+    """The ticket gates, decided in one place for every executor (fleetgates.check_spawn).
+    run-lane calls the same function before a lane, so the refusal is the same word for word."""
     try:
         sys.path[:0] = LANES_DIRS
         import fleetctl  # noqa
+        import fleetgates  # noqa
         text = tool_input.get("prompt") if isinstance(tool_input.get("prompt"), str) else json.dumps(tool_input)
-        return fleetctl.rework_gate(os.getcwd(), text)
+        return fleetgates.check_spawn(role, fleetctl.ticket_in(text), os.getcwd(), via="hook")
     except Exception:
-        return None  # unreadable log or config: never block on it
-
-
-def size_state(role, tool_input):
-    """The size state when this first tester spawn would test a PR over the ceiling, else None."""
-    if role != "team-tester":
-        return None
-    try:
-        sys.path[:0] = LANES_DIRS
-        import fleetsize  # noqa
-        text = tool_input.get("prompt") if isinstance(tool_input.get("prompt"), str) else json.dumps(tool_input)
-        return fleetsize.gate(os.getcwd(), text)
-    except Exception:
-        return None  # no gh, no PR, unreadable config: never block on it
-
-
-def spec_state(role, tool_input):
-    """Tests first (fleetspec.py): the refusal for this engineer or tester spawn, else None."""
-    if role not in ("team-engineer", "team-tester"):
-        return None
-    try:
-        sys.path[:0] = LANES_DIRS
-        import fleetspec  # noqa
-        text = tool_input.get("prompt") if isinstance(tool_input.get("prompt"), str) else json.dumps(tool_input)
-        st = fleetspec.engineer_gate(os.getcwd(), text) if role == "team-engineer" else fleetspec.tester_gate(os.getcwd(), text)
-        return (st, "engineer" if role == "team-engineer" else "tester") if st else None
-    except Exception:
-        return None  # an unreadable config or git error never blocks a spawn
-
-
-def rework_gate_state(role, tool_input):
-    """Rework gates (fleetrework.py): the refusal for this engineer spawn, else None."""
-    if role != "team-engineer":
-        return None
-    try:
-        sys.path[:0] = LANES_DIRS
-        import fleetrework  # noqa
-        text = tool_input.get("prompt") if isinstance(tool_input.get("prompt"), str) else json.dumps(tool_input)
-        return fleetrework.engineer_gate(os.getcwd(), text)
-    except Exception:
-        return None  # an unreadable config or state never blocks a spawn
-
-
-def pack_state(role, tool_input):
-    """Plan first (fleetpack.py): the refusal for a spec tester or first engineer with no work pack, else None."""
-    if role not in ("team-engineer", "team-tester"):
-        return None
-    try:
-        sys.path[:0] = LANES_DIRS
-        import fleetpack  # noqa
-        text = tool_input.get("prompt") if isinstance(tool_input.get("prompt"), str) else json.dumps(tool_input)
-        who = "engineer" if role == "team-engineer" else "tester"
-        st = fleetpack.spawn_gate(os.getcwd(), text, who)
-        return (st, who) if st else None
-    except Exception:
-        return None  # an unreadable config or pack never blocks a spawn
-
-
-def reread_state(role, tool_input):
-    """Joint check (fleetjoint.py): the refusal for an engineer that must wait for a Reread, else None."""
-    if role != "team-engineer":
-        return None
-    try:
-        sys.path[:0] = LANES_DIRS
-        import fleetjoint  # noqa
-        text = tool_input.get("prompt") if isinstance(tool_input.get("prompt"), str) else json.dumps(tool_input)
-        return fleetjoint.engineer_gate(os.getcwd(), text)
-    except Exception:
-        return None
+        return None  # no gate module: never block on it
 
 
 def main():
@@ -205,59 +142,14 @@ def main():
     if not role:
         return 0
     try:
-        # 4.0: the Reread comes before the rounds cap, so the refusal at the cap names the Reread
-        rr = reread_state(role, tool_input)
-        if rr:
-            import fleetjoint  # noqa (loaded by reread_state)
-            log(os.environ.get("USAGE_PACER_LOG") or os.path.join(STATE_HOME, "pacer-log.jsonl"),
-                {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "role": role, "decision": "reread",
-                 "ticket": rr.get("ticket"), "why": rr.get("why")})
-            print(fleetjoint.refusal(rr), file=sys.stderr)
-            return 2
-        cap = rework_state(role, tool_input)
-        if cap and not cap.get("allowed"):
-            import fleetctl  # noqa (loaded by rework_state)
-            log(os.environ.get("USAGE_PACER_LOG") or os.path.join(STATE_HOME, "pacer-log.jsonl"),
-                {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "role": role, "decision": "rework-cap",
-                 "ticket": cap.get("ticket"), "rounds": cap.get("rounds"), "cap": cap.get("cap")})
-            print(fleetctl.rework_refusal(cap), file=sys.stderr)
-            return 2
-        gate = rework_gate_state(role, tool_input)
-        if gate:
-            import fleetrework  # noqa (loaded by rework_gate_state)
-            log(os.environ.get("USAGE_PACER_LOG") or os.path.join(STATE_HOME, "pacer-log.jsonl"),
-                {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "role": role, "decision": "rework-gate",
-                 "ticket": gate.get("ticket"), "why": gate.get("why")})
-            print(fleetrework.refusal(gate), file=sys.stderr)
-            return 2
-        spec = spec_state(role, tool_input)
-        if spec:
-            import fleetspec  # noqa (loaded by spec_state)
-            log(os.environ.get("USAGE_PACER_LOG") or os.path.join(STATE_HOME, "pacer-log.jsonl"),
-                {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "role": role, "decision": "spec-first",
-                 "ticket": spec[0].get("ticket"), "why": spec[0].get("why")})
-            print(fleetspec.refusal(*spec), file=sys.stderr)
-            return 2
-        pack = pack_state(role, tool_input)
-        if pack:
-            import fleetpack  # noqa (loaded by pack_state)
-            log(os.environ.get("USAGE_PACER_LOG") or os.path.join(STATE_HOME, "pacer-log.jsonl"),
-                {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "role": role, "decision": "plan-first",
-                 "ticket": pack[0].get("ticket"), "why": pack[0].get("why")})
-            print(fleetpack.refusal(*pack), file=sys.stderr)
-            return 2
-        size = size_state(role, tool_input)
-        if size:
-            import fleetsize  # noqa (loaded by size_state)
-            log(os.environ.get("USAGE_PACER_LOG") or os.path.join(STATE_HOME, "pacer-log.jsonl"),
-                {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "role": role, "decision": "size-ceiling",
-                 "ticket": size.get("ticket"), "pr": size.get("pr"), "why": size.get("why")})
-            print(fleetsize.refusal(size), file=sys.stderr)
+        gate = spawn_gate(role, tool_input)
+        if gate and not gate["ok"]:
+            print(gate["message"], file=sys.stderr)
             return 2
         code = gates(role)
-        if code == 0 and cap and cap.get("needs_allowance"):
-            import fleetctl  # noqa
-            fleetctl.consume_allowance(cap.get("project"), cap.get("ticket"), cap.get("rounds"))
+        if code == 0 and gate and gate.get("ticket"):
+            import fleetgates  # noqa (loaded by spawn_gate)
+            fleetgates.consume(role, gate["ticket"], os.getcwd())
         return code
     except Exception:
         return 0  # fail open

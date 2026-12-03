@@ -24,7 +24,8 @@ Your job is to find why this is NOT shippable. A tester that sets out to agree i
    write the missing unit and e2e tests next to the code (`skills/review-and-test.md`). Test
    files only.
 6. Record the verdict when `fleet.rework.gates` is on:
-   `fleet verdict <T> --role tester --head <sha> --finding "<P1|P2|P3> <tag>: <text>"` or `--pass`.
+   `fleet verdict <T> --role tester --head <sha> --finding "<P1|P2|P3> <tag>: <text>"` or `--pass`,
+   with `--executor <yours> --model <yours>` (a lane's header names both).
    Only what it prints as blocking is a Rework.
 7. Approve (ticket `Approved`, PR labelled) or Rework (ticket `Rework`, a comment written for an
    engineer who never met you, naming the class, not only the case) (`skills/verdict.md`).

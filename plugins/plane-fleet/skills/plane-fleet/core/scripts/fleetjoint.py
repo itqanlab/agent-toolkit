@@ -6,6 +6,9 @@
         write ONE report: duplicates removed, highest severity kept, grouped by class, and a
         single PASS or REWORK. Saved to <state_home>/packs/<project>/<T>/joint-<sha7>.md and
         logged to joint-<project>.jsonl. Exit 0 PASS, 3 REWORK, 4 a verdict is missing.
+        Either half may come from any executor (`fleet verdict --executor`, or `--from-result` for a
+        read-only lane); the report names who ran each. The result goes onto the engineer's row in
+        the outcome log (joint_pass, joint_first_pass), so `fleet pick` learns from it.
   fleet check angles <T> [--head REF] [--base REF]
         the review angles for the reviewer, chosen by the touched paths: client, server, data.
   fleet check reread <T> [--json]
@@ -143,7 +146,8 @@ def report_md(ticket, head, by_role, findings, result, nxt):
     blocking = [f for f in findings if f["blocking"]]
     follow = [f for f in findings if not f["blocking"]]
     dups = sum(f.get("dup", 0) for f in findings)
-    per = " · ".join(f"{r}: {'REWORK' if (by_role[r].get('blocking') or []) else 'PASS'} "
+    per = " · ".join(f"{r}" + (f" ({who_ran(by_role[r])})" if who_ran(by_role[r]) else "")
+                     + f": {'REWORK' if (by_role[r].get('blocking') or []) else 'PASS'} "
                      f"({len(by_role[r].get('blocking') or [])} blocking)" for r in ROLES if r in by_role)
     lines = [f"# Joint check: {ticket} at {str(head)[:9]}", "",
              f"Result: {result} ({len(blocking)} blocking, {len(follow)} follow-up(s))",
@@ -163,6 +167,31 @@ def report_md(ticket, head, by_role, findings, result, nxt):
             lines.append("")
     lines += ["## Next", "", nxt, ""]
     return "\n".join(lines)
+
+
+def who_ran(v):
+    """executor:model of a verdict row, when `fleet verdict` was told (4.0: any executor runs either half)."""
+    if not v.get("executor"):
+        return None
+    return f"{v['executor']}:{v['model']}" if v.get("model") else v["executor"]
+
+
+def learn(fc, project, ticket, head, result, prior_rows):
+    """The joint check's result goes onto the engineer's row in the outcome log, so `fleet pick`
+    and `fleet stats` score the engineer on it (joint_pass; joint_first_pass on the first check).
+    Once per head: a rerun of merge on the same head adds nothing."""
+    if any(same_head(r.get("head"), head) for r in prior_rows):
+        return None
+    fields = {"joint_pass": result == "PASS", "joint_head": str(head)[:12], "joint_round": len({r.get("head") for r in prior_rows}) + 1}
+    if not prior_rows:
+        fields["joint_first_pass"] = result == "PASS"
+    try:
+        reg = fc.load_registry(None, project)
+        fc.append_row(reg, {"type": "backfill", "ts": fc.now_iso(), "project": project, "ticket": ticket,
+                            "role": "engineer", "fields": fields, "source": "joint check"})
+    except OSError:
+        return None
+    return fields
 
 
 def joint_rows(fc, project, ticket):
@@ -351,7 +380,8 @@ def run_merge(fc, cfg, project, ticket, head, as_json, quiet=False):
     findings = merge_findings(by_role)
     blocking = [f for f in findings if f["blocking"]]
     result = "REWORK" if blocking else "PASS"
-    prior = failed_heads(joint_rows(fc, project, ticket))
+    all_prior = joint_rows(fc, project, ticket)
+    prior = failed_heads(all_prior)
     fails = len([r for r in prior if not same_head(r.get("head"), head)]) + (1 if blocking else 0)
     state, label = plane_names(cfg)
     n_max = reread_after(cfg)
@@ -371,10 +401,12 @@ def run_merge(fc, cfg, project, ticket, head, as_json, quiet=False):
     path = os.path.join(d, f"joint-{head[:7]}.md")
     md = report_md(ticket, head, by_role, findings, result, nxt)
     open(path, "w").write(md)
+    learned = learn(fc, project, ticket, head, result, all_prior)
     fc.add_jsonl(fc.state_file("joint", project), {
         "ts": fc.now_iso(), "project": project, "ticket": ticket, "head": head, "result": result,
         "blocking": len(blocking), "followups": len(findings) - len(blocking), "fails": fails,
-        "pack_hash": pk.pack_hash(pk.pack_path(fc, project, ticket)), "report": path})
+        "executors": {r: who_ran(by_role[r]) for r in ROLES if r in by_role and who_ran(by_role[r])},
+        "pack_hash": pk.pack_hash(pk.pack_path(fc, project, ticket)), "report": path, "logged": bool(learned)})
     if quiet:
         pass
     elif as_json:
@@ -467,6 +499,40 @@ def selftest(check):
         add_v("reviewer", "ddd4444", follow=[f("P3", "other", "a name")], t="JC-2")
         add_v("tester", "ddd4444", t="JC-2")
         check("joint: no blocking finding is PASS", run_merge(fc, cfg, P, "JC-2", "ddd4444", True, quiet=True), 0)
+        # 4.0 (ATK-67): either half on any executor, and history learns the result
+        add_v("tester", "eee5555", [f("P2", "case", "case 1: fails")], t="JC-3")
+        fc.add_jsonl(fc.state_file("verdict", P), {"ticket": "JC-3", "project": P, "role": "reviewer", "head": "eee5555",
+                                                   "blocking": [], "followups": [], "executor": "codex", "model": "gpt-x"})
+        fc.append_row(fc.load_registry(None, P), {"type": "spawn", "ts": "2026-12-04T09:00:00Z", "project": P, "ticket": "JC-3",
+                                                  "role": "engineer", "executor": "antigravity", "model": "g", "outcome": "pr_opened"})
+        run_merge(fc, cfg, P, "JC-3", "eee5555", True, quiet=True)
+        jr = [r for r in fc.read_jsonl(fc.state_file("joint", P)) if r.get("ticket") == "JC-3"][-1]
+        check("joint: the row names who ran each half", jr.get("executors"), {"reviewer": "codex:gpt-x"})
+        rep3 = open(os.path.join(d, "packs", P, "JC-3", "joint-eee5555.md")).read()
+        check("joint: the report names the executor", "reviewer (codex:gpt-x): PASS" in rep3, True)
+        eng = [r for r in fc.load_rows(fc.load_registry(None, P)) if r.get("ticket") == "JC-3" and r.get("role") == "engineer"][-1]
+        check("joint: the engineer row learns the result", (eng.get("joint_pass"), eng.get("joint_first_pass"), eng.get("quality")),
+              (False, False, False))
+        run_merge(fc, cfg, P, "JC-3", "eee5555", True, quiet=True)
+        n_bf = sum(1 for r in fc.read_jsonl(os.path.join(d, "executor-outcomes.jsonl"))
+                   if r.get("type") == "backfill" and r.get("ticket") == "JC-3")
+        check("joint: a rerun on the same head does not log twice", n_bf, 1)
+        # a read-only lane's report goes through the same fleet verdict
+        import fleetrework
+        res_path = os.path.join(d, "lane-result.json")
+        json.dump({"executor": "codex", "model": "gpt-x", "role": "reviewer", "ticket": "JC-4", "cwd": d,
+                   "lastMessage": "review — JC-4 · head fff6666\n  REWORK 1 blocking\n"
+                                  "`fleet verdict JC-4 --role reviewer --head fff6666 --finding \"P2 diff: a.ts:3 drops tenant\"`"},
+                  open(res_path, "w"))
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = fleetrework.run_verdict(["--from-result", res_path])
+            again = fleetrework.run_verdict(["--from-result", res_path])
+        vr = [r for p in os.listdir(d) if p.startswith("verdict-") for r in fc.read_jsonl(os.path.join(d, p)) if r.get("ticket") == "JC-4"]
+        check("verdict --from-result: the lane's verdict is recorded with its executor",
+              (code, len(vr), vr[0].get("executor") if vr else None, vr[0].get("model") if vr else None), (3, 1, "codex", "gpt-x"))
+        check("verdict --from-result: twice records it once", again, 3)
         a = angles_for(["apps/client/src/app/x.component.ts", "libs/server/orders/svc.ts",
                         "libs/server/data-access/prisma/migrations/1/migration.sql", "README.md"])
         check("angles: client, server and data from the paths", sorted(a), ["client", "data", "server"])

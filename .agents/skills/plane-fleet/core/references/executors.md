@@ -1,6 +1,6 @@
 # Executors — who runs each fleet role
 
-The fleet has **roles** (engineer, tester, scan, ticket writer, PM) and **executors** (the
+The fleet has **roles** (planner, engineer, tester, reviewer, scanner, board, PM) and **executors** (the
 program that runs a role: a Claude subagent, the Codex CLI, opencode on Ollama Cloud, Claude Code
 on Ollama Cloud, the Antigravity CLI on a Google AI plan). Any role
 can in principle run on any executor. The PM picks one per spawn.
@@ -14,6 +14,44 @@ differs.
 - User-level state: `{state_home}` = `PLANE_FLEET_HOME`, default `{state_home}/` (outcomes log, decisions, user override, budget override, back-off state, per-project config overrides)
 - Runner for non-Claude executors: `core/scripts/fleet`
 - What a non-Claude session must know: `core/references/non-claude-adapter.md`
+
+## Roles and executors (4.0)
+
+Owner decision 2026-12-04 (ATK-67): any fleet role runs on Claude or on a lane with the same
+start file, card, gates and report. The PM picks per spawn. `roles` in the registry says, per
+role, which executors can do the whole job, the sandbox and timeout, and how it reaches Plane.
+`run-lane` refuses an executor the role does not list, and `pick` leaves it out.
+
+| role | executors | sandbox | Plane | what it writes |
+|---|---|---|---|---|
+| planner (work pack, Reread, plan) | claude, codex, claude-ollama, antigravity, opencode | full | read, MCP | the pack or plan under `{state_home}`, `fleet pack check`, `fleet pack reread` |
+| engineer | all five | full | read and write, MCP | code, commits, push, PR |
+| tester (spec, verify) | all five | full | read and write, MCP | test commits, `fleet spec`, `fleet paths`, `fleet verdict` |
+| reviewer | all five | read-only | read, MCP | nothing; the PM records its verdict (`fleet verdict --from-result`) and posts its comment |
+| scanner (`scan` is the old name) | all five | read-only | read, MCP | nothing |
+| board | claude, codex, claude-ollama | read-only files | read and write, MCP | Plane only |
+| PM | claude | none | MCP | never a lane |
+
+**How a lane reaches Plane.** Every executor has the plane MCP server: Codex through its own
+config plus `mcp_approve`, claude-ollama through `mcp_servers` copied into the lane, Antigravity
+through `fleet antigravity-setup`, opencode through its own config. No lane needs a Plane CLI
+or the REST API. MCP calls run outside the file sandbox, so a read-only Codex lane could still
+write Plane: the lane prompt says what the role may do (`plane`: read or write), and the role
+card holds it.
+
+**What a read-only lane cannot do, the PM does.** A Codex read-only lane cannot write
+`{state_home}`, so a reviewer lane ends its report with the `fleet verdict` lines it would run
+and its `REVIEW` comment text (`via_pm` in the registry). The PM runs
+`fleet verdict --from-result <out>/result.json`, which records them once per head with the
+lane's executor and model.
+
+**Why the planner runs full.** The work pack and the Reread are files under `{state_home}`,
+outside the repo. Codex read-only and restricted (workspace write) cannot write there, and the
+restricted profile cannot commit either. The card forbids code edits.
+
+**Why the board leaves out Antigravity and opencode.** The board writes Plane in a read-only
+file sandbox. Antigravity's lane guard denies Plane writes in read-only lanes, and opencode's
+`plan` agent was never tested for MCP writes.
 
 ## Task kinds
 
@@ -119,14 +157,40 @@ another model family than the engineer (`--pair-with codex:gpt-5.6-sol --pair-ex
 
 ```bash
 L=core/scripts/fleet
-$L pick --role engineer --kind api --cwd <repo>                   # champion or experiment
+$L pick --role engineer --kind api --ticket PROJ-134 --cwd <repo> --text   # default and why
 $L pick --role engineer --kind api --triggers concurrency         # escalation
-$L pick --role tester --kind ui --pair-with codex:gpt-5.6-sol --pair-experiment
+$L pick --role tester --kind ui --ticket PROJ-134                 # pairs against the engineer's executor
 $L models                                                         # every selectable model
 ```
 
-`pick` prints JSON with `decision` (`spawn` or `wait`), `executor`, `model`, `sandbox`,
-`experiment`, `reason`, `budget` and a ready `pick_line`. Layers, later wins:
+`pick` prints JSON (or a few lines with `--text`) with `decision` (`spawn` or `wait`),
+`executor`, `model`, `default`, `source`, `sandbox`, `experiment`, `reason`, `why`, `history`,
+`budget`, a ready `pick_line` and a `log_hint`. The default comes from, in order:
+
+1. an **owner pin**: `pins.<role>.<kind>` or `pins.<role>.*` = `{executor, model, effort?, reason}`,
+   in the user override or `.plane/config.json` `fleet.executors.pins`. Nothing beats it except
+   no budget, which makes the pick wait.
+2. an **escalation** trigger.
+3. **history**, from `executor-outcomes.jsonl`, for this role and kind (the whole role when the
+   kind has fewer than `min_samples` scored runs for the champion): first pass on the joint
+   check or the first test, failed rounds per ticket (engineers), mean minutes and mean cost.
+   A candidate becomes the default when it and the champion both have `min_samples` runs and it
+   beats the champion by more than `selection.history_margin` (5 points); ties go to fewer
+   rounds, then lower cost. Kinds with `auto_promote: false` never move. Roles whose own
+   verdicts are not scored yet (tester, reviewer) are judged on the share of sessions that
+   finished with a result.
+4. the **configured champion**, when history is thin. The pick says so.
+
+`history_outside_list` shows executors with enough history for the role that the candidates
+list leaves out, for comparison only. `--ticket T` reads the ticket's failed rounds (a rework:
+no experiment) and the executor that built it (the tester pairs against it).
+
+The PM decides. It takes the default or overrides it with one line why, and logs the choice:
+`$L log add ... --outcome spawn --picked <default> [--override "<why>"]`. A choice that differs
+from `--picked` without `--override` is refused. The row keeps `pick_default`, `pick_followed`
+and `override_reason`.
+
+Layers, later wins:
 
 1. the shared registry `executors.json`
 2. the **user override** `{state_home}/executors.json` (promotions write here)
@@ -165,6 +229,13 @@ Gates:
 - **Codex, opencode and claude-ollama lanes:** `fleet` checks before launching. Held → `result.json` status
   `deferred`, exit 75, `resumeAt`. The PM starts a background `sleep` until then and re-picks.
   It never hands back to the owner.
+- **Spawn gates, every executor (4.0):** the ticket gates (Reread, rework cap, rework gates,
+  spec first, plan first, size ceiling) are one function, `fleetgates.check_spawn(role, ticket,
+  cwd)`. The Claude hook and `run-lane` both call it before a launch, so the refusal is the same
+  word for word. A refused lane writes `result.json` status `refused` and exits 77. Ask it by
+  hand with `fleet gates check --role R --ticket T`. The switch files (`pack-gate-off`,
+  `reread-gate-off`, `rework-cap-off`, `rework-gates-off`, `rework-hard-off`, `spec-gate-off`,
+  `size-gate-off`) work for both paths.
 - **Routing:** `pick` only chooses executors whose budget is `ok`. When the champion is held,
   portable work (engineer, scan) moves to the next candidate with budget; pinned work (testers,
   escalations) returns `decision: wait` with `resume_at`.
@@ -200,7 +271,8 @@ the timeout (role default, or `--timeout <sec>`), and writes `<out>/result.json`
 | `worktreesAdded`, `branchesAdded` | new worktrees and branches whose name has the ticket id |
 | `durationMs`, `usage`, `threadId`/`sessionId`, `executorVersion`, `logPath`, `stderrPath` | for the run log and debugging |
 
-`--dry-run` prints the command and writes the prompt without running anything. The runner
+`--dry-run` prints the command, the role's card, its Plane access, whether the brief is a start
+file, and the spawn gate's answer, and writes the prompt without running anything. The runner
 never commits and never prints secrets. Credentials an executor's own config references as env vars (`env_names`, e.g. `OLLAMA_API_KEY`)
 come from the environment, or from the `env_file` your user override names, and go into the
 child's environment only.
@@ -385,7 +457,8 @@ sessions themselves:
   the price gets updated
 - merge times from GitHub (`gh`)
 - per merged ticket: agent cost and agent + PM share, first spawn → merge, hours agents worked;
-  cost by role; cost and cycle time by rework rounds; test failures by `fail_cause`
+  cost by role, and by role and executor (`engineer/claude`, `tester/codex`); cost and cycle
+  time by rework rounds; test failures by `fail_cause`
 - where the money goes: cache reads, cache writes and output; whole-context cache rewrites after
   a wait of 5 minutes or more (the default cache lifetime); each agent type's first-call context;
   the PM's calls per merged ticket, average context per call and cost by activity
@@ -405,8 +478,9 @@ after its file is gone, so run it at least every few weeks, or raise `cleanupPer
 matched by `agent_id`, else by the agent of the same ticket and role that ended within 30
 minutes before the row. The scoreboard then compares Claude and lanes on the same tokens.
 
-**What a row is scored on.** Engineer: `verify_first_pass`, or else the first tester verdict
-after it on the same ticket. Old rows put the engineer's flag on the tester row. Tester: the
+**What a row is scored on.** Engineer: `verify_first_pass`, else its joint check (`joint_pass`,
+written by `fleet check merge` onto the engineer's row, once per head), else the first tester
+verdict after it on the same ticket. Old rows put the engineer's flag on the tester row. Tester: the
 verdict held (not `reverted`, no `bug_filed`), only once those are back-filled. Until then
 testers show `—`.
 
@@ -454,6 +528,7 @@ either file. The PM says every line in its report.
   the lane's model.
 - **Claude Code hooks do not run in a Codex, opencode or Antigravity lane.** The Plane-API blocker and the
   usage pacer are Claude hooks. The adapter repeats their rules, but nothing enforces them there.
+  The spawn gates are the exception: `run-lane` runs them before the lane starts.
   A claude-ollama lane runs them all, which also means the usage pacer can hold its `Agent`
   calls on the Claude meter even though those subagents run on Ollama. Git hooks (husky) run
   everywhere.
@@ -466,9 +541,10 @@ either file. The PM says every line in its report.
 
 ## Adding a role
 
-1. Write its skill (or decide it has none: then the brief is the whole task, like `scan`).
-2. Add it under `roles` in `executors.json`: skill path, whether it gets the standing brief,
-   what it writes, its default sandbox and timeout.
+1. Write its card (or decide its role file is short enough to be one, like the scanner's).
+2. Add it under `roles` in `executors.json`: skill and card paths, `start_role`, whether it gets
+   the standing brief, what it writes, `plane` (read or write), its default sandbox and timeout,
+   and the `executors` that can do the whole job (and `via_pm` for what a read-only lane hands back).
 3. Add a `role_defaults` row (executor, model, fallback) and, if needed, an `escalation` entry.
 4. Say in the PM role when the PM spawns it.
 

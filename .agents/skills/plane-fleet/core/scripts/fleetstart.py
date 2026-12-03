@@ -35,17 +35,21 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROLES = ("engineer", "tester", "reviewer", "planner")
-BUDGET_ROLES = ("engineer", "tester", "reviewer", "planner", "scanner")
-DEFAULT_BUDGET = {"engineer": 25000, "tester": 25000, "reviewer": 20000, "planner": 25000, "scanner": 15000}
+# 4.0 (ATK-67): every fleet role has a start file, whichever executor runs it. The scanner and the
+# board have no card of their own: their role files are short enough to be one.
+ROLES = ("engineer", "tester", "reviewer", "planner", "scanner", "board")
+BUDGET_ROLES = ("engineer", "tester", "reviewer", "planner", "scanner", "board")
+DEFAULT_BUDGET = {"engineer": 25000, "tester": 25000, "reviewer": 20000, "planner": 25000, "scanner": 15000, "board": 15000}
 CARDS = {"engineer": "engineering/engineer/card.md", "tester": "engineering/tester/card.md",
-         "reviewer": "engineering/reviewer/card.md", "planner": "core/planner/card.md"}
+         "reviewer": "engineering/reviewer/card.md", "planner": "core/planner/card.md",
+         "scanner": "core/scanner/role.md", "board": "core/board/role.md"}
 MARK = "<!-- fleet start file v1 -->"
-START_RE = re.compile(r"start-(engineer|tester|reviewer|planner|scanner)\.md\b")
+START_RE = re.compile(r"start-(engineer|tester|reviewer|planner|scanner|board)\.md\b")
 AGENT_ROLE = {"fleet-engineer": "engineer", "fleet-tester": "tester", "fleet-reviewer": "reviewer",
               "fleet-planner": "planner", "fleet-scanner": "scanner", "fleet-board": "board"}
 LOG_ROLE = {"engineer": "engineer", "worker": "engineer", "rework": "engineer", "tester": "tester", "retest": "tester",
-            "review": "reviewer", "reviewer": "reviewer", "planner": "planner", "scan": "scanner", "scanner": "scanner"}
+            "review": "reviewer", "reviewer": "reviewer", "planner": "planner", "scan": "scanner", "scanner": "scanner",
+            "board": "board", "plane": "board"}
 PATH_TOKEN = re.compile(r"(?<![\w@/.-])((?:[\w.-]+/)+[\w.*-]*)")
 
 # What each role may need later, with the moment it is needed. Links only, never content.
@@ -90,6 +94,16 @@ READ_LATER = {
         ("core/planner/skills/write-ticket.md", "you investigate an outcome or write a ticket body"),
         ("core/references/config-schema.md", "a config key the plan depends on"),
         ("core/references/plane-api.md", "before your first board query"),
+        ("core/references/non-claude-adapter.md", "you run as a Codex or opencode lane"),
+    ],
+    "scanner": [
+        ("core/references/plane-api.md", "before your first board query"),
+        ("core/references/non-claude-adapter.md", "you run as a Codex or opencode lane"),
+    ],
+    "board": [
+        ("core/references/plane-api.md", "before your first call: every call, its cost, how to read a write back"),
+        ("engineering/references/ticket-rules.md", "the filing ladder, the size table and the shape rules"),
+        ("core/planner/skills/write-ticket.md", "§0, §3 and §4: the board, the ticket template, the filing rules"),
         ("core/references/non-claude-adapter.md", "you run as a Codex or opencode lane"),
     ],
 }
@@ -301,12 +315,14 @@ def build(fc, a, cwd):
                      "chars 0. Then its comments: `SPEC:`, `CASE LIST:`, `PM SCOPE DECISION:` and rulings are part of it.")
     L.append("")
 
-    # 3. tests or check list
-    L.append("## 3. Tests or check list")
-    L.append("")
-    sec, items = spec_section(fc, project, ticket, a.role)
-    L += sec
-    L.append("")
+    # 3. tests or check list (not for the scanner or the board: they read or file, they do not check a build)
+    items = []
+    if a.role not in ("scanner", "board"):
+        L.append("## 3. Tests or check list")
+        L.append("")
+        sec, items = spec_section(fc, project, ticket, a.role)
+        L += sec
+        L.append("")
 
     # 4. stack packs
     owned = [p.strip() for p in (a.paths or "").split(",") if p.strip()]
@@ -713,7 +729,14 @@ def summarize(rows, budget):
     types = {}
     for r in rows:
         types.setdefault(r.get("agent_type") or "?", []).append(r["first"])
+    # 4.0 (ATK-67): any role runs on any executor, so the same budget is read per executor too
+    execs = {}
+    for r in rows:
+        execs.setdefault(f"{r['role']}/{r.get('executor') or 'claude'}", []).append(r)
+    executors = {k: {"n": len(rs), "median": median([r["first"] for r in rs]), "over": sum(1 for r in rs if r["over"]),
+                     "budget": rs[0].get("budget")} for k, rs in execs.items()}
     return {"roles": roles, "agent_types": {k: {"n": len(v), "median": median(v)} for k, v in types.items()},
+            "executors": executors,
             "overs": sorted([r for r in rows if r["over"]], key=lambda r: -r["first"]),
             "n": len(rows), "n_over": sum(1 for r in rows if r["over"])}
 
@@ -732,6 +755,10 @@ def render(res, project, since_iso):
         L.append(f"  {role:<10}{x['n']:>5}{k(x['median']):>9}{k(x['p90']):>9}{k(x['max']):>9}"
                  f"{(k(x['budget']) if x['budget'] else '-'):>9}{x['over']:>6}"
                  f"{(k(x['after_start_median']) + ' (' + str(x['start_file']) + ')') if x['after_start_median'] else '-':>18}")
+    if res.get("executors"):
+        L.append("  by role and executor: " + ", ".join(
+            f"{name} {v['n']}× {k(v['median'])}" + (f" ({v['over']} over)" if v["over"] else "")
+            for name, v in sorted(res["executors"].items())))
     L.append("  by agent type: " + ", ".join(f"{t} {v['n']}× {k(v['median'])}" for t, v in
                                               sorted(res["agent_types"].items(), key=lambda kv: -kv[1]["n"])))
     if res["overs"]:
@@ -915,6 +942,12 @@ def selftest(check):
         check("startsize: other has no budget", res["roles"]["other"]["over"], 0)
         check("startsize: summary line", summary_line(res).startswith("start size: 2 of 4 agents over budget"), True)
         check("startsize: render names an over", "Build ST-2" in render(res, "p", "2026-12-03"), True)
+        mixed = summarize([dict(r) for r in rows] + [{"kind": "lane", "id": "l1", "executor": "codex", "role": "tester",
+                                                      "first": 31000, "agent_type": "codex"}], budgets({}))
+        check("startsize: a Claude agent and a Codex lane of one role are apart",
+              ("tester/codex" in mixed["executors"], mixed["executors"]["tester/codex"]["over"],
+               any(x.endswith("/claude") for x in mixed["executors"])), (True, 1, True))
+        check("startsize: render has the executor line", "by role and executor:" in render(res, "p", "2026-12-03"), True)
         check("startsize: role from a start-file path", role_from("general-purpose", "", "Read /x/start-tester.md"), "tester")
         check("startsize: role from the run log", role_from("general-purpose", "something", "", "retest"), "tester")
         check("startsize: role from a lane prompt", role_from(None, "", "# Fleet lane: engineer for ST-9\n"), "engineer")
