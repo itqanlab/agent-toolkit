@@ -157,13 +157,15 @@ def classify(name, text):
 def role_of(agent_type, description):
     """Role from the agent type and the description the PM gave the spawn. Convention
     (`core/pm/skills/spawn.md` §3): '<role> <TICKET> [note]', role one of engineer, rework, tester, retest,
-    planner, plane, merge, notify, scan; anything else is 'other'."""
+    planner, plane, merge, notify, scan; a fleet-reviewer agent is 'review'; anything else is 'other'."""
     d = (description or "").lower()
     t = (agent_type or "").lower()
     if re.search(r"\b(rework\d*|amend|fix-forward)\b|\bfix\b(?!.*\b(ci|group|e2e)\b)", d):
         return "rework"
     if re.search(r"\bre-?test(er)?\b|\bretest\d?\b", d):
         return "retest"
+    if t == "fleet-reviewer":
+        return "review"
     if t == "fleet-tester" or re.search(r"\btest(er)?\b", d):
         return "tester"
     if t == "fleet-planner" or re.search(r"\bplan(ner)?\b", d):
