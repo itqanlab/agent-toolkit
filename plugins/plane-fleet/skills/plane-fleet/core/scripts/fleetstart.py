@@ -320,7 +320,9 @@ def build(fc, a, cwd):
     if not stack_pack_cfg(cfg):
         L.append("None configured (`fleet.stack_packs` in `.plane/config.json`). Follow the repo's CLAUDE.md.")
     elif not chosen:
-        L.append("None matched the paths this ticket owns" + (f" ({', '.join(owned[:6])})" if owned else " (no paths known yet)") + ".")
+        # a tester's start file stays blind: no changed file names in it
+        shown = f" ({', '.join(owned[:6])})" if owned and a.role != "tester" else ("" if owned else " (no paths known yet)")
+        L.append("None matched the paths this ticket owns" + shown + ".")
     if not chosen:
         L.append("")
     packs_used = []
@@ -330,7 +332,8 @@ def build(fc, a, cwd):
         txt = read_text(full)
         name = pk.get("name") or os.path.splitext(os.path.basename(f))[0]
         L.append(f"### Pack: {name}")
-        L.append(f"(from {f}; matched `{pk['glob']}`" + (f" by {', '.join(hits[:3])}" if hits else ", always") + ")")
+        by = (f" by {', '.join(hits[:3])}" if a.role != "tester" else "") if hits else ", always"
+        L.append(f"(from {f}; matched `{pk['glob']}`{by})")
         L.append("")
         if txt is None:
             L.append(f"(pack file missing: {full})")
@@ -867,6 +870,10 @@ def selftest(check):
         open(tb, "w").write("Ticket body: refunds round down.")
         with contextlib.redirect_stdout(io.StringIO()):
             run_start(["ST-8", "--role", "tester", "--cwd", repo, "--ticket-file", tb, "--out", os.path.join(home, "t.md")])
+        with contextlib.redirect_stdout(io.StringIO()):
+            run_start(["ST-7", "--role", "tester", "--cwd", repo, "--out", os.path.join(home, "t7.md")])
+        t7 = read_text(os.path.join(home, "t7.md")) or ""
+        check("start: a tester gets the pack but no changed paths", ("Signals, OnPush." in t7, "by libs/" in t7), (True, False))
         check("start: --ticket-file is the fallback", "refunds round down" in (read_text(os.path.join(home, "t.md")) or ""), True)
         check("start: glob covers the folder itself", glob_hit("libs/client/**", "libs/client"), True)
         check("start: paths from text", paths_in_text("see `libs/a/b.ts` and https://x.y/z"), ["libs/a/b.ts"])
