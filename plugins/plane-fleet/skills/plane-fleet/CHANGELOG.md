@@ -4,6 +4,54 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [Unreleased]
+
+From one project's run on 2026-12-03 (ATK-64, ATK-65): four 42-hour ffmpeg orphans held load 28
+on 12 cores while the gate only said "closed"; ended agents left their Nx daemons running; the
+slot template's steps had drifted from CI and skipped the e2e fixtures, so test users got 403; a
+ticket sat In Progress 3 days with unpushed work and no agent; a group CI went red on specs that
+depended on rows earlier specs left behind; a ticket and a PR with the same number were mixed up
+three times; a question the owner had answered was asked again; and a split parent stayed open.
+
+### Added
+
+- `fleet resources --hogs`: the top CPU and memory users outside the fleet, and orphaned
+  processes (parent 1) older than `fleet.resources.orphan_hours` (default 6), with the exact kill
+  command. A refused `--gate`, a `--wait` that stays closed and a plain run past ok print the
+  same "why". Nothing is killed.
+- `fleet agent-end <TICKET> | --slot S | --ended`: stops an ended agent's Nx daemons (only those
+  running from its own worktrees) and the watchers named after the ticket. A new SubagentStop
+  hook runs the `--ended` sweep; `fleet.agent_end_hook: false` turns it off. `fleet slot release`
+  stops the daemons in the slot's worktrees first.
+- `fleet slot-template`: `build_cmd` runs the project's own script (the one CI uses) instead of
+  the step list, with `build_after` for local extras. `ci_fixtures` names the files CI applies;
+  they join the template key, their hashes are recorded on the template, and the new
+  `fleet slot-template check` (also build, clone and status) warns when the slot's fixtures can
+  differ from CI's.
+- `fleet stale [--save]`: worktrees with uncommitted or unpushed work and no live agent, and In
+  Progress tickets nobody works on (from `--in-progress` or `--board`, else the run log).
+  `--save` commits as is with `fleet.stale.commit_type` (default `chore`) and pushes, never with
+  `--no-verify`; a refusing hook is reported. `fleet status` shows the count.
+- `fleet group-precheck`: runs `fleet.group_precheck_cmd` on a group branch before its CI, with
+  the base ref and the changed files. Documented in the PM's merge-queue skill.
+- `fleet lint-report <file|->`: flags bare 3 to 5 digit numbers that should be `PROJ-N` or `#N`;
+  years, times, dates, money, counts with units, line numbers, ports, code and URLs pass.
+- `fleet questions add --comments`: refuses (exit 3, `--force` to override) when the ticket's
+  comments already carry an owner ruling or a closed question on it has an answer.
+  `fleet questions check` closes open questions with the ruling found; `close` records it
+  (`--source`) and prints the `Owner ruling (qN): ...` line to post.
+- `fleet held sync --relations <file|->`: held tickets from Plane relations fed in
+  (`workitem tree`, `workitem_relation list`, or a plain map). Done blockers do not hold.
+
+### Changed
+
+- The PM role has a section "Environment and board hygiene": lint-report on every report and
+  owner message, questions with the ticket's comments, agent-end after a final report, stale
+  checks, exact held counts and the group precheck. The scanner, pick.md and plane-api.md count
+  blocked tickets from relations, never as a lower bound.
+- fleet-board closes a split ticket's parent in the same pass, with a comment naming the
+  children (role file and agent definition).
+
 ## [3.4.0] - 2026-12-03
 
 ### Added
