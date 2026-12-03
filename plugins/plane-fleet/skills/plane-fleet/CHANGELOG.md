@@ -4,6 +4,16 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [3.4.0] - 2026-12-03
+
+### Added
+
+- Agent `fleet-frontend` (engineering): direct frontend work from any session, built on the
+  project's own UI primitives. Replaces the old general `frontend-developer`, which loaded every
+  tool on the machine and started at about 47k tokens.
+- Agent `fleet-research` (core): read-only research with sources. Replaces `researcher-expert`
+  (about 52k tokens at start).
+
 ## [3.3.1] - 2026-12-03
 
 ### Added
