@@ -4,6 +4,166 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.0] - 2026-12-04
+
+The order of one ticket changes: planner work pack, then the spec tester writes failing tests,
+then one engineer builds to green and pushes a branch, then a joint check (the tester and the
+reviewer separately, one merged report), then the PR and the group. After two failed joint
+checks the ticket goes to Reread instead of another round. Every agent starts from one small
+start file, and any role runs on Claude or Codex: the PM picks per spawn from history.
+
+Built from one project's run (2026-12-03): rounds that each found the next neighbour (one
+ticket took eight), a lost feature no spec listed, prod data met only at release, slot
+databases that drifted from CI, a machine held by orphaned jobs, unsaved work, and ticket and
+PR numbers mixed up. Tickets: ATK-60 to ATK-67.
+
+The new gates are off until a project turns them on (`fleet.plan_first.gates`,
+`fleet.joint_check.gates`). A ticket already in flight finishes under the old rules.
+
+### Added
+
+- Work pack (ATK-61). The planner writes one per code ticket before any test or build, at
+  `<state_home>/packs/<project>/<TICKET>/work-pack.md`, from the template
+  `core/planner/work-pack.md`. Sections: Tasks, Owned paths, Case list by class, Flows that exist
+  today, Data check, Size and allowance, Open questions. A pointer comment `WORK PACK:` goes on
+  the ticket.
+- `fleet pack path|init|show|check <TICKET>`. `check` exits 3 on a missing section or a left
+  placeholder. "Flows that exist today" is required when the ticket changes an existing screen or
+  endpoint, "Data check" when the planner tags it money, report or migration. A ticket the
+  planner marks trivial may use a light pack.
+- `fleet check merge <TICKET> --head SHA` (ATK-62): reads the tester's and the reviewer's tagged
+  verdicts at one head and writes one report, duplicates folded, highest severity kept, grouped
+  by class, one PASS or REWORK. A finding may name its class in brackets.
+- `fleet check angles <TICKET>`: the reviewer's angles (client, server, data) from the touched
+  paths. `fleet check reread <TICKET>`: what the Reread gate will say.
+- Reread: after two failed joint checks the engineer spawn is refused until the planner rereads
+  the area as a class and records `fleet pack reread <TICKET> --outcome cases|plan|split|question`.
+  With spec first on, the tester then amends the spec with the new cases. That Reread lets one
+  round past the rounds cap without an owner allowance. `fleet rounds allow` stays for the owner.
+- Config: `fleet.plan_first.gates`, `fleet.joint_check` (`gates`, `reread_after`, `angles`),
+  `plane.states.reread` and the label fallback `plane.labels.reread`.
+
+### Changed
+
+- With `fleet.plan_first.gates` on, the spawn hook refuses the spec tester (the first engineer,
+  when spec first is off) until `fleet pack check` passes. Switch file: `pack-gate-off`.
+- With `fleet.joint_check.gates` on, the engineer builds to green, runs the local gate, commits
+  and pushes, and opens no PR. The tester and fleet-reviewer check that head separately, the PM
+  runs `fleet check merge`, and only PASS gets a draft PR and a group. The engineer never ends
+  without a pushed branch. Switch file: `reread-gate-off`.
+- The verify tester gate finds the spec mark's branch when there is no PR yet.
+- Docs: SKILL.md, the planner, PM, engineer and tester roles, the standing brief, ticket rules,
+  the brief checklist and verdict tags read planner → spec → engineer → joint check → PR → group.
+
+Both gates are off until a project turns them on, between runs. A ticket already in flight (an
+engineer spawned, a spec marked, or no joint check logged) carries on under the old rules.
+
+- `fleet start <T> --role engineer|tester|reviewer|planner`: one start file per agent, at
+  `<state_home>/packs/<project>/<T>/start-<role>.md`. In order: the role card, the ticket's work
+  pack (or a note and the ticket body when there is none), the spec or check list with the path
+  list, the stack packs picked by the paths the ticket owns, the PM's own lines (`--extra`), and
+  links to the long files. Prints its size in bytes and tokens.
+- Role cards, one page each: `engineering/engineer/card.md`, `engineering/tester/card.md`,
+  `engineering/reviewer/card.md`, `core/planner/card.md`. The long role files stay as references.
+- Config `fleet.stack_packs` (glob → pack file in the repo, optional `roles`, `always`) and
+  `fleet.start_budget` (first-call tokens per role; defaults engineer 25k, tester 25k, reviewer
+  20k, planner 25k, scanner 15k).
+- `fleet startsize [--since ISO]`: each sub-agent's first-call context per role against the
+  budget, read from the transcripts; Codex lanes from their session files, opencode and Claude
+  CLI lanes from `events.jsonl`. Names every agent over. `fleet status` and `fleet retro` carry a
+  one-line summary.
+
+### Changed
+
+- The PM writes a start file and spawns with a one-line prompt; a lane gets the same file as
+  `--brief`. Only fleet agents are spawned (engineer, tester, reviewer, planner, scanner, board);
+  no general-agent fallback. A reviewer's angle is a stack pack.
+- `fleet-engineer`, `fleet-tester`, `fleet-reviewer` and `fleet-planner` read their start file
+  first; with an old-style brief they read the long role file as before.
+- `run-lane` drops its "read the whole role file" and standing-brief lines when the brief is a
+  start file. The spawn hook also reads the role from a start file path.
+
+Measured 2026-12-03 to 12-04 on one project, 104 sub-agents: fleet agents start at a median of
+20.7k tokens, `general-purpose` at 53k, `code-logic-reviewer` at 55.8k.
+
+From one project's run on 2026-12-03 (ATK-64, ATK-65): four 42-hour ffmpeg orphans held load 28
+on 12 cores while the gate only said "closed"; ended agents left their Nx daemons running; the
+slot template's steps had drifted from CI and skipped the e2e fixtures, so test users got 403; a
+ticket sat In Progress 3 days with unpushed work and no agent; a group CI went red on specs that
+depended on rows earlier specs left behind; a ticket and a PR with the same number were mixed up
+three times; a question the owner had answered was asked again; and a split parent stayed open.
+
+### Added
+
+- `fleet resources --hogs`: the top CPU and memory users outside the fleet, and orphaned
+  processes (parent 1) older than `fleet.resources.orphan_hours` (default 6), with the exact kill
+  command. A refused `--gate`, a `--wait` that stays closed and a plain run past ok print the
+  same "why". Nothing is killed.
+- `fleet agent-end <TICKET> | --slot S | --ended`: stops an ended agent's Nx daemons (only those
+  running from its own worktrees) and the watchers named after the ticket. A new SubagentStop
+  hook runs the `--ended` sweep; `fleet.agent_end_hook: false` turns it off. `fleet slot release`
+  stops the daemons in the slot's worktrees first.
+- `fleet slot-template`: `build_cmd` runs the project's own script (the one CI uses) instead of
+  the step list, with `build_after` for local extras. `ci_fixtures` names the files CI applies;
+  they join the template key, their hashes are recorded on the template, and the new
+  `fleet slot-template check` (also build, clone and status) warns when the slot's fixtures can
+  differ from CI's.
+- `fleet stale [--save]`: worktrees with uncommitted or unpushed work and no live agent, and In
+  Progress tickets nobody works on (from `--in-progress` or `--board`, else the run log).
+  `--save` commits as is with `fleet.stale.commit_type` (default `chore`) and pushes, never with
+  `--no-verify`; a refusing hook is reported. `fleet status` shows the count.
+- `fleet group-precheck`: runs `fleet.group_precheck_cmd` on a group branch before its CI, with
+  the base ref and the changed files. Documented in the PM's merge-queue skill.
+- `fleet lint-report <file|->`: flags bare 3 to 5 digit numbers that should be `PROJ-N` or `#N`;
+  years, times, dates, money, counts with units, line numbers, ports, code and URLs pass.
+- `fleet questions add --comments`: refuses (exit 3, `--force` to override) when the ticket's
+  comments already carry an owner ruling or a closed question on it has an answer.
+  `fleet questions check` closes open questions with the ruling found; `close` records it
+  (`--source`) and prints the `Owner ruling (qN): ...` line to post.
+- `fleet held sync --relations <file|->`: held tickets from Plane relations fed in
+  (`workitem tree`, `workitem_relation list`, or a plain map). Done blockers do not hold.
+
+### Changed
+
+- The PM role has a section "Environment and board hygiene": lint-report on every report and
+  owner message, questions with the ticket's comments, agent-end after a final report, stale
+  checks, exact held counts and the group precheck. The scanner, pick.md and plane-api.md count
+  blocked tickets from relations, never as a lower bound.
+- fleet-board closes a split ticket's parent in the same pass, with a comment naming the
+  children (role file and agent definition).
+
+### Added
+
+- Any role on any executor (ATK-67). `executors.json` has a role entry for planner, engineer,
+  tester, reviewer, scanner and board: card, start file role, sandbox, timeout, Plane access
+  (`plane`: read or write) and the executors that can do the whole job. `scan` stays as the old
+  name of scanner. `run-lane` refuses an executor a role does not list.
+- One spawn gate, `fleetgates.check_spawn()`, for the Claude hook and every lane: Reread, rework
+  cap, rework gates, spec first, plan first, size. A refused lane exits 77 with status `refused`
+  and the hook's message word for word. `fleet gates check --role R --ticket T` asks it by hand.
+- `fleet pick` defaults from history: first pass on the joint check or test, failed rounds per
+  ticket, minutes and cost per role and kind, with the reasons. Owner pins (`pins.<role>.<kind>`)
+  win. With little history it keeps the configured default and says so. `--ticket` reads the
+  ticket's rounds and its engineer; `--text` prints the numbers.
+- `fleet log --picked <default> [--override "<why>"]`: the row records whether the PM took the
+  default and why not.
+- `fleet verdict --executor --model`, and `--from-result <out>/result.json` to record the verdict
+  lines a read-only lane ends its report with, once per head.
+- `fleet start` writes start files for the scanner and the board too.
+
+### Changed
+
+- The spawn hook decides its ticket gates through `fleetgates`. The switch files are unchanged.
+- `fleet check merge` names who ran each half and writes its result onto the engineer's row in
+  the outcome log (`joint_pass`, `joint_first_pass`), so `fleet pick` and `fleet stats` learn
+  from it.
+- `fleet startsize` and `fleet cost` report per role and executor as well as per role.
+- A lane's prompt names its card and how it reaches Plane. A read-only lane hands its state
+  writes to the PM in its report.
+- Docs: the PM role and spawn skills read pick, decide, start file, gate check, spawn.
+  `executors.md` holds the role table and the Plane decision: every lane uses its own plane MCP
+  server, and the PM records what a read-only lane cannot write.
+
 ## [3.4.0] - 2026-12-03
 
 ### Added

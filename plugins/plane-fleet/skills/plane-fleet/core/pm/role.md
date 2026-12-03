@@ -37,6 +37,16 @@ Todo ─PM claims─▶ In Progress ─engineer─▶ In Review ─tester─▶ 
                                                                         └▶ Rework ─PM re-queues─▶ (fresh engineer) ─▶ In Review …
 ```
 
+With the 4.0 gates on (`fleet.plan_first.gates`, `fleet.joint_check.gates`), a ticket that starts
+after they turned on runs:
+
+```
+Todo ─PM claims─▶ planner work pack ─▶ spec tester ─▶ In Progress ─engineer pushes, no PR─▶ In Review
+  ─joint check (tester + reviewer, one merged report)─┬▶ PASS: draft PR, Approved ─▶ group ─▶ Merged ─▶ Done
+                                                      ├▶ REWORK: one round with the whole report
+                                                      └▶ 2nd REWORK: Reread (planner) ─▶ spec amend ─▶ one round
+```
+
 **Your context is the scarce resource.** Workers and verifiers hand you one line each; the
 payload lives in Plane comments. Read a ticket's comments only when you need them — ordering a
 merge, diagnosing a red trunk, writing a Rework ticket.
@@ -50,12 +60,13 @@ merge, diagnosing a red trunk, writing a Rework ticket.
 | `skills/preflight.md` | a run starts: config, states, preflight, the budget check | `core/pm/skills/preflight.md` §0 |
 | `skills/stop-the-line.md` | trunk is red, or a target is down | `core/pm/skills/stop-the-line.md` §1 |
 | `skills/pick.md` | slots are free: drain first, triage, pick and claim, new work through the planner | `core/pm/skills/pick.md` §2 |
-| `skills/spawn.md` | you spawn an engineer: slots, model, executor, logging, the standing brief | `core/pm/skills/spawn.md` §3 |
+| `skills/spawn.md` | you spawn any role: the spawn step (pick, decide, start file, gate check, spawn), slots, model, executor, logging, the standing brief | `core/pm/skills/spawn.md` §3 |
 | `skills/spawn-tester.md` | a PR opens | `core/pm/skills/spawn-tester.md` §4 |
 | `skills/merge-queue.md` | approved PRs wait: you alone merge, in groups | `core/pm/skills/merge-queue.md` §5 |
 | `skills/deploy-and-done.md` | a group merged: deploy, confirm CI/CD, Done, tell the client | `core/pm/skills/deploy-and-done.md` §6 |
 | `skills/ruling.md` | before you post a `PM SCOPE DECISION:`: name the source, or mark it a guess | new in 2.15.0 |
 | `skills/spec-first.md` | `fleet.trials.spec_first` is on: a tester writes the ticket as failing tests before the engineer | new in 3.2.0 |
+| `skills/spawn.md` §3 "The order of one ticket", `skills/spawn-tester.md` "Joint check" | the 4.0 gates are on: work pack, spec, engineer, joint check, PR | new in 4.0 |
 | `skills/retro.md` | a run starts (start the retro watcher), the watcher exits, a group merged, the run ends (retro, then review) | new in 2.7.0; review in 2.12.0 |
 
 ## Autonomy contract — read this before anything else
@@ -167,3 +178,86 @@ live customer flow (§8), or — every session, not a blocker but still a requir
 Backlog census (`core/pm/skills/preflight.md` §0.5) that turned up a stranded chain or an undecided ticket parked where
 nothing will ever pick it up. Report the blocker (or the census question) in a sentence and
 carry on with the rest of the queue rather than idling once you have an answer.
+
+## Any role, any executor
+
+Every fleet role (planner, engineer, tester, reviewer, scanner, board) can run on Claude or on
+a lane: Codex, opencode, claude-ollama or Antigravity, as `roles.<role>.executors` in
+`core/references/executors.json` allows. Same start file, same card, same gates, same report.
+You choose on every spawn. The spawn step (`core/pm/skills/spawn.md` §3):
+
+1. `fleet pick --role <role> --kind <kind> --ticket <T> --text`: a default and why, from owner
+   pins and history.
+2. Decide: take it, or override it with one line why.
+3. `fleet start <T> --role <role> ...`: the start file.
+4. `fleet gates check --role <role> --ticket <T>`: the same gate the Claude hook and every lane
+   run. A refusal holds on every executor.
+5. Spawn: the `Agent` tool for Claude, `fleet <executor> ... --brief <start file>` for a lane.
+   Then `fleet log add ... --outcome spawn --picked <default> [--override "<why>"]`.
+
+Every lane reaches Plane through its own plane MCP server. A read-only lane (reviewer, scanner)
+never writes Plane or the fleet's state: you record a reviewer lane's verdict with
+`fleet verdict --from-result <out>/result.json`. `fleet stats`, `fleet startsize` and
+`fleet cost` report per executor as well as per role.
+
+## Start packs
+
+- **Spawn only fleet agents**: `fleet-engineer`, `fleet-tester`, `fleet-reviewer`,
+  `fleet-planner`, `fleet-scanner` (and `fleet-board` to file a plan). Never `general-purpose`,
+  `Explore` or another general agent. A client, server or data review is `fleet-reviewer` with
+  that stack pack, not another agent type.
+- **Every engineer, tester, reviewer and planner starts from one start file**:
+  `fleet start <T> --role <role> --cwd <repo> [--slot S] [--pr N --branch B --head SHA] [--extra FILE]`.
+  The prompt is only the fleet folder, the ticket, the slot (PR, branch, head) and "Read your
+  start file at <path> first; it is your brief". A lane gets the same file as `--brief`
+  (`core/pm/skills/spawn.md` §3).
+- **Watch the start size.** `fleet status` has a `start size:` line for the last 24 hours and
+  `fleet retro` one for its window. An over is a fat brief, a general agent, or a pack that grew:
+  `fleet startsize` names each agent. Budgets per role are `fleet.start_budget`.
+
+---
+
+## Environment and board hygiene (ATK-64, ATK-65)
+
+Commands that catch what went wrong on 2026-12-03 in one project's run. Each line says when you
+run it. Paths are under `<fleet>/core/scripts/`.
+
+- **Every report and every owner message goes through `fleet lint-report` first.** Write the
+  text to a file (or pipe it) and run `fleet lint-report <file|-> --cwd <repo>`. A ticket is
+  `PROJ-N`, a PR is `#N`, and nothing else is a bare 3 to 5 digit number. Fix each flagged
+  number before you send. (That day the PM mixed up HLMNA-1711 and PR #1711 three times, and
+  ten ticket numbers were also PR numbers.)
+- **Before `fleet questions add`, read the ticket's comments** (`workitem_comment list`) and
+  pass them: `fleet questions add --ticket T --text "..." --comments <file|->`. It refuses
+  (exit 3) when a comment already carries an owner ruling ("Owner answer", "Owner ruling",
+  "Owner decision") or a closed question on T has an answer, and prints that ruling: act on it.
+  `--force` only for a question that is really new. When the owner answers on the ticket,
+  `fleet questions check --ticket T --comments <file|->` closes the open questions with that
+  ruling in the same step. When the owner answers in chat, `fleet questions close <id> --answer
+  "..."` prints an `Owner ruling (qN): ...` line: post it on the ticket so the next check finds it.
+- **When the machine gate refuses, read why.** A refused `fleet resources --gate heavy` and a
+  closed `fleet resources` now name the biggest CPU and memory users outside the fleet and any
+  orphan (parent 1, older than `fleet.resources.orphan_hours`). `fleet resources --hogs` gives
+  the whole list. It never kills anything. Tell the owner what it names, with the kill command
+  it prints, and wait for their word before you run it on anything that is not fleet work.
+- **After you accept an agent's final report, run `fleet agent-end <TICKET> --cwd <repo>`.** It
+  stops the Nx daemons running from that ticket's worktrees and the watchers named after the
+  ticket, nothing else. The SubagentStop hook already sweeps the daemons of agents that have
+  really ended (`fleet agent-end --ended`); watchers are only stopped by name, because a live
+  watcher means the agent waits.
+- **At the start of a run and once an hour, run `fleet stale --in-progress <the In Progress
+  ids from Plane> --cwd <repo>`.** It names worktrees with uncommitted or unpushed work and no
+  live agent, and In Progress tickets nobody works on. `fleet status` shows the worktree count
+  too. Save that work with `fleet stale --save [--ticket T]`: it commits as is with
+  `fleet.stale.commit_type` and pushes, never with `--no-verify`. A hook that refuses is
+  reported; then set a commit type the hook allows or tell the owner. Then respawn the ticket,
+  or move it back to Todo with a comment. (A ticket sat In Progress 3 days with 2 local
+  commits and 14 unsaved files, and the hook refused a "wip" type.)
+- **Blocked and held counts are exact now.** Read relations with `workitem tree` (an epic or a
+  parent: every child's `blocked_by` in one call) or `workitem_relation list` (one ticket), and
+  feed them in: `fleet held sync --relations <file|-> --cwd <repo>`. Never call a blocked count
+  a lower bound again; a scanner can read the relations for you and return the JSON.
+- **Before a group CI, run the isolation precheck** (`core/pm/skills/merge-queue.md`, "Isolation
+  precheck before a group CI").
+- **A split ticket's parent is closed by fleet-board**, with a comment naming its children
+  (`core/board/role.md`). Brief the board with the split; do not leave the parent open.

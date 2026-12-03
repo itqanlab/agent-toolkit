@@ -19,6 +19,18 @@ Input: one ticket id, a slot when the spec needs a running app (browser or API t
 branch name to create. Read the ticket, its `PM SCOPE DECISION:` comments, the contracts it
 names, and the screen or endpoint as it is on trunk.
 
+**Start from the work pack** when there is one (`<fleet>/scripts/fleet pack show <T>`; with
+`fleet.plan_first.gates` on there always is). Every case in its "Case list by class" becomes a
+test, every line of "Flows that exist today" becomes a regression test that passes now and must
+still pass, its "Owned paths" seed `fleet paths`, and a "Data check" gives the numbers a test
+asserts. You add what the table below finds that the pack missed. An open question in the pack
+is the PM's, not yours.
+
+**After a Reread** (the ticket failed two joint checks and the planner updated the pack): write
+each new case of the pack as a failing test on the ticket branch, record
+`fleet spec amend <T> --files <files> --reason "reread: <class>"`, and report. The engineer
+spawn waits for that amend.
+
 ### 1. Find every case
 
 Go through the ticket line by line, and add the cases each kind of ticket needs:

@@ -68,6 +68,9 @@ merged once its commits reach the trunk through the group. To make sure the suit
   passed to `gh pr create --label` is applied after the opened event, so CI never sees it
   (2026-10-14: the full browser suite was skipped on group 1, and 3 reds surfaced on develop).
   Apply every label in `group.labels` the same way, right after the PR is opened.
+- **Run the isolation precheck before you open the group PR** (`fleet.group_precheck_cmd`, see
+  "Isolation precheck before a group CI" at the end of this file). A failure there is fixed on
+  the group branch first; the group CI starts only after it passes.
 - check the run's scope step printed the label as present (`HAS_LABEL: true` on this repo)
   and that the browser job reads SUCCESS, not SKIPPED, before merging.
 - **A group is green only when every job in `group.must_run` ended in success** on the PR head.
@@ -271,4 +274,27 @@ Two things make that run fail or never start:
   that commit. Never merge a `[skip ci]` commit last before you open or update a release PR. If
   it happened, push or merge a normal commit, or close and reopen the PR.
 
----
+## Isolation precheck before a group CI
+
+(ATK-64.) Each ticket passes on its own fresh slot database. CI runs the group's specs one after
+another on one shared database, so a spec that only passes because the database is fresh, or
+because an earlier spec left a row behind, first fails in a CI run that takes about two hours.
+(2026-12-03, one project: group CI went red because browser specs relied on branches earlier
+specs had left in the shared CI database.)
+
+When `fleet.group_precheck_cmd` is set, run it on the group branch before you open or update the
+group PR:
+
+```
+<fleet>/core/scripts/fleet group-precheck --cwd <group worktree> [--base origin/<trunk>]
+```
+
+It runs the project's command with the base ref and a file listing the changed paths
+(`<base>`, `<files>`, or `$FLEET_BASE` and `$FLEET_CHANGED_FILES`). The project's command decides
+what to run: typically the specs the group touched, in CI's order, on one database shared by
+all of them, with no reset between files. Exit 0 is a pass. Any other exit is a red group: fix
+it on the group branch (or drop the branch that brings the failing spec) and run it again. Exit 3
+means no command is configured; say so in the group report, since nothing was checked. Ask the
+machine gate first (`fleet resources --gate heavy`), as for any test run. It does not replace the
+group CI. It only makes the first failure cheaper.
+

@@ -84,6 +84,9 @@ stop and report it.
 
 **Input:** one ticket id + its PR number/branch + an assigned **slot**, from the PM. If no
 PR is given, do not go looking for one. Say so and stop. Picking is the manager's job.
+**Joint check** (`JOINT CHECK` in the brief, `fleet.joint_check.gates` on): there is no PR yet.
+The brief gives the branch and the head sha instead. Check exactly that head; the reviewer
+checks the same head on its own (`skills/verdict.md`, "Joint check").
 
 Read the project config (`core/scripts/fleet config`: `.plane/config.json` plus the per-user override): `plane.project_id`, `git.trunk`, `roles`, `verify`, and
 `fleet.slots` (your slot's ports, DB name, Nx cache). Resolve states by name via

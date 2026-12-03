@@ -3,9 +3,10 @@
 #   fleet <codex|opencode|antigravity|claude-ollama> --model <m> --role <role> --ticket <ID> --cwd <dir> \
 #               --brief <file> --out <dir> [--sandbox restricted|full|read-only] \
 #               [--timeout <sec>] [--effort <level>] [--dry-run] [--ignore-budget]
-#   fleet pick   --role <role> [--kind K] [--triggers a,b] [--urgent] [--attempt N] [--pair-with exe:model]
+#   fleet pick   --role <role> [--kind K] [--ticket T] [--text] [--triggers a,b] [--urgent] [--attempt N] [--pair-with exe:model]
+#               the default executor and model for one spawn, from owner pins and history; the PM decides
 #   fleet budget [line|status|check EXE|backoff EXE]
-#   fleet log    add|backfill ... [--set k=v ...] [--from-result <out>/result.json]
+#   fleet log    add|backfill ... [--set k=v ...] [--from-result <out>/result.json] [--picked exe:model [--override "why"]]
 #   fleet stats  [--role R] [--project P]   fleet report --project P --since ISO   fleet selftest
 #   fleet cost   [--since ISO] [--ticket T] [--json] [--backfill]   real spend and time per ticket
 #   fleet apply  [--dry-run]           fleet seed       fleet models
@@ -42,8 +43,30 @@
 #   fleet schedule install --every 2h | remove | status | pause | resume | run-once | heartbeat [--cwd DIR]
 #                                       unattended PM runs on a timer, never production (fleetschedule.py)
 #   fleet guard start|stop|status|check [--hours N]   holds off sleep and alerts when the agent login fails
+#   --- 4.0 plan first and joint check (ATK-61, ATK-62; fleetpack.py, fleetjoint.py) ---
+#   fleet pack path|init|show|check <TICKET>   the planner's work pack; check exits 3 on a missing section
+#   fleet pack reread <TICKET> --outcome cases|plan|split|question --note "..."   the planner's Reread is done
+#   fleet check merge <TICKET> --head SHA       tester + reviewer verdicts at one head -> one report, PASS or REWORK
+#   fleet check angles <TICKET> [--head REF]    review angles from the touched paths: client, server, data
+#   fleet check reread <TICKET>                 what the Reread gate says for the next engineer
+#   --- end 4.0 plan first and joint check ---
+#   --- machine, environment and board hygiene (ATK-64, ATK-65) ---
+#   fleet resources --hogs [--json]     the top CPU and memory users outside the fleet, and orphans
+#   fleet agent-end <TICKET> | --slot S | --ended [--dry-run]   stop an ended agent's Nx daemons and watchers
+#   fleet stale [--save [--no-push] [--ticket T]] [--in-progress T1,T2 | --board FILE|-] [--alert]
+#                                       unsaved worktrees and In Progress tickets with no live agent
+#   fleet group-precheck [--cwd DIR] [--base REF] [--dry-run]   fleet.group_precheck_cmd on a group branch
+#   fleet lint-report <file|-> [--ident PROJ]   bare ticket or PR numbers in a report (PROJ-N and #N only)
+#   --- end ---
+#   fleet gates check --role R --ticket T [--cwd DIR] [--json]   the spawn gate the hook and every lane call;
+#                                       exit 3 with the refusal. A lane refused by it exits 77, status refused.
 #   fleet antigravity-setup             register Plane and the read-only rules with agy, once
 #   fleet mcp-exec <name>               start an MCP server from ~/.claude.json (agy runs this)
+# Start packs (fleetstart.py):
+#   fleet start <TICKET> --role engineer|tester|reviewer|planner [--cwd DIR] [--out FILE] [--slot S]
+#               [--pr N --branch B --head SHA] [--paths a,b] [--extra FILE]
+#                                       one start file: role card, work pack, tests, stack packs, links
+#   fleet startsize [--since ISO] [--project P] [--json]   first-call tokens per role against fleet.start_budget
 # Lanes run in run-lane.mjs (node); selection, budget and the log are fleetctl.py (python).
 # Docs: core/references/executors.md.
 set -euo pipefail
@@ -56,6 +79,14 @@ if ! command -v node >/dev/null 2>&1 || ! command -v opencode >/dev/null 2>&1 ||
   export PATH
 fi
 case "${1:-}" in
+  # start packs
+  start|startsize) exec python3 "$here/fleetstart.py" "$@" ;;
+  # --- machine, environment and board hygiene (ATK-64, ATK-65) ---
+  agent-end) shift; exec python3 "$here/fleetproc.py" "$@" ;;
+  stale) shift; exec python3 "$here/fleetstale.py" "$@" ;;
+  group-precheck) shift; exec python3 "$here/fleetprecheck.py" "$@" ;;
+  lint-report) shift; exec python3 "$here/fleetlint.py" "$@" ;;
+  # --- end ---
   resources) shift; exec python3 "$here/fleetres.py" "$@" ;;
   watch) shift; exec python3 "$here/fleetwatch.py" "$@" ;;
   findings) shift; exec python3 "$here/fleetfindings.py" "$@" ;;
@@ -70,6 +101,12 @@ case "${1:-}" in
   pm) shift; exec python3 "$here/fleetpm.py" "$@" ;;
   spec) shift; exec python3 "$here/fleetspec.py" "$@" ;;
   paths|verdict|rework) exec python3 "$here/fleetrework.py" "$@" ;;
+  # 4.0 plan first and joint check (ATK-61, ATK-62)
+  pack) shift; exec python3 "$here/fleetpack.py" "$@" ;;
+  check) shift; exec python3 "$here/fleetjoint.py" "$@" ;;
+  # 4.0 one spawn gate for every executor (ATK-67)
+  gates) shift; exec python3 "$here/fleetgates.py" "$@" ;;
+  # end 4.0 plan first and joint check
   pick|budget|log|stats|report|cost|retro|review|selftest|apply|seed|config|free-models|status|held|rounds|queue|questions) exec python3 "$here/fleetctl.py" "$@" ;;
 esac
 exec node "$here/run-lane.mjs" "$@"

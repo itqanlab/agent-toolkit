@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Needs git, the GitHub CLI (gh) signed in, python3 and node 18 or newer, and a Plane MCP server named plane (see README.md). Optional: other coding CLIs for non-default executors. Network access to Plane and GitHub."
 metadata:
   author: itqanlab
-  version: 3.4.0
+  version: 4.0.0
   category: devops
   short: "Run a Plane board with sections of agent roles"
   starter: "fleet run: work the board until the queue is empty"
@@ -16,6 +16,16 @@ metadata:
 Teams of agent roles that work a Plane board the way small teams do, one section per kind of
 work. Nobody waits for anybody: an engineer opens a PR and moves on, a tester picks up any open
 PR at once, the PM lands what is approved and green.
+
+With the 4.0 gates on (`fleet.plan_first.gates`, `fleet.joint_check.gates`), one ticket runs:
+planner work pack → spec tester → engineer (pushes a branch, no PR) → joint check (tester and
+reviewer separately, one merged report) → draft PR → group. Two failed joint checks send the
+ticket to Reread: the planner rereads the area as a class, then one round against the full list.
+
+Any role (planner, engineer, tester, reviewer, scanner, board) can run on Claude or on another
+coding CLI with the same start file, gates and report. The PM picks per spawn: `fleet pick`
+gives a default from owner pins and history, the PM takes it or overrides it with a reason,
+then `fleet start`, `fleet gates check` and the spawn (`core/pm/skills/spawn.md` §3).
 
 All paths below are relative to this folder, the one that holds this file.
 
@@ -68,7 +78,10 @@ In the `engineering` section's references folder:
 
 - `standing-brief.md` — the boundaries every engineer and tester keeps
 - `ticket-rules.md` — when to file a ticket, and how big one may be
-- `brief-checklist.md` — defect classes that caused repeat rework; the PM copies the ones that apply into each brief
+- `brief-checklist.md`: defect classes that caused repeat rework; the planner turns the ones that apply into work pack classes
+- `verdict-tags.md`: tagged findings, the joint check and the Reread
+
+The work pack template is `core/planner/work-pack.md`; `fleet pack init <TICKET>` copies it.
 - `notify.md` — telling the client, with a screenshot
 
 ## The fleet command
@@ -80,14 +93,19 @@ scripts/fleet config --cwd <repo>          # the project config, merged
 scripts/fleet status                       # machine gate, budget, slots, lanes, held work, open PRs, trunk CI
 scripts/fleet pm                           # start the PM with the auto-compact limit set (--resume <id> to continue one)
 scripts/fleet spec check PROJ-12            # tests first: may a tester start on this ticket's build? exit 3 = no
+scripts/fleet pack check PROJ-12            # the planner's work pack has every required section; exit 3 = no
+scripts/fleet check merge PROJ-12 --head <sha>   # tester + reviewer verdicts at one head -> one report, PASS or REWORK
 scripts/fleet size 212                     # a ticket PR's code lines and files against the size ceiling; exit 3 = over
+scripts/fleet start PROJ-12 --role engineer --cwd <repo> --slot A   # one start file: role card, work pack, tests, stack packs, links
+scripts/fleet startsize --since <run start>   # each agent's first-call tokens per role against fleet.start_budget; exit 3 = over
 scripts/fleet held set PROJ-12 --blocked-by PROJ-11   # a ticket skipped for its blockers; status says when to stack it
 scripts/fleet resources                    # memory, swap, CPU and disk on any OS, the biggest processes, the fixes
 scripts/fleet cache-server env --cwd <repo> # one Nx cache for every worktree (eval its output)
 scripts/fleet slot-template clone A --cwd <repo>   # slot A's DB from the migrated, seeded template; exit 3 = run the recipe
 scripts/fleet gate-stamp check --pr 212    # a group PR may merge on the local gate stamp
 scripts/fleet watch PROJ-12-ci -- gh run watch 123   # one background watcher per name; a second start is refused
-scripts/fleet pick --role engineer --kind api --cwd <repo>
+scripts/fleet pick --role engineer --kind api --ticket PROJ-12 --cwd <repo> --text   # a default executor and model, and why
+scripts/fleet gates check --role engineer --ticket PROJ-12   # the spawn gate the Claude hook and every lane run; exit 3 = refused
 scripts/fleet cost --since 2026-10-01      # real spend and time per merged ticket
 scripts/fleet cost --ticket PROJ-12        # one ticket's sessions in order
 scripts/fleet retro --since <run start> --cwd <repo>   # numbered findings on the run: cause, fix, owner; exit 3 on an alert
@@ -96,6 +114,13 @@ scripts/fleet findings /tmp/PROJ-12-review.md          # only the findings of a 
 scripts/fleet watch --stop-prefix PROJ-12-  # stop every watcher of one ticket, before the report
 scripts/fleet free-models refresh          # today's free models, for read-only scans
 scripts/fleet stats --role engineer        # the executor scoreboard
+# machine, environment and board hygiene (ATK-64, ATK-65)
+scripts/fleet resources --hogs             # who holds the machine outside the fleet, orphans, the kill command (never run)
+scripts/fleet agent-end PROJ-12            # stop an ended agent's Nx daemons and watchers; --ended sweeps them all
+scripts/fleet stale --save                 # unsaved worktrees with no live agent: commit as is and push
+scripts/fleet group-precheck --cwd <group worktree>   # the project's isolation check before a group CI
+scripts/fleet lint-report <file|->         # bare numbers that should be PROJ-N or #N, before any report goes out
+scripts/fleet held sync --relations <file|->          # held tickets from Plane relations (workitem tree), exact
 ```
 
 The token counts the log keeps for a sub-session are the size of its last call, not its spend;

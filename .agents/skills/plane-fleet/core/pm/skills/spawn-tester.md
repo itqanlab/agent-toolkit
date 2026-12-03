@@ -5,12 +5,59 @@
 
 ## 4) Spawn a tester the moment a PR opens — no CI wait
 
+**Joint check (`fleet.joint_check.gates` on): this section replaces the PR-first order below for
+tickets that started after the gate.** The engineer reports a pushed branch and a head sha, and
+no PR. Then:
+
+1. `fleet check angles <T> --head origin/<branch>` prints the review angles (client, server,
+   data) from the touched paths.
+2. Spawn both on that head, at the same time, each blind to the other: the tester (`fleet-tester`,
+   a slot, brief: ticket, branch, head sha, `JOINT CHECK`) and the reviewer (`fleet-reviewer`, no
+   slot, brief: ticket, branch, base, head sha, the angles). Never paste one's list into the
+   other's brief. Each half goes through the spawn step in `core/pm/skills/spawn.md` (pick,
+   decide, start file, gate check, spawn): either one may run on Claude or on a lane, and the
+   joint check does not care which. Pass `--ticket <T>` to the pick so the tester pairs against
+   the engineer's executor.
+   A reviewer lane is read-only and cannot write the fleet's state: its report ends with the
+   `fleet verdict` lines it would run. Record them with
+   `fleet verdict --from-result <out>/result.json` (once per head, with its executor and model),
+   and post its `REVIEW` comment from the report. A Claude agent or a full lane records its own
+   verdict and adds `--executor <exe> --model <m>`.
+3. When both have recorded `fleet verdict` at that head:
+   `fleet check merge <T> --head <sha>`. It writes one report
+   (`<state_home>/packs/<project>/<T>/joint-<sha7>.md`): duplicates removed, severity, grouped by
+   class, and one PASS or REWORK. Exit 4 means a verdict is missing. The report names the
+   executor of each half, and the result goes onto the engineer's row in the outcome log, so
+   `fleet pick` learns from it. Nothing to log by hand for that.
+4. **PASS** (exit 0): open the PR as a draft,
+   `gh pr create --draft --base <trunk> --head <branch> --title "<type>(<scope>): <what> (<T>)" --body "<the report's path and result>"`,
+   label it `qa-approved`, set the ticket `Approved` (priority kept), and queue it for a group.
+   Run `fleet size <PR>` now; over the ceiling with no allowance is the planner's split, as below.
+   Log the tester's row as `verify_pass`.
+5. **REWORK** (exit 3): ticket to `Rework`, log `verify_fail` as usual, and spawn ONE engineer
+   with the whole report as the brief: every class and every item, nothing added.
+6. **Second REWORK: Reread.** The report says so. Set the ticket to the `Reread` state
+   (`plane.states.reread`); a project without one keeps `Rework` and gets the label `reread`. The
+   hook refuses the engineer. Spawn `fleet-planner` with "Reread <T>" (`core/planner/role.md`,
+   "Reread"). Its outcome decides the next step: `cases` or `plan` → the spec tester adds the new
+   cases as failing tests (`fleet spec amend`), then one engineer round; `split` → fleet-board
+   files the plan; `question` → `fleet questions add`, then the planner records `cases` once it is
+   answered. The Reread replaces asking the owner for one more round. `fleet check reread <T>`
+   tells you what the hook will say.
+7. The round after a Reread fails too: merge what holds and file the rest, or split. Only now is
+   it an owner question (`fleet rounds allow`), and `fleet.rework.hard_max` still holds.
+
+The focused review and the review gate below are the reviewer's half of the joint check now;
+do not run them again as a separate step.
+
 **With `fleet.rework.gates` on (`engineering/references/verdict-tags.md`), this replaces the
 review-then-tester order below.** When a PR opens, start the reviewer and the tester on the same
 head at the same time. The reviewer is the `fleet-reviewer` agent type, never a general agent:
 it starts at about 20k tokens with a short tool list, where `code-logic-reviewer` started at 56k
-and 52 of its 53 runs compacted (2026-12-02). Brief: fleet folder, ticket, PR, branch, base, head
-sha. Both record `fleet verdict <T> --role ... --head <sha>` with tagged findings. When both are in, the rework
+and 52 of its 53 runs compacted (2026-12-02). Its start file:
+`$L start <T> --role reviewer --cwd <repo> --pr <n> --branch <b> --base <trunk> --head <sha>`; the
+branch's changed files pick its stack packs, so a client-only diff gets the client pack. Prompt:
+fleet folder, ticket, PR, branch, head sha and the start file path. Both record `fleet verdict <T> --role ... --head <sha>` with tagged findings. When both are in, the rework
 brief carries both lists in one message, plus every open path-list item. The spawn hook refuses a
 rework engineer while a verdict is missing or nothing blocks, and after `fleet.rework.hard_max`
 failed rounds. A finding the tool marked follow-up is not argued back into the round: it goes on
@@ -70,10 +117,14 @@ When it finds a per-PR defect, log it as a review escape (`log add --reason "rev
 a run of escapes means the per-PR review isn't working.
 
 ```
+$L start PROJ-134 --role tester --cwd <repo> --slot C --pr 212 --branch <b> --head <sha> --mode verify
 Agent(description: "tester PROJ-134", subagent_type: "fleet-tester", model: "opus",
       run_in_background: true,
-      prompt: "Fleet folder: <fleet>. Test PROJ-134, PR #212, branch <b>. Slot: C. ...")
+      prompt: "Fleet folder: <fleet>. Test PROJ-134, PR #212, branch <b>. Slot C. Read your start file at <path> first; it is your brief.")
 ```
+
+A spec session is the same with `--mode spec` and no PR. The tester's start file never holds the
+diff, the PR body or the engineer's notes; do not add them with `--extra` either.
 
 Pick the tester's executor the same way as an engineer's (`core/pm/skills/spawn.md` §3 Executors). Today's default is
 claude `opus` (`sonnet` for copy/i18n-only), so this is usually the `Agent` call above. If the

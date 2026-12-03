@@ -19,7 +19,10 @@ by key; lists and plain values replace.
     "workspace_slug": "my-workspace",
     "project_id": "00000000-0000-0000-0000-000000000000",
     "identifier": "PROJ",                // ticket prefix, e.g. PROJ-57
-    "mcp_issues": "https://github.com/<org>/<plane-mcp-fork>/issues"   // where a missing MCP capability gets filed
+    "mcp_issues": "https://github.com/<org>/<plane-mcp-fork>/issues",  // where a missing MCP capability gets filed
+    "states": { "reread": "Reread" },    // OPTIONAL. The state a ticket takes after two failed joint checks.
+                                         // A project with no such state keeps the ticket in Rework and adds
+    "labels": { "reread": "reread" }     // this label instead (engineering/references/verdict-tags.md §5)
   },
 
   "owner": {
@@ -147,8 +150,23 @@ by key; lists and plain values replace.
       "load_per_core": [1.5, 2.0, 4.0],  // 1-minute load per core (Windows: "cpu_busy_pct": [85, 92, 98])
       "disk_free_gb": [15, 6, 2],        // where the repo and the temp dir live
       "per_heavy_gb": 3,                 // what one engineer or tester with a server, Jest or a browser takes
-      "max_heavy": 4                     // never more heavy sessions than this, however big the machine
+      "max_heavy": 4,                    // never more heavy sessions than this, however big the machine
+      "orphan_hours": 6,                 // a parent-1 process this old that still uses CPU or memory is named as an
+                                         // orphan by a refused gate and `fleet resources --hogs` (fleetproc.py); never killed
+      "orphan_min_cpu": 5,               // ... when it uses at least this CPU %, or 1 GB
+      "orphan_ignore": [],               // regexes added to the built-in list (system daemons, .app bundles, docker, postgres)
+      "hogs_top": 3                      // CPU and memory users named, outside the fleet
     },
+    "agent_end_hook": true,              // OPTIONAL. false: the SubagentStop hook does not sweep ended agents' Nx daemons
+    "stale": {                           // OPTIONAL, `fleet stale` (fleetstale.py). Defaults shown
+      "worktree_dir": ".claude/worktrees",   // or a list; where ticket worktrees live, relative to the repo
+      "idle_minutes": 60,                // a worktree changed more recently is never called stale
+      "commit_type": "chore",            // `--save` commit type: one the project's commit-msg hook allows
+      "commit_message": "{type}: save unfinished work ({ticket})"
+    },
+    "group_precheck_cmd": "node tools/e2e/isolation-check.mjs --base <base> --changed <files>",
+                                         // OPTIONAL, `fleet group-precheck` (merge-queue.md): the group's touched specs in
+                                         // CI order on one shared database, before the group CI. <base> <files> <repo>
     "tool_caches": {                     // OPTIONAL. Keep tool caches off a small internal disk (fleetres.py, cache-sweep.py, run-lane.mjs)
       "tmpdir": "/Volumes/Big/proj-tmp", // TMPDIR for lanes and gates; keep it SHORT (55 chars max): Nx opens unix sockets under it
       "jest_cache_globs": [],            // default ["<tmpdir>/jest_*"]
@@ -176,7 +194,14 @@ by key; lists and plain values replace.
       "url_template": "postgresql://app:app@localhost:5432/<db>",   // default: admin_url with the db swapped
       "key_paths": ["prisma/"],          // default fleet.schema_paths. Include the seed files: the key hashes these and
                                          // the build list, so a template is reused until they change
-      "keep": 2                          // ready templates kept; older ones are dropped after a build
+      "keep": 2,                         // ready templates kept; older ones are dropped after a build
+      "build_cmd": "node tools/e2e/template-db.mjs clone --admin-url <admin_url> <db>",
+                                         // OPTIONAL: the project's own script, the one CI runs, instead of "build", so the
+                                         // steps cannot drift from CI. A string or a list. <admin_url> = "build_admin_url",
+                                         // else url_template on database postgres. It may drop and recreate <db>
+      "build_after": ["npm run db:seed"],   // OPTIONAL: steps after build_cmd (local-only extras)
+      "ci_fixtures": ["tools/e2e/fixtures.sql"]   // OPTIONAL: files CI applies on top of the migrations. They join the key,
+                                         // their hashes are recorded, and `fleet slot-template check` warns when the slot's differ
     },
     "slot_scratch_prefix": "/tmp/proj-slot-",  // OPTIONAL. Scratch dir is <prefix><slot>; default /tmp/<plane.identifier lowercased>-slot-
     "cost": {                            // OPTIONAL, for `fleet cost`
@@ -238,11 +263,37 @@ by key; lists and plain values replace.
       "warm_rework": false               // a rework resumes the engineer that built the ticket (SendMessage)
                                          // instead of a fresh one, when it ended within about an hour
     },
+    "plan_first": {                      // OPTIONAL, 4.0. The planner's work pack before any test or build
+      "gates": false                     // true: the spawn hook refuses the spec tester (the first engineer when
+                                         // spec_first is off) until `fleet pack check <T>` passes (core/planner/role.md)
+    },
+    "joint_check": {                     // OPTIONAL, 4.0. Tester and reviewer on one pushed head, one merged report
+      "gates": false,                    // true: the engineer pushes a branch and opens no PR; `fleet check merge`
+                                         // decides; after reread_after failed checks the engineer waits for a Reread
+      "reread_after": 2,                 // failed joint checks before the Reread; 0 = never
+      "angles": {}                       // OPTIONAL. {"client": ["apps/web/**"], "server": [...], "data": [...]}:
+                                         // globs that pick the reviewer's angles; empty = built-in path rules
+    },
+    // Turn both on together, between runs. A ticket already in flight carries on under the old rules.
     "rework": {                          // spawn hook gates on rework rounds (engineering/references/verdict-tags.md)
       "gates": false,                    // first engineer needs `fleet paths`; a rework engineer needs a reviewer and a
                                          // tester `fleet verdict` at one head with a blocking finding (a P1 alone will do)
       "hard_max": 3,                     // no engineer after this many failed rounds, whatever the allowances; 0 = off
       "require_both": true               // false: one verdict with a blocking finding is enough
+    },
+    "stack_packs": [                     // OPTIONAL, `fleet start`: a pack goes into a start file when a path the ticket
+                                         // owns (path list, work pack, --paths, a reviewer's branch diff) matches its glob
+      { "glob": "libs/client/**", "file": "docs/agents/packs/angular.md" },   // file relative to the repo root
+      { "glob": "libs/server/**", "file": "docs/agents/packs/nestjs.md" },
+      { "glob": "**/*.prisma", "file": "docs/agents/packs/data.md", "roles": ["engineer", "reviewer"] },
+                                         // roles: only these roles get it; "always": true adds it to every start file
+      { "glob": "libs/client/**", "file": "docs/agents/packs/review-client.md", "name": "client review", "roles": ["reviewer"] }
+                                         // a reviewer angle is a pack, not another agent type
+    ],
+    "start_budget": {                    // OPTIONAL, `fleet startsize`, `fleet status`, `fleet retro`: first-call context
+      "engineer": 25000, "tester": 25000, // per role, in tokens (input + cache writes + cache reads of the first call).
+      "reviewer": 20000, "planner": 25000, // Defaults shown. A Claude agent's floor is its system prompt, tools, CLAUDE.md
+      "scanner": 15000                   // and memory, so measure a quiet run before you lower one
     },
     "slot_recipe": {                     // exact per-repo commands, <placeholders> from the slot
       "prereq": [], "free_check": [], "env": [], "up": [], "down": []

@@ -6,15 +6,68 @@
 
 ## 3) Spawn engineers — in parallel, each with a slot
 
+**The order of one ticket (4.0, with `fleet.plan_first.gates` and `fleet.joint_check.gates` on):**
+planner work pack → spec tester → engineer → joint check → PR → group.
+
+1. `planner <T> work pack`: `fleet-planner`, no slot. Done when `fleet pack check <T>` passes.
+2. `tester <T> spec`: the spec tester (`core/pm/skills/spec-first.md`). The hook refuses it
+   without a passing pack.
+3. `engineer <T>`: the brief carries the line `JOINT CHECK: push the branch, no PR.` and the pack
+   path (`fleet pack path <T>`). The engineer ends with a pushed branch and its head sha.
+4. The joint check on that head (`core/pm/skills/spawn-tester.md`, "Joint check").
+5. PASS: you open the draft PR, and it joins a group (`core/pm/skills/merge-queue.md`).
+
+A ticket that already had an engineer, or a spec mark, before the gates turned on carries on
+under the old order.
+
+**The spawn step (4.0), the same for every role and every executor.** Planner, engineer,
+tester, reviewer, scanner and board can each run on Claude or on a lane (Codex, opencode,
+claude-ollama, Antigravity), if `roles.<role>.executors` in `executors.json` lists it. You
+choose per spawn. Five steps, in this order:
+
+1. **Pick.** `$L pick --role <role> --kind <kind> --ticket <T> --cwd <repo> --text`. It prints a
+   default executor and model and why: an owner pin, an escalation, what history says
+   (first pass on the joint check or test, failed rounds per ticket, minutes, cost), or the
+   configured default when history is thin. `--ticket` reads the ticket's rounds and who built
+   it, so a rework is never an experiment and a tester pairs on its own.
+2. **Decide.** Take the default, or override it with one line why (`codex budget at 90%`,
+   `owner asked for Claude on this one`). The pick is advice. You decide.
+3. **Start file.** `$L start <T> --role <role> --cwd <repo> [--slot S] [--pr N --branch B --head SHA] [--extra FILE]`.
+   The same file serves both: a Claude agent reads it, and a lane takes it as `--brief`.
+4. **Gate check.** `$L gates check --role <role> --ticket <T> --cwd <repo>`. Exit 3 prints the
+   refusal (no work pack, Reread due, rounds cap, spec, size). The Claude hook and every lane
+   run this same check, so a refused spawn is refused on every executor. Do what the refusal
+   says; never switch executor to get around it.
+5. **Spawn and log.** Claude: the `Agent` tool with the fleet agent type. A lane:
+   `$L <executor> --model <m> --role <role> --ticket <T> --cwd <repo> --brief <start file> --out <dir>`
+   with Bash `run_in_background: true`. Then
+   `$L log add --ticket <T> --role <role> --kind <kind> --executor <exe> --model <m> --outcome spawn --picked <default> [--override "<why>"]`.
+   The log refuses a choice that differs from `--picked` without `--override`.
+
+The outcome row follows at the report, as below. The joint check writes its result onto the
+engineer's row by itself, so history learns which executor passes first time.
+
 One engineer session per claimed ticket, launched **together in a single message** when
-picking more than one:
+picking more than one. **Write each one's start file first**, then spawn with a short prompt:
 
 ```
+$L start PROJ-134 --role engineer --cwd <repo> --slot A --extra /tmp/PROJ-134-engineer/pm.md
+#   start file: <state_home>/packs/<project>/PROJ-134/start-engineer.md · 9,812 bytes · ~2,450 tokens
 Agent(description: "engineer PROJ-134", subagent_type: "fleet-engineer", model: "sonnet",
       run_in_background: true,
-      prompt: "Fleet folder: <fleet>. Work PROJ-134. Slot: A. ...")
-Agent(description: "engineer PROJ-140", ... "Work PROJ-140. Slot: B. ...")
+      prompt: "Fleet folder: <fleet>. Ticket PROJ-134. Slot A. Read your start file at <path> first; it is your brief.")
+Agent(description: "engineer PROJ-140", ... "Ticket PROJ-140. Slot B. Read your start file at <path> first; ...")
 ```
+
+The start file (`fleet start`, `core/scripts/fleetstart.py`) holds, in order: the role card, the
+ticket's work pack (or its body when there is none), the spec or check list and the path list,
+the stack packs picked by the paths the ticket owns (`fleet.stack_packs`), your `--extra` lines,
+and links to the long files. **Never paste a role file, the standing brief or a pack into the
+prompt.** What is particular to this spawn (owned files of other open PRs, SHARED REGISTRIES,
+the STACKED ON block, `CHECKLIST:` items, the focused review prompt, who sees what) goes in the
+`--extra` file, written once per ticket and reused each round. Keep the prompt to the fleet
+folder, the ticket, the slot (and PR, branch, head for a tester or reviewer) and the start file
+path: the spawn hook reads the ticket from it.
 
 **Name every spawn `<role> <TICKET> [note]`** in its `description`: `engineer PROJ-134`,
 `rework PROJ-134 round 2`, `tester PROJ-134`, `retest PROJ-134`, and `planner`, `plane`,
@@ -22,10 +75,13 @@ Agent(description: "engineer PROJ-140", ... "Work PROJ-140. Slot: B. ...")
 
 `<fleet>` is the absolute fleet folder path. Every path in a brief is absolute.
 
-**Always spawn the fleet agent types** (`fleet-engineer`, `fleet-tester`, `fleet-reviewer`), not
-`general-purpose` (history §spawn-agent-types). If they are not installed ("agent type not
-found"), fall back to `general-purpose` with "Read <fleet>/engineering/engineer/role.md
-and follow it" in the prompt, and say so.
+**Spawn only the fleet agent types**: `fleet-engineer`, `fleet-tester`, `fleet-reviewer`,
+`fleet-planner` and `fleet-scanner` (`fleet-board` files the plan). Never `general-purpose`,
+`Explore` or another general agent: they load every tool and start at about 56k tokens against
+about 20k (history §spawn-agent-types; `fleet startsize` shows it per run). A review from the
+client, server or data angle is still `fleet-reviewer`; the angle is a stack pack in its start
+file, not another agent type. If the fleet types are not installed ("agent type not found"),
+stop and tell the owner to install the plugin's agents; do not fall back to a general agent.
 
 **Assign the slot yourself and write it in the brief.** Never let sessions choose their own
 ports. Track each live session's slot. A slot is free again only after
@@ -95,20 +151,29 @@ scan → **opencode `kimi-k2.7-code`** (fallback claude `haiku`); ticket writer 
    check name ends it early; see the merge queue).
 1. **Tag** each spawn with role + task kind (`api`, `ui`, `schema`, `money-concurrency`,
    `copy-i18n`, `tests-only`, `infra-deps`, `retest`, `rework`) from triage and the ticket text.
-2. **Pick:** `$L pick --role <role> --kind <kind> --cwd <repo> [--triggers a,b] [--urgent]
-   [--attempt <rework count>]`; for the tester of an experimental engineer add `--pair-with
-   <exe:model> --pair-experiment`. It returns the champion (1 in 5: an experiment) among executors with budget. `decision: wait` → background `sleep` until `resume_at`,
-   then pick again. No registry, or the executor's binary is missing → Claude, as above.
+2. **Pick:** `$L pick --role <role> --kind <kind> --ticket <T> --cwd <repo> [--triggers a,b] [--urgent]`;
+   for the tester of an experimental engineer add `--pair-with <exe:model> --pair-experiment`.
+   It returns the default (owner pin, escalation, history, else the champion; 1 in 5 an
+   experiment) among executors with budget, with the numbers behind it. Accept it or override
+   it with a one-line reason (the spawn step above). `decision: wait` → background `sleep`
+   until `resume_at`, then pick again. No registry, or the executor's binary is missing → Claude, as above.
+   The owner pins a role with `pins.<role>.<kind>` in the user override or `.plane/config.json`
+   `fleet.executors.pins` (`core/references/executors.md`).
 3. **Announce** its `pick_line`: `PROJ-134 → engineer/api · codex:gpt-5.6-sol · EXPERIMENT ·
    … · slot A` (and the trigger, if one fired).
-   **Spawn:** Claude via `Agent` as above. A lane executor (codex, opencode, claude-ollama, antigravity): write the brief (same
-   content as a Claude brief) to `/tmp/<TICKET>-<role>/brief.md`, then **Bash `run_in_background: true`**:
+   **Spawn:** Claude via `Agent` as above. A lane executor (codex, opencode, claude-ollama, antigravity): the start
+   file is the brief, the same file a Claude agent reads. **Bash `run_in_background: true`**:
    ```
+   $L start PROJ-134 --role engineer --cwd <repo-root> --slot A --extra /tmp/PROJ-134-engineer/pm.md
    $L codex --model gpt-5.6-sol --role engineer --ticket PROJ-134 --cwd <repo-root> \
-     --brief /tmp/PROJ-134-engineer/brief.md --out /tmp/PROJ-134-engineer/lane
+     --brief <the start file path it printed> --out /tmp/PROJ-134-engineer/lane
    ```
+   `run-lane` sees the start file and leaves out the "read the whole role file" lines; an
+   old-style brief file still works as before.
    On exit, read `<out>/result.json`: `lastMessage` is the report line.
    `status: deferred` (exit 75) = no budget: sleep until `resumeAt`, then pick again.
+   `status: refused` (exit 77) = a spawn gate said no, with the same message the Claude hook
+   gives (`fleet gates check`). Act on the message; another executor gets the same answer.
 4. **A lane takes a slot** like any session and must report teardown before the slot is reused.
 5. **Lane failure = dead session.** Non-zero exit, `status` not `completed`, an engineer lane
    with no PR, or a timeout: handle it like the heartbeat below (check board, branch, PR;
@@ -206,6 +271,7 @@ FIRST read <fleet>/engineering/references/standing-brief.md and follow it exactl
 ```
 
 Never paste the file's contents into the brief. Edit the file, not the briefs, when a rule changes.
+With a start file the engineer and tester cards already carry this line, so the prompt does not.
 
 **Decide file overlap in the brief, before the spawn.** If the ticket will touch a shared
 registry file another open PR also touches (i18n JSON, error codes, audit actions, DTOs,
