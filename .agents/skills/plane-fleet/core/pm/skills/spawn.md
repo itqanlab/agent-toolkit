@@ -20,6 +20,33 @@ planner work pack → spec tester → engineer → joint check → PR → group.
 A ticket that already had an engineer, or a spec mark, before the gates turned on carries on
 under the old order.
 
+**The spawn step (4.0), the same for every role and every executor.** Planner, engineer,
+tester, reviewer, scanner and board can each run on Claude or on a lane (Codex, opencode,
+claude-ollama, Antigravity), if `roles.<role>.executors` in `executors.json` lists it. You
+choose per spawn. Five steps, in this order:
+
+1. **Pick.** `$L pick --role <role> --kind <kind> --ticket <T> --cwd <repo> --text`. It prints a
+   default executor and model and why: an owner pin, an escalation, what history says
+   (first pass on the joint check or test, failed rounds per ticket, minutes, cost), or the
+   configured default when history is thin. `--ticket` reads the ticket's rounds and who built
+   it, so a rework is never an experiment and a tester pairs on its own.
+2. **Decide.** Take the default, or override it with one line why (`codex budget at 90%`,
+   `owner asked for Claude on this one`). The pick is advice. You decide.
+3. **Start file.** `$L start <T> --role <role> --cwd <repo> [--slot S] [--pr N --branch B --head SHA] [--extra FILE]`.
+   The same file serves both: a Claude agent reads it, and a lane takes it as `--brief`.
+4. **Gate check.** `$L gates check --role <role> --ticket <T> --cwd <repo>`. Exit 3 prints the
+   refusal (no work pack, Reread due, rounds cap, spec, size). The Claude hook and every lane
+   run this same check, so a refused spawn is refused on every executor. Do what the refusal
+   says; never switch executor to get around it.
+5. **Spawn and log.** Claude: the `Agent` tool with the fleet agent type. A lane:
+   `$L <executor> --model <m> --role <role> --ticket <T> --cwd <repo> --brief <start file> --out <dir>`
+   with Bash `run_in_background: true`. Then
+   `$L log add --ticket <T> --role <role> --kind <kind> --executor <exe> --model <m> --outcome spawn --picked <default> [--override "<why>"]`.
+   The log refuses a choice that differs from `--picked` without `--override`.
+
+The outcome row follows at the report, as below. The joint check writes its result onto the
+engineer's row by itself, so history learns which executor passes first time.
+
 One engineer session per claimed ticket, launched **together in a single message** when
 picking more than one. **Write each one's start file first**, then spawn with a short prompt:
 
@@ -124,10 +151,14 @@ scan → **opencode `kimi-k2.7-code`** (fallback claude `haiku`); ticket writer 
    check name ends it early; see the merge queue).
 1. **Tag** each spawn with role + task kind (`api`, `ui`, `schema`, `money-concurrency`,
    `copy-i18n`, `tests-only`, `infra-deps`, `retest`, `rework`) from triage and the ticket text.
-2. **Pick:** `$L pick --role <role> --kind <kind> --cwd <repo> [--triggers a,b] [--urgent]
-   [--attempt <rework count>]`; for the tester of an experimental engineer add `--pair-with
-   <exe:model> --pair-experiment`. It returns the champion (1 in 5: an experiment) among executors with budget. `decision: wait` → background `sleep` until `resume_at`,
-   then pick again. No registry, or the executor's binary is missing → Claude, as above.
+2. **Pick:** `$L pick --role <role> --kind <kind> --ticket <T> --cwd <repo> [--triggers a,b] [--urgent]`;
+   for the tester of an experimental engineer add `--pair-with <exe:model> --pair-experiment`.
+   It returns the default (owner pin, escalation, history, else the champion; 1 in 5 an
+   experiment) among executors with budget, with the numbers behind it. Accept it or override
+   it with a one-line reason (the spawn step above). `decision: wait` → background `sleep`
+   until `resume_at`, then pick again. No registry, or the executor's binary is missing → Claude, as above.
+   The owner pins a role with `pins.<role>.<kind>` in the user override or `.plane/config.json`
+   `fleet.executors.pins` (`core/references/executors.md`).
 3. **Announce** its `pick_line`: `PROJ-134 → engineer/api · codex:gpt-5.6-sol · EXPERIMENT ·
    … · slot A` (and the trigger, if one fired).
    **Spawn:** Claude via `Agent` as above. A lane executor (codex, opencode, claude-ollama, antigravity): the start
@@ -141,6 +172,8 @@ scan → **opencode `kimi-k2.7-code`** (fallback claude `haiku`); ticket writer 
    old-style brief file still works as before.
    On exit, read `<out>/result.json`: `lastMessage` is the report line.
    `status: deferred` (exit 75) = no budget: sleep until `resumeAt`, then pick again.
+   `status: refused` (exit 77) = a spawn gate said no, with the same message the Claude hook
+   gives (`fleet gates check`). Act on the message; another executor gets the same answer.
 4. **A lane takes a slot** like any session and must report teardown before the slot is reused.
 5. **Lane failure = dead session.** Non-zero exit, `status` not `completed`, an engineer lane
    with no PR, or a timeout: handle it like the heartbeat below (check board, branch, PR;

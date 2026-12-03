@@ -614,7 +614,7 @@ def build_tickets(agents, lanes, prs, prices, identifier, t0, t1, log_rows):
     tickets = {}
 
     def slot(t):
-        return tickets.setdefault(t, {"ticket": t, "sessions": [], "usd": {}, "unpriced": {}, "first": None})
+        return tickets.setdefault(t, {"ticket": t, "sessions": [], "usd": {}, "usd_exec": {}, "unpriced": {}, "first": None})
 
     for a in agents:
         start, end = epoch(a["first_ts"]), epoch(a["last_ts"])
@@ -629,6 +629,8 @@ def build_tickets(agents, lanes, prs, prices, identifier, t0, t1, log_rows):
                                   "usd": cost * share, "calls": a["calls"], "agent_id": a["agent_id"],
                                   "description": a.get("description")})
             x["usd"][a["role"]] = x["usd"].get(a["role"], 0) + cost * share
+            ke = f"{a['role']}/claude"
+            x["usd_exec"][ke] = x["usd_exec"].get(ke, 0) + cost * share
             for k, v in unp.items():
                 x["unpriced"][k] = x["unpriced"].get(k, 0) + v * share
     for l in lanes:
@@ -640,6 +642,8 @@ def build_tickets(agents, lanes, prs, prices, identifier, t0, t1, log_rows):
                               "model": l["model"], "usd": c, "tokens": l["tokens"], "outcome": l["outcome"]})
         if c is not None:
             x["usd"][l["role"]] = x["usd"].get(l["role"], 0) + c
+            ke = f"{l['role']}/{l['executor']}"
+            x["usd_exec"][ke] = x["usd_exec"].get(ke, 0) + c
         elif l["tokens"]:
             key = f"{l['executor']}:{l['model']}"
             x["unpriced"][key] = x["unpriced"].get(key, 0) + l["tokens"]
@@ -796,6 +800,11 @@ def analyse(mains, agents, lanes, prs, prices, identifier, since, until, log_row
     for x in merged:
         for role, v in x["usd"].items():
             roles[role] = roles.get(role, 0) + v
+    # 4.0 (ATK-67): any role on any executor, so the same money per role and executor
+    role_exec = {}
+    for x in merged:
+        for k, v in x.get("usd_exec", {}).items():
+            role_exec[k] = role_exec.get(k, 0) + v
     return {
         "since": since, "until": until, "tickets": tickets, "merged": merged,
         "pm": {"sessions": len(pm), "usd": pm_usd, "unpriced": pm_unpriced, "calls": pm_calls,
@@ -806,7 +815,7 @@ def analyse(mains, agents, lanes, prs, prices, identifier, since, until, log_row
                    "first_ctx": {k: quantiles(v) for k, v in first_ctx.items()}},
         "other": {"sessions": len(other), "usd": other_usd},
         "lanes": lane_tok, "lanes_usd": lane_usd, "lanes_unpriced": lane_unpriced, "lanes_no_usage": lane_no_usage,
-        "lanes_usd_total": sum(lane_usd.values()), "roles": roles,
+        "lanes_usd_total": sum(lane_usd.values()), "roles": roles, "role_executor": role_exec,
         "prices_expired": expired_prices(prices, [k.split(":", 1)[1] for k in lane_usd], until),
         "fleet_running_share": (on / (on + off)) if (on + off) else None,
     }
@@ -880,6 +889,9 @@ def render(res, project, prices, prs_error=None, sources=None):
         L.append("Agent cost of merged tickets, by role")
         for role, v in sorted(res["roles"].items(), key=lambda kv: -kv[1]):
             L.append(f"  {role:<10}{money(v):>9}  {100 * v / tot_roles:4.0f}%")
+        if res.get("role_executor"):
+            L.append("  by role and executor: " + ", ".join(
+                f"{k} {money(v)}" for k, v in sorted(res["role_executor"].items(), key=lambda kv: -kv[1])))
         L.append("")
         L.append(f"  {'rework rounds':<15}{'tickets':>8}{'cost mean':>11}{'cycle median':>14}")
         for name, sel in (("0", lambda x: x["rework"] == 0), ("1", lambda x: x["rework"] == 1), ("2+", lambda x: x["rework"] >= 2)):
@@ -1190,5 +1202,10 @@ def selftest(check):
     out = render(lres, "st", lp)
     check("lane: Spend includes lanes", ("lanes $" in out, "cost unknown" in out, "valid_until" in out), (True, True, True))
     check("ticket view renders", "ST-7" in render_ticket(x), True)
+    # 4.0 (ATK-67): money per role and executor, a Claude agent and a Codex lane on one merged ticket
+    l7 = lane_sessions([{**lrows[0], "ticket": "ST-7", "role": "tester", "ts": "2026-10-01T10:30:00Z"}], "st")
+    mres = analyse(mains, agents, l7, prs, lp, "ST", "2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z", rows)
+    check("cost: per role and executor", sorted(mres["role_executor"]), ["engineer/claude", "tester/codex"])
+    check("cost: the report has the line", "by role and executor:" in render(mres, "st", lp), True)
     import shutil
     shutil.rmtree(d, ignore_errors=True)

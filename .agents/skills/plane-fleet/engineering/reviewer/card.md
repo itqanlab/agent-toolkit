@@ -39,8 +39,12 @@ There is no separate reviewer type per angle.
 <fleet>/scripts/fleet verdict <T> --role reviewer --head <sha> --pass
 ```
 
-Then one ticket comment starting `REVIEW <head short sha>:` with the printed verdict and each
-finding with its tag and `file:line`.
+Add `--executor <yours> --model <yours>` (a lane's header names both) so the joint check can say
+who ran each half. Then one ticket comment starting `REVIEW <head short sha>:` with the printed
+verdict and each finding with its tag and `file:line`.
+
+In a read-only lane you cannot run `fleet verdict` or comment. End your report with the exact
+`fleet verdict` lines and the comment text instead. The PM records them.
 
 ## How you report
 

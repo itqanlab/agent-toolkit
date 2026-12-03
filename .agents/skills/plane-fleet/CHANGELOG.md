@@ -118,6 +118,38 @@ three times; a question the owner had answered was asked again; and a split pare
 - fleet-board closes a split ticket's parent in the same pass, with a comment naming the
   children (role file and agent definition).
 
+### Added
+
+- Any role on any executor (ATK-67). `executors.json` has a role entry for planner, engineer,
+  tester, reviewer, scanner and board: card, start file role, sandbox, timeout, Plane access
+  (`plane`: read or write) and the executors that can do the whole job. `scan` stays as the old
+  name of scanner. `run-lane` refuses an executor a role does not list.
+- One spawn gate, `fleetgates.check_spawn()`, for the Claude hook and every lane: Reread, rework
+  cap, rework gates, spec first, plan first, size. A refused lane exits 77 with status `refused`
+  and the hook's message word for word. `fleet gates check --role R --ticket T` asks it by hand.
+- `fleet pick` defaults from history: first pass on the joint check or test, failed rounds per
+  ticket, minutes and cost per role and kind, with the reasons. Owner pins (`pins.<role>.<kind>`)
+  win. With little history it keeps the configured default and says so. `--ticket` reads the
+  ticket's rounds and its engineer; `--text` prints the numbers.
+- `fleet log --picked <default> [--override "<why>"]`: the row records whether the PM took the
+  default and why not.
+- `fleet verdict --executor --model`, and `--from-result <out>/result.json` to record the verdict
+  lines a read-only lane ends its report with, once per head.
+- `fleet start` writes start files for the scanner and the board too.
+
+### Changed
+
+- The spawn hook decides its ticket gates through `fleetgates`. The switch files are unchanged.
+- `fleet check merge` names who ran each half and writes its result onto the engineer's row in
+  the outcome log (`joint_pass`, `joint_first_pass`), so `fleet pick` and `fleet stats` learn
+  from it.
+- `fleet startsize` and `fleet cost` report per role and executor as well as per role.
+- A lane's prompt names its card and how it reaches Plane. A read-only lane hands its state
+  writes to the PM in its report.
+- Docs: the PM role and spawn skills read pick, decide, start file, gate check, spawn.
+  `executors.md` holds the role table and the Plane decision: every lane uses its own plane MCP
+  server, and the PM records what a read-only lane cannot write.
+
 ## [3.4.0] - 2026-12-03
 
 ### Added

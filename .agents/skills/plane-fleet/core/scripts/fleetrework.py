@@ -9,6 +9,9 @@
   fleet paths show <T>
 
   fleet verdict <T> --role reviewer|tester --head SHA (--pass | --finding "P2 diff: text" ...)
+                [--executor E --model M]       who ran the check; the joint check reports it
+  fleet verdict --from-result <out>/result.json  a read-only lane's report: record the `fleet verdict`
+                                       lines it ends with, with its executor and model (once per head)
       Tags: diff (this diff added it), case:N (a spec or case-list case), ticket:"<sentence>"
       (a keep/never/only sentence of the ticket, quoted), path:N (item N of the path list),
       newpath (a path the list does not have), other.
@@ -255,15 +258,64 @@ def run_paths(argv):
     return 0
 
 
+def verdict_lines(text):
+    """The `fleet verdict ...` commands in a lane's report, as argument lists (ticket first)."""
+    import shlex
+    out = []
+    for line in (text or "").splitlines():
+        i = line.find("fleet verdict ")
+        if i < 0:
+            continue
+        cmd = line[i + len("fleet verdict "):].strip().strip("`").strip()
+        try:
+            out.append(shlex.split(cmd))
+        except ValueError:
+            continue
+    return out
+
+
+def run_from_result(ap, a):
+    """A read-only lane cannot write the fleet's state: its report ends with the `fleet verdict`
+    commands it would run, and the PM records them here, with the lane's executor and model."""
+    fc = fleetctl()
+    try:
+        res = json.load(open(os.path.expanduser(a.from_result)))
+    except (OSError, ValueError) as e:
+        ap.error(f"cannot read {a.from_result}: {e}")
+    cmds = verdict_lines(res.get("lastMessage"))
+    if not cmds:
+        print(f"no `fleet verdict` line in the lane's report ({a.from_result}). Record it by hand.", file=sys.stderr)
+        return 4
+    want = (a.ticket or res.get("ticket") or "").strip().upper()
+    code = 0
+    for argv in cmds:
+        if not argv or argv[0].strip().upper() != want:
+            print(f"skipped a verdict line for {argv[0] if argv else '?'}: the lane was for {want}", file=sys.stderr)
+            continue
+        extra = ["--executor", res.get("executor") or "", "--model", res.get("model") or "", "--once"]
+        if a.cwd or res.get("cwd"):
+            extra += ["--cwd", a.cwd or res.get("cwd")]
+        code = max(code, run_verdict(argv + extra))
+    return code
+
+
 def run_verdict(argv):
     ap = argparse.ArgumentParser(prog="fleet verdict")
-    ap.add_argument("ticket")
+    ap.add_argument("ticket", nargs="?")
     ap.add_argument("--role", choices=ROLES)
     ap.add_argument("--head")
     ap.add_argument("--pass", dest="passed", action="store_true")
     ap.add_argument("--finding", action="append", default=[])
     ap.add_argument("--cwd")
+    ap.add_argument("--executor", help="who ran this check (claude, codex, ...); the joint check reports it")
+    ap.add_argument("--model")
+    ap.add_argument("--from-result", help="a read-only lane's result.json: record the `fleet verdict` lines in its report")
+    ap.add_argument("--once", action="store_true", help="skip it when the same verdict is already recorded at this head")
     a = ap.parse_args(argv)
+    if a.from_result:
+        return run_from_result(ap, a)
+    if not a.ticket:
+        ap.error("a ticket id is needed")
     fc, cwd, ticket, project = setup(ap, a)
     if not a.role or not a.head:
         ap.error("fleet verdict needs --role and --head (the commit that was checked)")
@@ -278,6 +330,13 @@ def run_verdict(argv):
                  "path:N, newpath, other. Not understood: " + " | ".join(bad))
     vpath = fc.state_file("verdict", project)
     vrows = rows(fc, "verdict", project, ticket)
+    if a.once:
+        texts = sorted(f["text"] for f in found)
+        same = [r for r in vrows if r.get("role") == a.role and r.get("head") == a.head
+                and sorted(f.get("text") for f in (r.get("blocking") or []) + (r.get("followups") or [])) == texts]
+        if same:
+            print(f"{ticket} {a.role} at {a.head[:9]}: already recorded (the lane wrote it itself)")
+            return 3 if same[-1].get("blocking") else 0
     prior_heads = {r.get("head") for r in vrows if r.get("blocking") and r.get("head") != a.head}
     logged = fc.failed_rounds(fc.load_rows(fc.load_registry(cwd)), ticket, project) if not vrows else 0
     round_no = max(len(prior_heads), logged) + 1
@@ -286,6 +345,10 @@ def run_verdict(argv):
     follow = [f for f in found if f not in blocking]
     row = {"ts": fc.now_iso(), "project": project, "ticket": ticket, "role": a.role, "head": a.head,
            "round": round_no, "blocking": blocking, "followups": follow}
+    if a.executor:
+        row["executor"] = a.executor
+    if a.model:
+        row["model"] = a.model
     fc.add_jsonl(vpath, row)
     for f in follow:
         fc.add_jsonl(fc.state_file("followups", project), {"ts": row["ts"], "project": project, "ticket": ticket,
@@ -295,7 +358,7 @@ def run_verdict(argv):
         if new:
             fc.add_jsonl(fc.state_file("paths", project), {"ts": row["ts"], "project": project, "ticket": ticket,
                                                            "kind": "add", "paths": new, "found_by": a.role})
-    print(f"{ticket} {a.role} at {a.head[:9]}, round {round_no}: "
+    print(f"{ticket} {a.role}" + (f" ({a.executor}:{a.model})" if a.executor else "") + f" at {a.head[:9]}, round {round_no}: "
           + (f"REWORK, {len(blocking)} blocking" if blocking else "PASS") + f", {len(follow)} follow-up(s)")
     for f in blocking:
         print(f"  block  {f['sev']} {f['ref']}: {f['text']}")

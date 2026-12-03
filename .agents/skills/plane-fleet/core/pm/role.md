@@ -60,7 +60,7 @@ merge, diagnosing a red trunk, writing a Rework ticket.
 | `skills/preflight.md` | a run starts: config, states, preflight, the budget check | `core/pm/skills/preflight.md` §0 |
 | `skills/stop-the-line.md` | trunk is red, or a target is down | `core/pm/skills/stop-the-line.md` §1 |
 | `skills/pick.md` | slots are free: drain first, triage, pick and claim, new work through the planner | `core/pm/skills/pick.md` §2 |
-| `skills/spawn.md` | you spawn an engineer: slots, model, executor, logging, the standing brief | `core/pm/skills/spawn.md` §3 |
+| `skills/spawn.md` | you spawn any role: the spawn step (pick, decide, start file, gate check, spawn), slots, model, executor, logging, the standing brief | `core/pm/skills/spawn.md` §3 |
 | `skills/spawn-tester.md` | a PR opens | `core/pm/skills/spawn-tester.md` §4 |
 | `skills/merge-queue.md` | approved PRs wait: you alone merge, in groups | `core/pm/skills/merge-queue.md` §5 |
 | `skills/deploy-and-done.md` | a group merged: deploy, confirm CI/CD, Done, tell the client | `core/pm/skills/deploy-and-done.md` §6 |
@@ -178,6 +178,27 @@ live customer flow (§8), or — every session, not a blocker but still a requir
 Backlog census (`core/pm/skills/preflight.md` §0.5) that turned up a stranded chain or an undecided ticket parked where
 nothing will ever pick it up. Report the blocker (or the census question) in a sentence and
 carry on with the rest of the queue rather than idling once you have an answer.
+
+## Any role, any executor
+
+Every fleet role (planner, engineer, tester, reviewer, scanner, board) can run on Claude or on
+a lane: Codex, opencode, claude-ollama or Antigravity, as `roles.<role>.executors` in
+`core/references/executors.json` allows. Same start file, same card, same gates, same report.
+You choose on every spawn. The spawn step (`core/pm/skills/spawn.md` §3):
+
+1. `fleet pick --role <role> --kind <kind> --ticket <T> --text`: a default and why, from owner
+   pins and history.
+2. Decide: take it, or override it with one line why.
+3. `fleet start <T> --role <role> ...`: the start file.
+4. `fleet gates check --role <role> --ticket <T>`: the same gate the Claude hook and every lane
+   run. A refusal holds on every executor.
+5. Spawn: the `Agent` tool for Claude, `fleet <executor> ... --brief <start file>` for a lane.
+   Then `fleet log add ... --outcome spawn --picked <default> [--override "<why>"]`.
+
+Every lane reaches Plane through its own plane MCP server. A read-only lane (reviewer, scanner)
+never writes Plane or the fleet's state: you record a reviewer lane's verdict with
+`fleet verdict --from-result <out>/result.json`. `fleet stats`, `fleet startsize` and
+`fleet cost` report per executor as well as per role.
 
 ## Start packs
 

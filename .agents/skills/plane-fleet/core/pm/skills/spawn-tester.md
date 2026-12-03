@@ -14,11 +14,21 @@ no PR. Then:
 2. Spawn both on that head, at the same time, each blind to the other: the tester (`fleet-tester`,
    a slot, brief: ticket, branch, head sha, `JOINT CHECK`) and the reviewer (`fleet-reviewer`, no
    slot, brief: ticket, branch, base, head sha, the angles). Never paste one's list into the
-   other's brief.
+   other's brief. Each half goes through the spawn step in `core/pm/skills/spawn.md` (pick,
+   decide, start file, gate check, spawn): either one may run on Claude or on a lane, and the
+   joint check does not care which. Pass `--ticket <T>` to the pick so the tester pairs against
+   the engineer's executor.
+   A reviewer lane is read-only and cannot write the fleet's state: its report ends with the
+   `fleet verdict` lines it would run. Record them with
+   `fleet verdict --from-result <out>/result.json` (once per head, with its executor and model),
+   and post its `REVIEW` comment from the report. A Claude agent or a full lane records its own
+   verdict and adds `--executor <exe> --model <m>`.
 3. When both have recorded `fleet verdict` at that head:
    `fleet check merge <T> --head <sha>`. It writes one report
    (`<state_home>/packs/<project>/<T>/joint-<sha7>.md`): duplicates removed, severity, grouped by
-   class, and one PASS or REWORK. Exit 4 means a verdict is missing.
+   class, and one PASS or REWORK. Exit 4 means a verdict is missing. The report names the
+   executor of each half, and the result goes onto the engineer's row in the outcome log, so
+   `fleet pick` learns from it. Nothing to log by hand for that.
 4. **PASS** (exit 0): open the PR as a draft,
    `gh pr create --draft --base <trunk> --head <branch> --title "<type>(<scope>): <what> (<T>)" --body "<the report's path and result>"`,
    label it `qa-approved`, set the ticket `Approved` (priority kept), and queue it for a group.
