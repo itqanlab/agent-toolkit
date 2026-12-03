@@ -4,6 +4,46 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [Unreleased]
+
+### Added
+
+- Work pack (ATK-61). The planner writes one per code ticket before any test or build, at
+  `<state_home>/packs/<project>/<TICKET>/work-pack.md`, from the template
+  `core/planner/work-pack.md`. Sections: Tasks, Owned paths, Case list by class, Flows that exist
+  today, Data check, Size and allowance, Open questions. A pointer comment `WORK PACK:` goes on
+  the ticket.
+- `fleet pack path|init|show|check <TICKET>`. `check` exits 3 on a missing section or a left
+  placeholder. "Flows that exist today" is required when the ticket changes an existing screen or
+  endpoint, "Data check" when the planner tags it money, report or migration. A ticket the
+  planner marks trivial may use a light pack.
+- `fleet check merge <TICKET> --head SHA` (ATK-62): reads the tester's and the reviewer's tagged
+  verdicts at one head and writes one report, duplicates folded, highest severity kept, grouped
+  by class, one PASS or REWORK. A finding may name its class in brackets.
+- `fleet check angles <TICKET>`: the reviewer's angles (client, server, data) from the touched
+  paths. `fleet check reread <TICKET>`: what the Reread gate will say.
+- Reread: after two failed joint checks the engineer spawn is refused until the planner rereads
+  the area as a class and records `fleet pack reread <TICKET> --outcome cases|plan|split|question`.
+  With spec first on, the tester then amends the spec with the new cases. That Reread lets one
+  round past the rounds cap without an owner allowance. `fleet rounds allow` stays for the owner.
+- Config: `fleet.plan_first.gates`, `fleet.joint_check` (`gates`, `reread_after`, `angles`),
+  `plane.states.reread` and the label fallback `plane.labels.reread`.
+
+### Changed
+
+- With `fleet.plan_first.gates` on, the spawn hook refuses the spec tester (the first engineer,
+  when spec first is off) until `fleet pack check` passes. Switch file: `pack-gate-off`.
+- With `fleet.joint_check.gates` on, the engineer builds to green, runs the local gate, commits
+  and pushes, and opens no PR. The tester and fleet-reviewer check that head separately, the PM
+  runs `fleet check merge`, and only PASS gets a draft PR and a group. The engineer never ends
+  without a pushed branch. Switch file: `reread-gate-off`.
+- The verify tester gate finds the spec mark's branch when there is no PR yet.
+- Docs: SKILL.md, the planner, PM, engineer and tester roles, the standing brief, ticket rules,
+  the brief checklist and verdict tags read planner → spec → engineer → joint check → PR → group.
+
+Both gates are off until a project turns them on, between runs. A ticket already in flight (an
+engineer spawned, a spec marked, or no joint check logged) carries on under the old rules.
+
 ## [3.4.0] - 2026-12-03
 
 ### Added
