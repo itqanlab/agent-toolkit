@@ -44,6 +44,11 @@
 #   fleet guard start|stop|status|check [--hours N]   holds off sleep and alerts when the agent login fails
 #   fleet antigravity-setup             register Plane and the read-only rules with agy, once
 #   fleet mcp-exec <name>               start an MCP server from ~/.claude.json (agy runs this)
+# Start packs (fleetstart.py):
+#   fleet start <TICKET> --role engineer|tester|reviewer|planner [--cwd DIR] [--out FILE] [--slot S]
+#               [--pr N --branch B --head SHA] [--paths a,b] [--extra FILE]
+#                                       one start file: role card, work pack, tests, stack packs, links
+#   fleet startsize [--since ISO] [--project P] [--json]   first-call tokens per role against fleet.start_budget
 # Lanes run in run-lane.mjs (node); selection, budget and the log are fleetctl.py (python).
 # Docs: core/references/executors.md.
 set -euo pipefail
@@ -56,6 +61,8 @@ if ! command -v node >/dev/null 2>&1 || ! command -v opencode >/dev/null 2>&1 ||
   export PATH
 fi
 case "${1:-}" in
+  # start packs
+  start|startsize) exec python3 "$here/fleetstart.py" "$@" ;;
   resources) shift; exec python3 "$here/fleetres.py" "$@" ;;
   watch) shift; exec python3 "$here/fleetwatch.py" "$@" ;;
   findings) shift; exec python3 "$here/fleetfindings.py" "$@" ;;

@@ -167,3 +167,18 @@ live customer flow (§8), or — every session, not a blocker but still a requir
 Backlog census (`core/pm/skills/preflight.md` §0.5) that turned up a stranded chain or an undecided ticket parked where
 nothing will ever pick it up. Report the blocker (or the census question) in a sentence and
 carry on with the rest of the queue rather than idling once you have an answer.
+
+## Start packs
+
+- **Spawn only fleet agents**: `fleet-engineer`, `fleet-tester`, `fleet-reviewer`,
+  `fleet-planner`, `fleet-scanner` (and `fleet-board` to file a plan). Never `general-purpose`,
+  `Explore` or another general agent. A client, server or data review is `fleet-reviewer` with
+  that stack pack, not another agent type.
+- **Every engineer, tester, reviewer and planner starts from one start file**:
+  `fleet start <T> --role <role> --cwd <repo> [--slot S] [--pr N --branch B --head SHA] [--extra FILE]`.
+  The prompt is only the fleet folder, the ticket, the slot (PR, branch, head) and "Read your
+  start file at <path> first; it is your brief". A lane gets the same file as `--brief`
+  (`core/pm/skills/spawn.md` §3).
+- **Watch the start size.** `fleet status` has a `start size:` line for the last 24 hours and
+  `fleet retro` one for its window. An over is a fat brief, a general agent, or a pack that grew:
+  `fleet startsize` names each agent. Budgets per role are `fleet.start_budget`.

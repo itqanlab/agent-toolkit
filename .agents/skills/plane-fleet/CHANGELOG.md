@@ -4,6 +4,38 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [Unreleased]
+
+### Added
+
+- `fleet start <T> --role engineer|tester|reviewer|planner`: one start file per agent, at
+  `<state_home>/packs/<project>/<T>/start-<role>.md`. In order: the role card, the ticket's work
+  pack (or a note and the ticket body when there is none), the spec or check list with the path
+  list, the stack packs picked by the paths the ticket owns, the PM's own lines (`--extra`), and
+  links to the long files. Prints its size in bytes and tokens.
+- Role cards, one page each: `engineering/engineer/card.md`, `engineering/tester/card.md`,
+  `engineering/reviewer/card.md`, `core/planner/card.md`. The long role files stay as references.
+- Config `fleet.stack_packs` (glob → pack file in the repo, optional `roles`, `always`) and
+  `fleet.start_budget` (first-call tokens per role; defaults engineer 25k, tester 25k, reviewer
+  20k, planner 25k, scanner 15k).
+- `fleet startsize [--since ISO]`: each sub-agent's first-call context per role against the
+  budget, read from the transcripts; Codex lanes from their session files, opencode and Claude
+  CLI lanes from `events.jsonl`. Names every agent over. `fleet status` and `fleet retro` carry a
+  one-line summary.
+
+### Changed
+
+- The PM writes a start file and spawns with a one-line prompt; a lane gets the same file as
+  `--brief`. Only fleet agents are spawned (engineer, tester, reviewer, planner, scanner, board);
+  no general-agent fallback. A reviewer's angle is a stack pack.
+- `fleet-engineer`, `fleet-tester`, `fleet-reviewer` and `fleet-planner` read their start file
+  first; with an old-style brief they read the long role file as before.
+- `run-lane` drops its "read the whole role file" and standing-brief lines when the brief is a
+  start file. The spawn hook also reads the role from a start file path.
+
+Measured 2026-12-03 to 12-04 on one project, 104 sub-agents: fleet agents start at a median of
+20.7k tokens, `general-purpose` at 53k, `code-logic-reviewer` at 55.8k.
+
 ## [3.4.0] - 2026-12-03
 
 ### Added
