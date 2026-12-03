@@ -175,7 +175,8 @@ def tester_gate(cwd, text, branch_of=None):
         return None
     reg = fc.load_registry(cwd)
     project = reg.get("_project")
-    st = state(rows_for(fc, project, ticket))
+    srows = rows_for(fc, project, ticket)
+    st = state(srows)
     if not st["marked"] or st["waived"] or not engineer_started(fc.load_rows(reg), ticket):
         return None
     if branch_of:
@@ -184,11 +185,24 @@ def tester_gate(cwd, text, branch_of=None):
         import fleetsize
         pr = fleetsize.pr_for_ticket(ticket, cwd)
     if not pr:
+        pr = joint_branch(cfg, srows)  # 4.0 joint check: the branch is pushed, the PR comes after the check
+    if not pr:
         return None
     problems = verify_problems(cwd, st, pr.get("headRefName"), pr.get("baseRefName"), fetch=branch_of is None)
     if not problems:
         return None
     return {"ticket": ticket, "why": "; ".join(problems)}
+
+
+def joint_branch(cfg, srows):
+    """With fleet.joint_check.gates on there is no PR before the joint check: the spec mark's branch
+    against the trunk stands in for it. None when the gate is off or no branch was marked."""
+    if not (((cfg or {}).get("fleet") or {}).get("joint_check") or {}).get("gates"):
+        return None
+    branch = next((r.get("branch") for r in reversed(srows) if r.get("kind") == "mark" and r.get("branch")), None)
+    if not branch:
+        return None
+    return {"headRefName": branch, "baseRefName": ((cfg.get("git") or {}).get("trunk")) or None}
 
 
 def refusal(st, role):
@@ -352,6 +366,10 @@ def selftest(check):
         rows.append({"ticket": "ST-2", "role": "engineer", "outcome": "pr_opened"})
         t = tester_gate(work, "tester ST-2", branch_of=lambda t: {"headRefName": "feat/ST-1", "baseRefName": "develop"})
         check("spec gate: a post-build tester with no green record is refused", "no green record" in (t or {}).get("why", ""), True)
+        jc = {"fleet": {"joint_check": {"gates": True}}, "git": {"trunk": "develop"}}
+        check("spec gate: joint check, no PR yet: the marked branch stands in",
+              joint_branch(jc, [{"kind": "mark", "branch": "feat/ST-1"}]), {"headRefName": "feat/ST-1", "baseRefName": "develop"})
+        check("spec gate: joint check off: no stand-in branch", joint_branch({}, [{"kind": "mark", "branch": "feat/ST-1"}]), None)
         fc.project_config = lambda cwd: {}
         check("spec gate: off when the trial is off", (engineer_gate(work, "engineer ST-9"), tester_gate(work, "tester ST-2")), (None, None))
         log = os.path.join(d, "spec.log")
