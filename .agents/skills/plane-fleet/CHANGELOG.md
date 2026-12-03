@@ -4,6 +4,13 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.1] - 2026-12-04
+
+### Fixed
+
+- `fleet start` includes a stack pack file once when several globs name it (the client app and
+  the client libs both map to one Angular pack). The first live start file had it twice.
+
 ## [4.0.0] - 2026-12-04
 
 The order of one ticket changes: planner work pack, then the spec tester writes failing tests,

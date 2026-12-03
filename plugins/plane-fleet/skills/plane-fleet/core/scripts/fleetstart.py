@@ -202,13 +202,22 @@ def glob_hit(pattern, path):
 def pick_stack_packs(packs, paths, role):
     """[(pack, [paths it matched])] in config order, each pack once."""
     out = []
+    by_file = {}
     for pk in packs:
         roles = pk.get("roles")
         if roles and role not in roles:
             continue
         hits = [p for p in paths if glob_hit(pk["glob"], p)]
-        if hits or pk.get("always"):
-            out.append((pk, hits))
+        if not (hits or pk.get("always")):
+            continue
+        # Several globs may name one pack file (client app and client libs): include it once.
+        key = pk.get("file")
+        if key in by_file:
+            prev = out[by_file[key]][1]
+            prev.extend(h for h in hits if h not in prev)
+            continue
+        by_file[key] = len(out)
+        out.append((pk, hits))
     return out
 
 
@@ -891,6 +900,11 @@ def selftest(check):
         with contextlib.redirect_stdout(io.StringIO()):
             run_start(["ST-8", "--role", "reviewer", "--cwd", repo, "--paths", "libs/server/a.ts"])
         t8 = read_text(os.path.join(pack_dir(fc, project, "ST-8"), "start-reviewer.md")) or ""
+        dup = pick_stack_packs([{"glob": "apps/client/**", "file": "a.md"},
+                                {"glob": "libs/client/**", "file": "a.md"}],
+                               ["apps/client/x.ts", "libs/client/y.ts"], "engineer")
+        check("start: one pack file included once", (len(dup), dup[0][1]),
+              (1, ["apps/client/x.ts", "libs/client/y.ts"]))
         check("start: missing work pack named", "NO WORK PACK" in t8 and "workitem" in t8, True)
         check("start: --paths picks the nest pack", "Guards." in t8, True)
         tb = os.path.join(home, "body.md")
