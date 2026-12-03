@@ -42,6 +42,10 @@
 #   fleet schedule install --every 2h | remove | status | pause | resume | run-once | heartbeat [--cwd DIR]
 #                                       unattended PM runs on a timer, never production (fleetschedule.py)
 #   fleet guard start|stop|status|check [--hours N]   holds off sleep and alerts when the agent login fails
+#   --- machine, environment and board hygiene (ATK-64, ATK-65) ---
+#   fleet resources --hogs [--json]     the top CPU and memory users outside the fleet, and orphans
+#   fleet agent-end <TICKET> | --slot S | --ended [--dry-run]   stop an ended agent's Nx daemons and watchers
+#   --- end ---
 #   fleet antigravity-setup             register Plane and the read-only rules with agy, once
 #   fleet mcp-exec <name>               start an MCP server from ~/.claude.json (agy runs this)
 # Lanes run in run-lane.mjs (node); selection, budget and the log are fleetctl.py (python).
@@ -70,6 +74,7 @@ case "${1:-}" in
   pm) shift; exec python3 "$here/fleetpm.py" "$@" ;;
   spec) shift; exec python3 "$here/fleetspec.py" "$@" ;;
   paths|verdict|rework) exec python3 "$here/fleetrework.py" "$@" ;;
+  agent-end) shift; exec python3 "$here/fleetproc.py" "$@" ;;
   pick|budget|log|stats|report|cost|retro|review|selftest|apply|seed|config|free-models|status|held|rounds|queue|questions) exec python3 "$here/fleetctl.py" "$@" ;;
 esac
 exec node "$here/run-lane.mjs" "$@"

@@ -309,11 +309,14 @@ def _alive(pid):
         return False
 
 
-def end_agent(ticket, repo, procs=None, slot_dirs=(), watchers=True, dry=False, killer=os.kill, trees=None):
-    """Stop one agent's leftovers. Returns lines saying what was done."""
+def end_agent(ticket, repo, procs=None, slot_dirs=(), watchers=True, dry=False, killer=os.kill, trees=None,
+              min_age_s=0):
+    """Stop one agent's leftovers. Returns lines saying what was done. min_age_s: only daemons
+    at least this old (the sweep passes the agent's idle time, so a daemon someone started in
+    that worktree after the agent ended is left alone)."""
     procs = processes() if procs is None else procs
     dirs = ticket_worktrees(worktrees(repo) if trees is None else trees, ticket) + list(slot_dirs)
-    daemons = nx_daemons_in(procs, dirs)
+    daemons = [p for p in nx_daemons_in(procs, dirs) if p["age_s"] >= min_age_s]
     L = []
     if daemons:
         pids = [p["pid"] for p in daemons]
@@ -373,10 +376,14 @@ def agent_end_main(argv):
     if a.ended:
         if a.ticket:
             ap.error("--ended takes no ticket")
-        ts = ended_tickets(agents(repo, ident), procs, a.idle_min)
+        ags = agents(repo, ident)
+        ts = ended_tickets(ags, procs, a.idle_min)
+        idle = {}
+        for x in ags:
+            idle.setdefault(x["ticket"], x["idle_min"])
         lines = []
         for t in ts:
-            got = end_agent(t, repo, procs, watchers=False, dry=a.dry_run)
+            got = end_agent(t, repo, procs, watchers=False, dry=a.dry_run, min_age_s=max(0, idle[t] * 60 - 120))
             lines += [x for x in got if not x.endswith("nothing left behind")]
         if not a.quiet or lines:
             print("\n".join(lines) or f"agent-end: {len(ts)} ended agent(s), nothing left behind")
@@ -487,6 +494,8 @@ def selftest(check):
         killed.clear()
         got = end_agent("P-8", "/r", procs, watchers=False, killer=lambda pid, sig: killed.append(pid), trees=trees)
         check("agent-end: nothing of another ticket's", (killed, got), ([], ["P-8: nothing left behind"]))
+        got = end_agent("P-7", "/r", procs, watchers=False, dry=True, trees=trees, min_age_s=2 * 86400)
+        check("agent-end: a daemon started after the agent ended is left alone", got, ["P-7: nothing left behind"])
         got = end_agent("P-7", "/r", procs, watchers=False, dry=True, trees=trees)
         check("agent-end: dry run names it", got[0].startswith("P-7: would stop Nx daemon(s) 107"), True)
     finally:

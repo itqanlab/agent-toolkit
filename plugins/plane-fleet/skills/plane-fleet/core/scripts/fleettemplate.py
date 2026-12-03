@@ -26,7 +26,9 @@ each slot clones it.
   fleet slot release <slot> [--cwd REPO]
       Clears exactly those leftovers. Refuses and changes nothing while a process holds a
       slot port, a database has a live connection, or a worktree has uncommitted work.
-      Never kills a process, never forces a drop, never touches the shared row or a template.
+      Never kills a process that holds a port, never forces a drop, never touches the shared row
+      or a template. Nx daemons running from the slot's own worktrees are stopped first: an ended
+      agent leaves them and they hold no slot port.
       Databases are asked through fleet.slot_db_template (admin_url, psql) when set, else
       through the first psql command in fleet.slot_recipe.
 
@@ -580,6 +582,7 @@ def slot_release(s, slot):
     res = slot_verify(s, slot)
     if res["clean"]:
         return res, [], []
+    pre = stop_slot_daemons(res["worktrees"])
     why = [f"port {p} is held by pid {pid}: stop the slot's server yourself; release never kills a process"
            for p, pid in sorted(res["ports"].items())]
     why += [f"cannot check {u}: nothing is released without the check" for u in res["unchecked"]]
@@ -613,7 +616,26 @@ def slot_release(s, slot):
     for w in res["worktrees"]:
         r = s["runner"](["git", "-C", s["repo"], "worktree", "remove", w], timeout=60)
         done.append(f"removed worktree {w}" if r.returncode == 0 else f"could not remove {w}: {(r.stderr or '').strip()}")
-    return res, [], done
+    return res, [], pre + done
+
+
+def stop_slot_daemons(trees):
+    """An ended agent's Nx daemons, running from the slot's own worktrees: stopped before the
+    release (they hold no slot port, so the checks below would not see them). Only processes
+    whose command lies inside those worktrees (fleetproc.py)."""
+    if not trees:
+        return []
+    try:
+        sys.path.insert(0, HERE)
+        import fleetproc
+        daemons = fleetproc.nx_daemons_in(fleetproc.processes(), trees)
+        if not daemons:
+            return []
+        done, left = fleetproc.stop([p["pid"] for p in daemons])
+        return ([f"stopped Nx daemon(s) {' '.join(map(str, done))}"] if done else []) + \
+               ([f"Nx daemon(s) {' '.join(map(str, left))} still running"] if left else [])
+    except Exception as e:
+        return [f"could not check Nx daemons: {e}"]
 
 
 def dirty_slots(cwd, slots_free=None):
