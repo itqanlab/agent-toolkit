@@ -47,7 +47,9 @@ unblocked; tickets filed during this run wait their turn except an `urgent` regr
 batch you just shipped).
 
 **Record every ticket you skip for its blockers**, from the relations you just read. No extra
-Plane call:
+Plane call. For a parent or an epic, `workitem tree` returns every child's `blocked_by` in one
+call: feed it to `fleet held sync --relations <file|->` and the held list is exact (ATK-65).
+One ticket at a time:
 
 ```bash
 <fleet>/core/scripts/fleet held set PROJ-12 --blocked-by PROJ-11[,PROJ-10] --cwd <repo>

@@ -1,5 +1,5 @@
 {
-  "description": "fleet hooks: the usage pacer holds new fleet-role subagents when the Claude budget is ahead of pace or past the hard stop; the cache keeper refuses waits in fleet agents longer than their 5-minute prompt cache. After a PM session compacts, pm-recompact adds the live fleet status and the PM's hard rules to its context. In an unattended run (FLEET_UNATTENDED=1) the unattended guard denies anything aimed at production and anything not in fleet.unattended.allow.",
+  "description": "fleet hooks: the usage pacer holds new fleet-role subagents when the Claude budget is ahead of pace or past the hard stop; the cache keeper refuses waits in fleet agents longer than their 5-minute prompt cache. After a PM session compacts, pm-recompact adds the live fleet status and the PM's hard rules to its context. In an unattended run (FLEET_UNATTENDED=1) the unattended guard denies anything aimed at production and anything not in fleet.unattended.allow. When a subagent stops, agent-end sweeps the Nx daemons of agents that have really ended.",
   "hooks": {
     "PreToolUse": [
       {
@@ -38,6 +38,17 @@
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/pm-recompact.py\"",
             "timeout": 60
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/agent-end.py\"",
+            "timeout": 10
           }
         ]
       }

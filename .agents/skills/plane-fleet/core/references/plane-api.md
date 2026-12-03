@@ -67,6 +67,12 @@ Read back anything the picker depends on. After setting relations, call
 `workitem_relation(action="list")` and match the related ids against what you sent. Skill §1
 skips a ticket whose `blocked_by` target is not Done, and prose in a description does nothing.
 
+**Blocked counts come from relations, and they are exact.** `workitem tree` on a parent or an
+epic returns each item's `blocked_by` with totals by state; `workitem_relation list` returns
+`blocked_by` and `blocking` for one ticket. Count blocked tickets from those, never from prose,
+and never call the count a lower bound. Scripts cannot call the MCP: hand the JSON to
+`fleet held sync --relations <file|->`.
+
 **An error is never "no relations".** A clean list means none; an error means you have not
 read them yet. If you cannot read them, treat the ticket as blocked and skip it.
 

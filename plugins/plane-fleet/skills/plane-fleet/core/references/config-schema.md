@@ -150,8 +150,23 @@ by key; lists and plain values replace.
       "load_per_core": [1.5, 2.0, 4.0],  // 1-minute load per core (Windows: "cpu_busy_pct": [85, 92, 98])
       "disk_free_gb": [15, 6, 2],        // where the repo and the temp dir live
       "per_heavy_gb": 3,                 // what one engineer or tester with a server, Jest or a browser takes
-      "max_heavy": 4                     // never more heavy sessions than this, however big the machine
+      "max_heavy": 4,                    // never more heavy sessions than this, however big the machine
+      "orphan_hours": 6,                 // a parent-1 process this old that still uses CPU or memory is named as an
+                                         // orphan by a refused gate and `fleet resources --hogs` (fleetproc.py); never killed
+      "orphan_min_cpu": 5,               // ... when it uses at least this CPU %, or 1 GB
+      "orphan_ignore": [],               // regexes added to the built-in list (system daemons, .app bundles, docker, postgres)
+      "hogs_top": 3                      // CPU and memory users named, outside the fleet
     },
+    "agent_end_hook": true,              // OPTIONAL. false: the SubagentStop hook does not sweep ended agents' Nx daemons
+    "stale": {                           // OPTIONAL, `fleet stale` (fleetstale.py). Defaults shown
+      "worktree_dir": ".claude/worktrees",   // or a list; where ticket worktrees live, relative to the repo
+      "idle_minutes": 60,                // a worktree changed more recently is never called stale
+      "commit_type": "chore",            // `--save` commit type: one the project's commit-msg hook allows
+      "commit_message": "{type}: save unfinished work ({ticket})"
+    },
+    "group_precheck_cmd": "node tools/e2e/isolation-check.mjs --base <base> --changed <files>",
+                                         // OPTIONAL, `fleet group-precheck` (merge-queue.md): the group's touched specs in
+                                         // CI order on one shared database, before the group CI. <base> <files> <repo>
     "tool_caches": {                     // OPTIONAL. Keep tool caches off a small internal disk (fleetres.py, cache-sweep.py, run-lane.mjs)
       "tmpdir": "/Volumes/Big/proj-tmp", // TMPDIR for lanes and gates; keep it SHORT (55 chars max): Nx opens unix sockets under it
       "jest_cache_globs": [],            // default ["<tmpdir>/jest_*"]
@@ -179,7 +194,14 @@ by key; lists and plain values replace.
       "url_template": "postgresql://app:app@localhost:5432/<db>",   // default: admin_url with the db swapped
       "key_paths": ["prisma/"],          // default fleet.schema_paths. Include the seed files: the key hashes these and
                                          // the build list, so a template is reused until they change
-      "keep": 2                          // ready templates kept; older ones are dropped after a build
+      "keep": 2,                         // ready templates kept; older ones are dropped after a build
+      "build_cmd": "node tools/e2e/template-db.mjs clone --admin-url <admin_url> <db>",
+                                         // OPTIONAL: the project's own script, the one CI runs, instead of "build", so the
+                                         // steps cannot drift from CI. A string or a list. <admin_url> = "build_admin_url",
+                                         // else url_template on database postgres. It may drop and recreate <db>
+      "build_after": ["npm run db:seed"],   // OPTIONAL: steps after build_cmd (local-only extras)
+      "ci_fixtures": ["tools/e2e/fixtures.sql"]   // OPTIONAL: files CI applies on top of the migrations. They join the key,
+                                         // their hashes are recorded, and `fleet slot-template check` warns when the slot's differ
     },
     "slot_scratch_prefix": "/tmp/proj-slot-",  // OPTIONAL. Scratch dir is <prefix><slot>; default /tmp/<plane.identifier lowercased>-slot-
     "cost": {                            // OPTIONAL, for `fleet cost`

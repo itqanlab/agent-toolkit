@@ -16,6 +16,11 @@ each slot clones it.
       that matches the worktree's key. Exit 3 when there is none: run the normal recipe.
       Only slot DBs named in fleet.slots are touched, never the shared row's.
   fleet slot-template status [--cwd REPO] [--json]
+  fleet slot-template check [--cwd REPO] [--ref HEAD]
+      Exit 1 and a warning per file when the slot's fixtures can differ from what CI applies
+      (ci_fixtures below): a file no build step applies, a file missing at the ref, or a ready
+      template built from other fixture contents (compared by hash). build, clone and status
+      print the same warnings.
   fleet slot-template selftest
   fleet slot verify-clean <slot> [--cwd REPO] [--json]
       Checks what the config names for the slot: its ports (fleet.slots row, every port
@@ -26,7 +31,9 @@ each slot clones it.
   fleet slot release <slot> [--cwd REPO]
       Clears exactly those leftovers. Refuses and changes nothing while a process holds a
       slot port, a database has a live connection, or a worktree has uncommitted work.
-      Never kills a process, never forces a drop, never touches the shared row or a template.
+      Never kills a process that holds a port, never forces a drop, never touches the shared row
+      or a template. Nx daemons running from the slot's own worktrees are stopped first: an ended
+      agent leaves them and they hold no slot port.
       Databases are asked through fleet.slot_db_template (admin_url, psql) when set, else
       through the first psql command in fleet.slot_recipe.
 
@@ -38,7 +45,20 @@ Config, under fleet.slot_db_template in .plane/config.json or the user override:
    "psql": ["psql"],             the psql command; e.g. ["docker", "exec", "<container>", "psql"]
    "url_template": "postgresql://user:pass@localhost:5432/<db>",    the URL the build commands use
    "key_paths": ["prisma/"],     default fleet.schema_paths
-   "keep": 2}
+   "keep": 2,
+   "build_cmd": "node tools/e2e/template-db.mjs clone --admin-url <admin_url> <db>",
+                                 optional, a string or a list: the project's own script, the
+                                 one CI uses, run instead of "build" so the steps cannot drift
+                                 from CI. It may drop and recreate <db>; the template is
+                                 marked ready after it. <admin_url> is a host-side admin URL:
+                                 "build_admin_url", else url_template on database postgres.
+   "build_after": ["pnpm db:seed"],   optional, run after build_cmd (local-only extras)
+   "ci_fixtures": ["tools/e2e/e2e-fixtures.sql"]}
+                                 optional: the files CI applies on top of the migrations. They
+                                 join the template key, their hashes are recorded on the
+                                 template, and a step build that never names one is warned
+                                 about (2026-12-03: the steps skipped the e2e fixtures and every
+                                 test user got 403).
 Build commands run with bash in the throwaway worktree, DATABASE_URL set to the template's URL,
 and these placeholders filled: <db> <url> <repo> (the checkout given by --cwd) <dir> (the
 worktree) <sha>. Python stdlib only; every database call goes through psql.
@@ -94,9 +114,13 @@ def settings(cwd):
     url_t = t.get("url_template") or (re.sub(r"(//[^/]*/)[^?]*", r"\1<db>", admin, count=1) if admin else None)
     tmp = ((cfg.get("tool_caches") or {}).get("tmpdir")) or tempfile.gettempdir()
     git = full.get("git") or {}
+    build_cmd = t.get("build_cmd")
+    build_cmd = [build_cmd] if isinstance(build_cmd, str) else list(build_cmd or [])
     return {
         "enabled": bool(t.get("enabled")), "prefix": prefix, "admin_url": admin, "psql": psql,
         "url_template": url_t, "build": list(t.get("build") or []), "keep": int(t.get("keep") or 2),
+        "build_cmd": build_cmd, "build_after": list(t.get("build_after") or []),
+        "build_admin_url": t.get("build_admin_url"), "ci_fixtures": list(t.get("ci_fixtures") or []),
         "key_paths": list(t.get("key_paths") or cfg.get("schema_paths") or []), "slots": slots,
         "project": project, "cwd": cwd, "tmp": os.path.expanduser(os.path.expandvars(tmp)),
         "trunk": f"{git.get('remote') or 'origin'}/{git.get('trunk') or 'main'}",
@@ -160,15 +184,66 @@ def drop_template(s, name):
 
 
 # ---------------------------------------------------------------- key
+def key_paths(s):
+    """key_paths plus every ci_fixtures file not already under one of them."""
+    kp = list(s["key_paths"])
+    for f in s.get("ci_fixtures") or []:
+        if not any(f == k or f.startswith(k.rstrip("/") + "/") for k in kp):
+            kp.append(f)
+    return kp
+
+
+def steps(s):
+    """The commands a build runs: build_cmd (+ build_after) when set, else the build list."""
+    return (s.get("build_cmd") or []) + (s.get("build_after") or []) if s.get("build_cmd") else s["build"]
+
+
 def key_of(s, ref):
-    r = s["runner"](["git", "-C", s["cwd"], "ls-tree", "-r", ref, "--", *s["key_paths"]])
+    r = s["runner"](["git", "-C", s["cwd"], "ls-tree", "-r", ref, "--", *key_paths(s)])
     if r.returncode != 0:
         raise Fail(f"slot-template: git ls-tree {ref} failed: {r.stderr.strip()}")
     if not r.stdout.strip():
         raise Fail(f"slot-template: nothing under {s['key_paths']} at {ref}; check key_paths")
     h = hashlib.sha256(r.stdout.encode())
-    h.update(json.dumps(s["build"]).encode())
+    h.update(json.dumps(steps(s)).encode())    # a plain "build" list hashes as it always did
     return h.hexdigest()
+
+
+def fixture_hashes(s, ref):
+    """{path: sha256 or None when missing at ref} for every ci_fixtures file."""
+    out = {}
+    for f in s.get("ci_fixtures") or []:
+        r = s["runner"](["git", "-C", s["cwd"], "show", f"{ref}:{f}"])
+        out[f] = hashlib.sha256(r.stdout.encode()).hexdigest() if r.returncode == 0 else None
+    return out
+
+
+def fixtures_sum(hashes):
+    return hashlib.sha256(json.dumps(sorted(hashes.items())).encode()).hexdigest()[:12] if hashes else ""
+
+
+def fixture_warnings(s, ref, tpl_info=None):
+    """Ways the slot's fixtures can differ from what CI applies. [] when they cannot."""
+    fx = s.get("ci_fixtures") or []
+    if not fx:
+        return []
+    W = []
+    hashes = fixture_hashes(s, ref)
+    for f, h in hashes.items():
+        if h is None:
+            W.append(f"fixtures: {f} (fleet.slot_db_template.ci_fixtures) is not in the repo at {ref}")
+        elif not s.get("build_cmd") and not any(f in c or os.path.basename(f) in c for c in s["build"]):
+            W.append(f"fixtures: CI applies {f} and no build step names it, so slot databases differ from CI's. "
+                     f"Add a step that applies it, or set build_cmd to the script CI runs.")
+    if tpl_info is not None:
+        have = tpl_info.get("fixtures")
+        if not have:
+            W.append("fixtures: the template records no fixture hashes (built before ci_fixtures was set); "
+                     "rebuild it with `fleet slot-template build --force`")
+        elif have != fixtures_sum(hashes):
+            W.append(f"fixtures: the template was built from other fixture contents ({have} vs {fixtures_sum(hashes)} "
+                     f"at {ref}); rebuild it")
+    return W
 
 
 def rev(s, ref):
@@ -217,8 +292,8 @@ def fill(cmd, **kv):
 
 def build(s, ref=None, force=False):
     need(s)
-    if not s["build"]:
-        raise Fail("slot-template: fleet.slot_db_template.build is empty", OFF)
+    if not steps(s):
+        raise Fail("slot-template: fleet.slot_db_template has no build_cmd and an empty build", OFF)
     ref = ref or s["trunk"]
     if "/" in ref and not ref.startswith("refs/"):
         remote, _, branch = ref.partition("/")
@@ -226,6 +301,10 @@ def build(s, ref=None, force=False):
     sha = rev(s, ref)
     key = key_of(s, ref)
     name = f"{s['prefix']}_{key[:12]}"
+    for w in fixture_warnings(s, ref):
+        print(f"slot-template: warning: {w}", file=sys.stderr)
+    fx = fixtures_sum(fixture_hashes(s, ref))
+    fx_tag = f" fixtures={fx}" if fx else ""
     q(name)
     with Lock(os.path.join(s["state"], f"{s['project']}.lock")):
         have = templates(s)
@@ -250,11 +329,12 @@ def build(s, ref=None, force=False):
         os.makedirs(s["state"], exist_ok=True)
         log = os.path.join(s["state"], f"{s['project']}-build.log")
         url = s["url_template"].replace("<db>", name)
-        env = {**os.environ, "DATABASE_URL": url, "FLEET_TEMPLATE_DB": name}
+        admin_b = s.get("build_admin_url") or s["url_template"].replace("<db>", "postgres")
+        env = {**os.environ, "DATABASE_URL": url, "FLEET_TEMPLATE_DB": name, "FLEET_ADMIN_URL": admin_b}
         try:
             with open(log, "w") as lf:
-                for raw in s["build"]:
-                    cmd = fill(raw, db=name, url=url, repo=s["cwd"], dir=d, sha=sha)
+                for raw in steps(s):
+                    cmd = fill(raw, db=name, url=url, repo=s["cwd"], dir=d, sha=sha, admin_url=admin_b)
                     lf.write(f"$ {cmd}\n"); lf.flush()
                     p = subprocess.run(["bash", "-c", cmd], cwd=d, env=env, stdout=lf, stderr=subprocess.STDOUT)
                     if p.returncode != 0:
@@ -262,10 +342,16 @@ def build(s, ref=None, force=False):
                         tail = open(log).read().splitlines()[-15:]
                         raise Fail(f"slot-template: build step failed (exit {p.returncode}): {cmd}\n"
                                    + "\n".join("  " + l for l in tail) + f"\nfull log: {log}")
+            if s.get("build_cmd"):
+                # the project's script may drop and recreate the database; it must exist after it
+                r = psql(s, f"select datname from pg_database where datname in ({lit(name)})", check=False)
+                if name not in (r.stdout or ""):
+                    raise Fail(f"slot-template: build_cmd finished but database {name} does not exist; "
+                               f"the script must create <db>. Log: {log}")
             psql(s, "select pg_terminate_backend(pid) from pg_stat_activity "
                     f"where datname = {lit(name)} and pid <> pg_backend_pid()", check=False)
             built = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            psql(s, f"COMMENT ON DATABASE {q(name)} IS {lit(f'{MARK} ready key={key} sha={sha} built={built}')}")
+            psql(s, f"COMMENT ON DATABASE {q(name)} IS {lit(f'{MARK} ready key={key} sha={sha} built={built}{fx_tag}')}")
             psql(s, f"ALTER DATABASE {q(name)} WITH ALLOW_CONNECTIONS false IS_TEMPLATE true")
         finally:
             s["runner"](["git", "-C", s["cwd"], "worktree", "remove", "--force", d])
@@ -355,7 +441,27 @@ def clone(s, slot, test=False, ref="HEAD", force=False):
                        f"Run the normal recipe meanwhile.")
     print(f"slot-template: {', '.join(dbs)} cloned from {tpl} (key {key[:12]}, built from "
           f"{info.get('sha', '?')[:12]} at {info.get('built', '?')}). Skip migrate and seed.")
+    for w in fixture_warnings(s, ref, info):
+        print(f"slot-template: warning: {w}")
     return tpl
+
+
+def fixtures_check(s, ref="HEAD"):
+    """`fleet slot-template check`: 0 when the slot's fixtures match what CI applies, else 1."""
+    info = None
+    if s["enabled"] and s["admin_url"]:
+        try:
+            _, info = ready_for(s, key_of(s, ref))
+        except Fail:
+            info = None
+    W = fixture_warnings(s, ref, info)
+    if not s.get("ci_fixtures"):
+        print("slot-template: no ci_fixtures configured; nothing to compare with CI")
+        return 0
+    print("\n".join(f"slot-template: warning: {w}" for w in W) if W else
+          f"slot-template: fixtures match CI ({', '.join(s['ci_fixtures'])})"
+          + ("" if info else "; no ready template for this key yet"))
+    return 1 if W else 0
 
 
 # ---------------------------------------------------------------- status
@@ -376,7 +482,15 @@ def status(s, as_json=False):
         hit = next((n for n, i in rows.items() if k and i.get("key") == k and i.get("state") == "ready"), None)
         print(f"  {ref}: key {k[:12] if k else '-'} -> {hit or 'no ready template'}")
     for n, i in rows.items():
-        print(f"  {n}: {i.get('state')} · sha {i.get('sha', '?')[:12]} · built {i.get('built', '-')}")
+        print(f"  {n}: {i.get('state')} · sha {i.get('sha', '?')[:12]} · built {i.get('built', '-')}"
+              + (f" · fixtures {i['fixtures']}" if i.get("fixtures") else ""))
+    if s.get("build_cmd"):
+        print(f"  build_cmd: {' && '.join(s['build_cmd'])}" + (f" then {len(s['build_after'])} step(s)" if s.get("build_after") else ""))
+    try:
+        for w in fixture_warnings(s, "HEAD"):
+            print(f"  warning: {w}")
+    except Fail:
+        pass
     return 0
 
 
@@ -580,6 +694,7 @@ def slot_release(s, slot):
     res = slot_verify(s, slot)
     if res["clean"]:
         return res, [], []
+    pre = stop_slot_daemons(res["worktrees"])
     why = [f"port {p} is held by pid {pid}: stop the slot's server yourself; release never kills a process"
            for p, pid in sorted(res["ports"].items())]
     why += [f"cannot check {u}: nothing is released without the check" for u in res["unchecked"]]
@@ -613,7 +728,26 @@ def slot_release(s, slot):
     for w in res["worktrees"]:
         r = s["runner"](["git", "-C", s["repo"], "worktree", "remove", w], timeout=60)
         done.append(f"removed worktree {w}" if r.returncode == 0 else f"could not remove {w}: {(r.stderr or '').strip()}")
-    return res, [], done
+    return res, [], pre + done
+
+
+def stop_slot_daemons(trees):
+    """An ended agent's Nx daemons, running from the slot's own worktrees: stopped before the
+    release (they hold no slot port, so the checks below would not see them). Only processes
+    whose command lies inside those worktrees (fleetproc.py)."""
+    if not trees:
+        return []
+    try:
+        sys.path.insert(0, HERE)
+        import fleetproc
+        daemons = fleetproc.nx_daemons_in(fleetproc.processes(), trees)
+        if not daemons:
+            return []
+        done, left = fleetproc.stop([p["pid"] for p in daemons])
+        return ([f"stopped Nx daemon(s) {' '.join(map(str, done))}"] if done else []) + \
+               ([f"Nx daemon(s) {' '.join(map(str, left))} still running"] if left else [])
+    except Exception as e:
+        return [f"could not check Nx daemons: {e}"]
 
 
 def dirty_slots(cwd, slots_free=None):
@@ -802,9 +936,61 @@ def selftest(check):
         s["enabled"] = False
         e, _ = quiet(clone, s, "A")
         check("template: off exits 3", getattr(e, "code", 0), OFF)
+        fixtures_selftest(check, s, pg, repo, g, quiet)
         slot_selftest(check, d, repo)
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+def fixtures_selftest(check, s, pg, repo, g, quiet):
+    """build_cmd and ci_fixtures (ATK-64)."""
+    s.update(enabled=True, build=["pnpm db:migrate"], build_cmd=[], build_after=[], ci_fixtures=["db/fixtures.sql"])
+    os.makedirs(os.path.join(repo, "db"), exist_ok=True)
+    open(os.path.join(repo, "db", "fixtures.sql"), "w").write("insert into users values (1);\n")
+    g("add", "-A"); g("commit", "-qm", "fixtures")
+    W = fixture_warnings(s, "HEAD")
+    check("fixtures: a step build that never applies CI's fixtures is warned about",
+          len(W) == 1 and "no build step names it" in W[0], True)
+    s["build"] = ["pnpm db:migrate", "psql -d <db> < <repo>/db/fixtures.sql"]
+    check("fixtures: a step that applies them is quiet", fixture_warnings(s, "HEAD"), [])
+    s["ci_fixtures"] = ["db/missing.sql"]
+    check("fixtures: a file missing at the ref is named", "not in the repo" in fixture_warnings(s, "HEAD")[0], True)
+    s["ci_fixtures"] = ["tools/fx.sql"]
+    os.makedirs(os.path.join(repo, "tools"), exist_ok=True)
+    open(os.path.join(repo, "tools", "fx.sql"), "w").write("a\n"); g("add", "-A"); g("commit", "-qm", "fx")
+    k1 = key_of(s, "HEAD")
+    open(os.path.join(repo, "tools", "fx.sql"), "w").write("b\n"); g("commit", "-qam", "fx2")
+    check("fixtures: a fixture outside key_paths still changes the key", key_of(s, "HEAD") != k1, True)
+    # build_cmd: the project's script recreates <db>, then the template is marked ready
+    s["build"] = ["false"]
+    s["build_cmd"] = ["echo '<admin_url> <db>' > cmd.txt && test \"$FLEET_ADMIN_URL\" = '<admin_url>'"]
+    s["build_after"] = ["test -f cmd.txt"]
+    name, _ = quiet(build, s, "HEAD")
+    info = templates(s).get(name if isinstance(name, str) else "", {})
+    check("build_cmd: runs instead of the step list, then build_after", info.get("state"), "ready")
+    check("build_cmd: the template records the fixture hashes", info.get("fixtures"), fixtures_sum(fixture_hashes(s, "HEAD")))
+    check("build_cmd: no 'no build step names it' warning", fixture_warnings(s, "HEAD", info), [])
+    check("fixtures: a template built from other contents is named",
+          "other fixture contents" in (fixture_warnings(s, "HEAD", dict(info, fixtures="0" * 12)) or [""])[0], True)
+    check("fixtures: a template with no record says rebuild",
+          "rebuild it" in (fixture_warnings(s, "HEAD", {"state": "ready"}) or [""])[0], True)
+    orig = pg.__call__
+
+    class Gone:
+        def __init__(self, inner):
+            self.inner = inner
+
+        def __call__(self, argv, **kw):
+            r = self.inner(argv, **kw)
+            if argv[0] != "git" and argv[-1].startswith("select datname from pg_database where datname in"):
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            return r
+    s["runner"] = Gone(pg)
+    s["build_after"] = ["true"]
+    e, _ = quiet(build, s, "HEAD", force=True)
+    check("build_cmd: a script that leaves no database fails the build", "does not exist" in str(e), True)
+    s["runner"] = pg
+    s.update(build_cmd=[], build_after=[], ci_fixtures=[])
 
 
 def slot_selftest(check, d, repo):
@@ -873,7 +1059,7 @@ def main(argv=None):
     if argv[:1] == ["slot"]:
         return slot_main(argv[1:])
     ap = argparse.ArgumentParser(prog="fleet slot-template")
-    ap.add_argument("action", choices=["build", "clone", "status", "selftest"])
+    ap.add_argument("action", choices=["build", "clone", "status", "check", "selftest"])
     ap.add_argument("slot", nargs="?")
     ap.add_argument("--cwd"); ap.add_argument("--ref"); ap.add_argument("--test", action="store_true")
     ap.add_argument("--force", action="store_true"); ap.add_argument("--json", action="store_true")
@@ -894,6 +1080,8 @@ def main(argv=None):
             if not a.slot:
                 raise Fail("usage: fleet slot-template clone <slot> [--test] [--cwd REPO]", 2)
             clone(s, a.slot, a.test, a.ref or "HEAD", a.force)
+        elif a.action == "check":
+            return fixtures_check(s, a.ref or "HEAD")
         else:
             return status(s, a.json)
     except Fail as e:

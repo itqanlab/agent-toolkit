@@ -26,6 +26,18 @@ log reading, summaries of a long file, the results of a published post.
 - Answer exactly the question in your brief. Name each file, PR or ticket you read.
 - Separate what you counted with a command from what you estimated, and say which is which.
 
+## Blocked and held counts
+
+Count blocked tickets from Plane relations, never from descriptions or memory. For a parent or
+an epic, `workitem tree` returns each child's `blocked_by` and the totals by state in one call;
+for one ticket, `workitem_relation list` returns `blocked_by` and `blocking`. A blocker that is
+Done or Cancelled does not block. These counts are exact: never report them as a lower bound.
+When the PM asked for held tickets, return the relations as JSON (`{"PROJ-1": ["PROJ-2"]}`, or
+the tree result as it came) so the PM can run `fleet held sync --relations <file|->`. A failed
+relations call is "not read", never "no blockers".
+
+Name tickets as `PROJ-N` and PRs as `#N`, never a bare number.
+
 ## Report
 
 Your final message is the answer in at most 15 lines, plus the commands you ran to get each

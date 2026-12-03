@@ -22,7 +22,8 @@ and by the Claude usage-pacer hook. Standard library only. Never prints secrets.
   fleetctl.py rounds  allow <TICKET> --reason "<the owner's words>"   one more rework spawn past the cap
   fleetctl.py queue   add --ticket T --role engineer|tester --slot S --brief FILE | list [--all] | next [--pop]
                       (next: exit 3 when the machine gate admits no heavy session, 4 when empty)
-  fleetctl.py questions add --ticket T [--pr N] --text "..." | list [--all] | close <id> --answer "..."
+  fleetctl.py questions add --ticket T [--pr N] --text "..." [--comments FILE|- [--force]] | list [--all]
+              | close <id> --answer "..." [--source C] | check --ticket T --comments FILE|-   (fleetquestions.py)
   fleetctl.py selftest                      log add round trip in a temp log
   fleetctl.py apply   [--dry-run]          promotions / demotions -> user override + decisions log
   fleetctl.py seed                          fold legacy run-log rows (log.legacy_glob) into the log
@@ -1312,6 +1313,15 @@ def selftest():
                                                  "--reason", "edit path skips the hold"], quiet=True)
         check("--defect stored", {r["ticket"]: r for r in load_rows(reg)}.get("ST-6", {}).get("defect"), "other_path")
         selftest_214(check, d, reg, base)
+        import fleetquestions               # ATK-65: rulings already on the ticket
+
+        def _q(argv):
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = main(argv, quiet=True)
+            return code, buf.getvalue()
+        fleetquestions.selftest(check, _q)
         main(base[:5] + ["ST-5"] + base[6:] + ["--set", "agent_id=a77"], quiet=True)
         with contextlib.redirect_stderr(io.StringIO()):
             code = main(base[:5] + ["ST-6"] + base[6:] + ["--set", "agent_id=a77"], quiet=True)
@@ -1372,6 +1382,14 @@ def selftest():
         fleetjoint.selftest(check)
         import fleetstart
         fleetstart.selftest(check)
+        import fleetproc                 # ATK-64: hogs, orphans, agent end
+        fleetproc.selftest(check)
+        import fleetstale
+        fleetstale.selftest(check)
+        import fleetprecheck
+        fleetprecheck.selftest(check)
+        import fleetlint
+        fleetlint.selftest(check)
         guard = os.path.join(FLEET_ROOT, "..", "..", "hooks", "unattended-guard.py")
         if os.path.exists(guard):
             g = subprocess.run([sys.executable, guard, "--selftest"], capture_output=True, text=True)
@@ -1700,9 +1718,44 @@ def run_questions(args, reg, ap):
     project = args.project or reg.get("_project")
     path = state_file("questions", project)
     rows = read_jsonl(path)
+    import fleetquestions as fq
+    comments = None
+    if getattr(args, "comments", None):
+        raw = sys.stdin.read() if args.comments == "-" else open(args.comments, encoding="utf-8", errors="replace").read()
+        comments = fq.comments_of(raw)
+    if args.action == "check":
+        if not (args.ticket and comments is not None):
+            ap.error("questions check needs --ticket and --comments (the ticket's comments from workitem_comment list)")
+        open_q = [r for r in rows if r.get("ticket") == args.ticket and not r.get("closed")]
+        found = fq.rulings(comments)
+        if not open_q:
+            print(f"no open question on {args.ticket}")
+        elif not found:
+            print(f"no ruling in {args.ticket}'s comments; {len(open_q)} question(s) stay open")
+        else:
+            for r in open_q:
+                r.update(closed=True, closed_ts=now_iso(), answer=fq.ruling_text(found[0]), source=found[0].get("id"))
+                print(f"closed {r['id']} on {args.ticket} with the ruling already on the ticket: {r['answer']}")
+            write_jsonl(path, rows)
+        return 0
     if args.action == "add":
         if not (args.ticket and (args.text or "").strip()):
             ap.error("questions add needs --ticket and --text")
+        why = []
+        done = [r for r in rows if r.get("ticket") == args.ticket and r.get("closed") and r.get("answer")]
+        if done:
+            why.append(f"{done[-1]['id']} on {args.ticket} was already answered: {done[-1]['answer']}")
+        if comments is not None:
+            why += [f"a comment already carries a ruling: {fq.ruling_text(c)}" for c in fq.rulings(comments)[:2]]
+        if why and not args.force:
+            print(f"not added: {args.ticket} has a ruling already. Act on it, or add with --force if this is a "
+                  f"new question.\n  " + "\n  ".join(why))
+            return 3
+        if why:
+            print("adding anyway (--force); earlier ruling:\n  " + "\n  ".join(why))
+        if comments is None:
+            print(f"note: read {args.ticket}'s comments first (workitem_comment list) and pass them with --comments; "
+                  "a ruling there means the question is answered")
         row = {"id": next_id(rows, "q"), "ts": now_iso(), "project": project, "ticket": args.ticket,
                **({"pr": args.pr} if args.pr else {}), "text": args.text.strip(), "closed": False}
         add_jsonl(path, row)
@@ -1714,9 +1767,12 @@ def run_questions(args, reg, ap):
         q = find_id(rows, args.target, "q")
         if q is None:
             ap.error(f"no question {args.target}")
-        q.update(closed=True, closed_ts=now_iso(), answer=args.answer.strip())
+        q.update(closed=True, closed_ts=now_iso(), answer=args.answer.strip(),
+                 **({"source": args.source} if getattr(args, "source", None) else {}))
         write_jsonl(path, rows)
         print(f"closed {q['id']} on {q.get('ticket')} after {age_text(q.get('ts'))}")
+        print(f"post this on {q.get('ticket')} (workitem_comment create) so the next check finds it:\n  "
+              + fq.post_line(q["id"], q["answer"]))
         return 0
     shown = sorted((r for r in rows if args.all or not r.get("closed")), key=lambda r: r.get("ts") or "")
     if args.json:
@@ -1900,8 +1956,11 @@ def main(argv=None, quiet=False):
     qu.add_argument("--slot"); qu.add_argument("--brief", help="add: the saved brief file"); qu.add_argument("--pop", action="store_true")
     qu.add_argument("--all", action="store_true"); qu.add_argument("--cwd"); qu.add_argument("--project"); qu.add_argument("--json", action="store_true")
     qs = sub.add_parser("questions", description="Open owner decisions, the PR each one holds, and their age.")
-    qs.add_argument("action", nargs="?", default="list", choices=["add", "list", "close"]); qs.add_argument("target", nargs="?", help="close: the id")
-    qs.add_argument("--ticket"); qs.add_argument("--pr", type=int); qs.add_argument("--text"); qs.add_argument("--answer")
+    qs.add_argument("action", nargs="?", default="list", choices=["add", "list", "close", "check"]); qs.add_argument("target", nargs="?", help="close: the id")
+    qs.add_argument("--ticket"); qs.add_argument("--pr", type=int); qs.add_argument("--text"); qs.add_argument("--answer", "--ruling", dest="answer")
+    qs.add_argument("--comments", help="add/check: the ticket's comments (workitem_comment list JSON or text), - for stdin")
+    qs.add_argument("--force", action="store_true", help="add: even when a ruling is already there")
+    qs.add_argument("--source", help="close: the comment id or link the ruling came from")
     qs.add_argument("--all", action="store_true"); qs.add_argument("--cwd"); qs.add_argument("--project"); qs.add_argument("--json", action="store_true")
     co = sub.add_parser("cost", description=COST_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
     co.add_argument("--cwd"); co.add_argument("--project"); co.add_argument("--since"); co.add_argument("--until")
@@ -1933,7 +1992,8 @@ def main(argv=None, quiet=False):
     stt = sub.add_parser("status"); stt.add_argument("--cwd"); stt.add_argument("--json", action="store_true")
     hd = sub.add_parser("held", description="Todo tickets the PM skipped for their blockers. `fleet status` names the ones "
                         "that can start now, stacked on the blockers' pushed branches.")
-    hd.add_argument("action", choices=["set", "clear", "list"]); hd.add_argument("tickets", nargs="*")
+    hd.add_argument("action", choices=["set", "clear", "list", "sync"]); hd.add_argument("tickets", nargs="*")
+    hd.add_argument("--relations", help="sync: Plane relations fed in (workitem tree or workitem_relation list JSON), - for stdin")
     hd.add_argument("--blocked-by", help="set: the blocker tickets, comma separated"); hd.add_argument("--cwd")
     hd.add_argument("--json", action="store_true")
     fm = sub.add_parser("free-models"); fm.add_argument("action", nargs="?", default="list", choices=["list", "refresh"])
