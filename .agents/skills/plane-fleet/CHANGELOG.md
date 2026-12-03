@@ -4,6 +4,16 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.2] - 2026-12-04
+
+### Fixed
+
+- A tester in spec mode (the spec session, a Reread's amend, a spec dispute) passes the verify
+  gates. It still needs the work pack, but not a green build, a current branch or a PR size.
+  The gate reads the mode from the spawn prompt, the brief, or the start file's `Mode:` line
+  (`fleet start --mode spec`); `fleetgates check` takes `--mode` and `--brief`, and run-lane
+  passes its brief. Found on the first live run: amends for two tickets were refused.
+
 ## [4.0.1] - 2026-12-04
 
 ### Fixed

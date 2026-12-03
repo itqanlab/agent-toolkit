@@ -49,9 +49,9 @@ function fleetctl(args) {
 // same function the Claude spawn hook calls (fleetgates.py), so a lane is refused exactly when an
 // Agent spawn would be, with the same message. A gate that cannot run lets the lane go, as in the hook.
 const FLEETGATES = join(FLEET_ROOT, "core/scripts/fleetgates.py");
-function spawnGate(action, role, ticket, cwd, dry = false) {
+function spawnGate(action, role, ticket, cwd, dry = false, brief = null) {
   const r = spawnSync("python3", [FLEETGATES, action, "--role", role, "--ticket", ticket, "--cwd", cwd, "--via", "lane", "--json",
-                                  ...(dry ? ["--no-log"] : [])],
+                                  ...(dry ? ["--no-log"] : []), ...(brief && action === "check" ? ["--brief", brief] : [])],
                       { encoding: "utf8", timeout: 120000 });
   try { return JSON.parse((r.stdout || "").trim()); } catch { return { ok: true, error: (r.stderr || "").trim().slice(-300) || "gate did not run" }; }
 }
@@ -419,7 +419,7 @@ async function run(opts) {
   }
 
   // Before anything starts: the same spawn gate as the Claude hook (dry run shows it, never acts on it).
-  const gate = spawnGate("check", opts.role, opts.ticket, cwd, !!opts["dry-run"]);
+  const gate = spawnGate("check", opts.role, opts.ticket, cwd, !!opts["dry-run"], brief);
   if (opts["dry-run"]) {
     process.stdout.write(JSON.stringify({ bin, argv, cwd, sandbox, timeoutSec, prompt: paths.prompt, registry: source, modelWarning,
       role: opts.role, roleCard: role.card ? resolve(FLEET_ROOT, expand(role.card)) : null, plane: role.plane || null,
