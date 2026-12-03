@@ -42,6 +42,14 @@
 #   fleet schedule install --every 2h | remove | status | pause | resume | run-once | heartbeat [--cwd DIR]
 #                                       unattended PM runs on a timer, never production (fleetschedule.py)
 #   fleet guard start|stop|status|check [--hours N]   holds off sleep and alerts when the agent login fails
+#   --- machine, environment and board hygiene (ATK-64, ATK-65) ---
+#   fleet resources --hogs [--json]     the top CPU and memory users outside the fleet, and orphans
+#   fleet agent-end <TICKET> | --slot S | --ended [--dry-run]   stop an ended agent's Nx daemons and watchers
+#   fleet stale [--save [--no-push] [--ticket T]] [--in-progress T1,T2 | --board FILE|-] [--alert]
+#                                       unsaved worktrees and In Progress tickets with no live agent
+#   fleet group-precheck [--cwd DIR] [--base REF] [--dry-run]   fleet.group_precheck_cmd on a group branch
+#   fleet lint-report <file|-> [--ident PROJ]   bare ticket or PR numbers in a report (PROJ-N and #N only)
+#   --- end ---
 #   fleet antigravity-setup             register Plane and the read-only rules with agy, once
 #   fleet mcp-exec <name>               start an MCP server from ~/.claude.json (agy runs this)
 # Lanes run in run-lane.mjs (node); selection, budget and the log are fleetctl.py (python).
@@ -56,6 +64,12 @@ if ! command -v node >/dev/null 2>&1 || ! command -v opencode >/dev/null 2>&1 ||
   export PATH
 fi
 case "${1:-}" in
+  # --- machine, environment and board hygiene (ATK-64, ATK-65) ---
+  agent-end) shift; exec python3 "$here/fleetproc.py" "$@" ;;
+  stale) shift; exec python3 "$here/fleetstale.py" "$@" ;;
+  group-precheck) shift; exec python3 "$here/fleetprecheck.py" "$@" ;;
+  lint-report) shift; exec python3 "$here/fleetlint.py" "$@" ;;
+  # --- end ---
   resources) shift; exec python3 "$here/fleetres.py" "$@" ;;
   watch) shift; exec python3 "$here/fleetwatch.py" "$@" ;;
   findings) shift; exec python3 "$here/fleetfindings.py" "$@" ;;

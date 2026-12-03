@@ -38,10 +38,19 @@ Then resolve the project from `.plane/config.json` in the repo named in your bri
 - **Merge tickets.** Keep the oldest open ticket as the survivor. Fold the others' criteria and
   evidence into its description, then set each other ticket to `Cancelled` with the comment
   `Merged into PROJ-N.` and a `duplicate` relation to the survivor. One `update` per ticket.
+- **Split a ticket.** File the children first, each with `parent` set to the ticket's own
+  parent (or none) and the relations the plan gives them. Then close the split ticket in the
+  same pass: set it to `Cancelled` (or `Done` when the plan says its scope shipped) with the
+  comment `Split into PROJ-A, PROJ-B.` naming every child, and a `relates_to` relation to each.
+  Read the children back before you close it. A split ticket left open gets picked, counted
+  and asked about again (2026-12-03, one project: a parent stayed open after it was split into
+  two children). The never-reshape rule below still holds: a ticket being worked is not split.
 - **Clean up.** Stale low-priority tickets (ticket-rules §5), duplicates, tickets whose state
   disagrees with git (`<fleet>/engineering/scripts/board-drift.sh`).
 - **Report.** Census by state, filed vs closed for a window, oldest open tickets, open
-  tickets grouped by feature area.
+  tickets grouped by feature area. Blocked counts come from `workitem tree` (a parent or an
+  epic) or `workitem_relation list` (one ticket): exact, never a lower bound. Name tickets as
+  `PROJ-N` and PRs as `#N`, never a bare number.
 
 ## Hard rules
 - **Never reshape a ticket that is being worked.** `In Progress`, `In Review`, `Testing` and

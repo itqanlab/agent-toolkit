@@ -20,7 +20,7 @@ age (approved PRs once waited 12 hours on an owner answer nobody was tracking).
 
 Standard library only. Python 3.9.
 """
-import datetime, glob, json, os, re, subprocess, time
+import datetime, glob, json, os, re, subprocess, sys, time
 
 RECENT_S = 6 * 3600
 HELD_SEEN_KEEP = 5000      # sightings kept in the held-work log
@@ -482,12 +482,100 @@ def prune_held(held, prs):
     return {t: v for t, v in held.items() if t not in started}
 
 
+# Plane relations are readable through the MCP (`workitem tree`, `workitem_relation list`), so
+# held tickets are exact, not a lower bound from what the PM happened to record (ATK-65).
+DONE_GROUPS = ("completed", "cancelled")
+DONE_NAMES = ("done", "cancelled", "canceled", "merged")
+
+
+def _ident(x):
+    if isinstance(x, str):
+        return x
+    if isinstance(x, dict):
+        if x.get("identifier"):
+            return x["identifier"]
+        if x.get("project_identifier") and x.get("sequence_id") is not None:
+            return f"{x['project_identifier']}-{x['sequence_id']}"
+    return None
+
+
+def _done(x):
+    return isinstance(x, dict) and (str(x.get("state_group") or "").lower() in DONE_GROUPS
+                                    or str(x.get("state_name") or "").lower() in DONE_NAMES)
+
+
+def relations_from(raw, ticket=None):
+    """{ticket: [open blockers]} from MCP output fed in: a `workitem tree` result (rows with
+    identifier, state and blocked_by), a `workitem_relation list` result for one --ticket, a
+    plain {ticket: [blockers]} map, or a list of {ticket|identifier, blocked_by}. Done and
+    cancelled tickets hold nothing, and a blocker known to be done does not hold."""
+    d = json.loads(raw)
+    if isinstance(d, dict) and "result" in d and len(d) <= 2:
+        d = d["result"]
+    rows, state = [], {}
+    if isinstance(d, dict) and all(isinstance(v, list) for v in d.values()) and d and \
+            all(re.match(r"^[A-Z][A-Z0-9]*-\d+$", k) for k in d):
+        return {k: [b for b in map(_ident, v) if b] for k, v in d.items()}
+    if isinstance(d, dict) and ("results" in d or "root" in d):
+        rows = list(d.get("results") or [])
+        if isinstance(d.get("root"), dict):
+            rows.append(d["root"])
+    elif isinstance(d, list):
+        rows = d
+    elif isinstance(d, dict) and ticket:
+        rows = [dict(d, identifier=ticket)]
+    for r in rows:
+        i = _ident(r) or (r.get("ticket") if isinstance(r, dict) else None)
+        if i:
+            state[i] = r
+    out = {}
+    for i, r in state.items():
+        if _done(r):
+            out[i] = []
+            continue
+        if "blocked_by" not in r:
+            continue
+        bl = []
+        for b in r.get("blocked_by") or []:
+            bi = _ident(b)
+            if bi and not _done(b) and not _done(state.get(bi)):
+                bl.append(bi)
+        out[i] = bl
+    return out
+
+
+def held_sync(held, rel, now_iso):
+    """Apply exact relations: set every ticket with open blockers, clear the ones fed in with none."""
+    set_, cleared = [], []
+    for t, bl in rel.items():
+        if bl:
+            old = held.get(t) or {}
+            held[t] = {"blocked_by": sorted(set(bl), key=seq), "since": old.get("since") or now_iso, "source": "plane"}
+            set_.append(t)
+        elif t in held:
+            held.pop(t)
+            cleared.append(t)
+    return set_, cleared
+
+
 def held_cmd(fleetctl, args):
-    """fleet held set T --blocked-by A,B | clear T [T ...] | list"""
+    """fleet held set T --blocked-by A,B | clear T [T ...] | list | sync --relations FILE|- [T]"""
     cwd = args.cwd or os.getcwd()
     project = fleetctl.load_registry(cwd).get("_project") or "default"
     path, _ = held_paths(fleetctl.STATE_HOME, project)
     held = load_held(path)
+    if args.action == "sync":
+        if not getattr(args, "relations", None):
+            raise SystemExit("fleet held sync: --relations FILE|- is required (the JSON of `workitem tree` or `workitem_relation list`)")
+        raw = sys.stdin.read() if args.relations == "-" else open(args.relations).read()
+        rel = relations_from(raw, args.tickets[0] if args.tickets else None)
+        now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        set_, cleared = held_sync(held, rel, now)
+        save_held(path, held)
+        print(f"held: {len(rel)} ticket(s) read from Plane relations, {len(set_)} blocked (exact)"
+              + (f": {', '.join(sorted(set_, key=seq))}" if set_ else "")
+              + (f" · cleared {', '.join(sorted(cleared, key=seq))}" if cleared else ""))
+        return 0
     if args.action == "set":
         blockers = [b.strip() for b in (args.blocked_by or "").split(",") if b.strip()]
         if len(args.tickets) != 1 or not blockers:
@@ -659,7 +747,12 @@ def collect(fleetctl, cwd):
     except Exception as e:
         dirty = [("?", [f"slot check failed: {e}"])]
     project = reg.get("_project")
-    return {"held_work": held_items, "held_recorded": len(held),
+    try:
+        import fleetstale
+        stale = fleetstale.status_line(repo, ident, cfg)
+    except Exception as e:
+        stale = f"stale check failed: {e}"
+    return {"stale": stale, "held_work": held_items, "held_recorded": len(held),
             "machine": machine, "rounds_cap": cap, "dirty_slots": dirty,
             "size_allowed": sorted(size_allowed(fleetctl, project)),
             "stacks": stack_chains(prs, trunk), "one_level": one_level, "pm_context": pm_context_line(cfg), "unlogged": unlogged_spawns(rows), "timer": timer_line(fleetctl.STATE_HOME, project),
@@ -694,6 +787,8 @@ def render(s):
     L += held_lines(s.get("held_work"), free_slot_count(s["slots"]))
     for slot, left in s.get("dirty_slots") or []:
         L.append(f"  slot {slot} DIRTY (ports free): {', '.join(left)} · `fleet slot verify-clean {slot}`")
+    if s.get("stale"):
+        L.append(s["stale"])
     qu = s.get("queue") or []
     if qu:
         L.append(f"queued spawns ({len(qu)}): " + " | ".join(
@@ -770,7 +865,27 @@ def ready_ticket_pr(p, trunk):
             and p.get("base") == trunk)
 
 
+def held_selftest(check):
+    tree = json.dumps({"result": {"root": {"identifier": "P-1", "state_group": "started"}, "results": [
+        {"identifier": "P-2", "state_name": "Todo", "state_group": "unstarted", "blocked_by": ["P-3"]},
+        {"identifier": "P-3", "state_name": "In Progress", "state_group": "started", "blocked_by": []},
+        {"identifier": "P-4", "state_name": "Todo", "state_group": "unstarted", "blocked_by": ["P-5", {"identifier": "P-6", "state_group": "completed"}]},
+        {"identifier": "P-5", "state_name": "Done", "state_group": "completed", "blocked_by": ["P-3"]},
+        {"identifier": "P-7", "state_name": "Todo", "state_group": "unstarted", "blocked_by": ["P-9"]}]}})
+    rel = relations_from(tree)
+    check("held: tree relations, done blockers and done tickets dropped",
+          {k: v for k, v in rel.items() if v}, {"P-2": ["P-3"], "P-7": ["P-9"]})
+    held = {"P-4": {"blocked_by": ["P-5"], "since": "x"}, "P-8": {"blocked_by": ["P-1"], "since": "y"}}
+    set_, cleared = held_sync(held, rel, "now")
+    check("held sync: sets the blocked, clears the ones fed in with none, keeps the rest",
+          (sorted(set_), cleared, sorted(held)), (["P-2", "P-7"], ["P-4"], ["P-2", "P-7", "P-8"]))
+    check("held: a plain map", relations_from(json.dumps({"P-1": ["P-2"], "P-3": []})), {"P-1": ["P-2"], "P-3": []})
+    one = json.dumps({"blocked_by": [{"identifier": "P-2", "state_name": "Todo"}], "blocking": ["P-9"]})
+    check("held: a relation list for one ticket", relations_from(one, "P-1"), {"P-1": ["P-2"]})
+
+
 def selftest(check):
+    held_selftest(check)
     tp = {"draft": False, "tickets": ["P-1"], "branch": "feat/P-1-x", "base": "develop"}
     check("status: a ticket PR out of draft is flagged", ready_ticket_pr(tp, "develop"), True)
     check("status: a group PR is not", ready_ticket_pr({**tp, "branch": "release/group-1"}, "develop"), False)

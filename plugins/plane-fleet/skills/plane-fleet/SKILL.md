@@ -96,6 +96,13 @@ scripts/fleet findings /tmp/PROJ-12-review.md          # only the findings of a 
 scripts/fleet watch --stop-prefix PROJ-12-  # stop every watcher of one ticket, before the report
 scripts/fleet free-models refresh          # today's free models, for read-only scans
 scripts/fleet stats --role engineer        # the executor scoreboard
+# machine, environment and board hygiene (ATK-64, ATK-65)
+scripts/fleet resources --hogs             # who holds the machine outside the fleet, orphans, the kill command (never run)
+scripts/fleet agent-end PROJ-12            # stop an ended agent's Nx daemons and watchers; --ended sweeps them all
+scripts/fleet stale --save                 # unsaved worktrees with no live agent: commit as is and push
+scripts/fleet group-precheck --cwd <group worktree>   # the project's isolation check before a group CI
+scripts/fleet lint-report <file|->         # bare numbers that should be PROJ-N or #N, before any report goes out
+scripts/fleet held sync --relations <file|->          # held tickets from Plane relations (workitem tree), exact
 ```
 
 The token counts the log keeps for a sub-session are the size of its last call, not its spend;
