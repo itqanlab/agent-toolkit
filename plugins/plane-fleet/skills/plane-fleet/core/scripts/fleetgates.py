@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""fleetgates: one spawn gate for every executor.
+
+  fleetgates.py check   --role R --ticket T [--cwd DIR] [--via hook|lane|cli] [--json] [--no-log]
+        Exit 0 when the spawn may start, 3 with the refusal on stderr (and in --json) when not.
+  fleetgates.py consume --role R --ticket T [--cwd DIR]
+        After the launch is certain: use the owner's round allowance the rework cap needed.
+  fleetgates.py selftest
+
+The ticket gates (Reread, rework cap, rework gates, spec first, plan first, size ceiling) used to
+run only in the Claude spawn hook (usage-pacer.py, matcher Agent|Task). A `fleet codex ...` lane
+went around all of them. Now the hook and run-lane both call check_spawn() before a launch, so a
+refused spawn is refused for every executor, with the same message.
+
+The machine gate (fleetres.py) and the budget pacer (fleetctl.budget_check) stay where they are:
+both already run on both paths, and the budget is per executor.
+
+Every gate keeps its switch file in PLANE_FLEET_HOME: reread-gate-off, rework-cap-off,
+rework-gates-off, rework-hard-off, spec-gate-off, pack-gate-off, size-gate-off. Any error inside
+a gate lets the spawn go: a broken gate must not stop the fleet.
+Standard library only.
+"""
+import argparse
+import datetime
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+# Role names the callers use, mapped to the role a gate judges. The hook's old names (team-*) and
+# the fleet agent types land on the same roles as a lane's --role.
+ROLE_OF = {"engineer": "engineer", "team-engineer": "engineer", "fleet-engineer": "engineer", "worker": "engineer",
+           "rework": "engineer",
+           "tester": "tester", "team-tester": "tester", "fleet-tester": "tester", "retest": "tester",
+           "reviewer": "reviewer", "fleet-reviewer": "reviewer",
+           "planner": "planner", "fleet-planner": "planner", "ticket-writer": "planner", "team-ticket-writer": "planner",
+           "scanner": "scanner", "scan": "scanner", "fleet-scanner": "scanner",
+           "board": "board", "fleet-board": "board", "fleet-plane": "board"}
+GATED = ("engineer", "tester")
+
+
+def fc():
+    import fleetctl
+    return fleetctl
+
+
+def _safe(fn):
+    try:
+        return fn()
+    except Exception:
+        return None  # an unreadable config, log or git error never blocks a spawn
+
+
+def gate_states(role, ticket, cwd):
+    """[(gate name, state, message)] for every gate that refuses, in the hook's order. The first
+    one is the refusal. `cap` (the rework cap state) comes back too, for consume()."""
+    text = ticket  # every gate reads the ticket as the first id in its text
+    out, cap = [], None
+    if role == "engineer":
+        import fleetjoint
+        st = _safe(lambda: fleetjoint.engineer_gate(cwd, text))
+        if st:
+            out.append(("reread", st, fleetjoint.refusal(st)))
+        cap = _safe(lambda: fc().rework_gate(cwd, text))
+        if cap and not cap.get("allowed"):
+            out.append(("rework-cap", cap, fc().rework_refusal(cap)))
+        import fleetrework
+        st = _safe(lambda: fleetrework.engineer_gate(cwd, text))
+        if st:
+            out.append(("rework-gate", st, fleetrework.refusal(st)))
+    if role in GATED:
+        import fleetspec
+        st = _safe(lambda: fleetspec.engineer_gate(cwd, text) if role == "engineer" else fleetspec.tester_gate(cwd, text))
+        if st:
+            out.append(("spec-first", st, fleetspec.refusal(st, role)))
+        import fleetpack
+        st = _safe(lambda: fleetpack.spawn_gate(cwd, text, role))
+        if st:
+            out.append(("plan-first", st, fleetpack.refusal(st, role)))
+    if role == "tester":
+        import fleetsize
+        st = _safe(lambda: fleetsize.gate(cwd, text))
+        if st:
+            out.append(("size-ceiling", st, fleetsize.refusal(st)))
+    return out, cap
+
+
+def check_spawn(role, ticket, cwd=None, via="cli", log=True):
+    """The one decision both spawn paths use.
+
+    role: any fleet role name (engineer, team-engineer, fleet-tester, scan, ...).
+    ticket: the ticket id, or None (a spawn with no ticket is never gated).
+    Returns {"ok", "role", "ticket", "gate", "message", "cap", "via"}. On a refusal `message` is
+    the text both the hook and the lane print, word for word."""
+    plain = ROLE_OF.get(str(role or "").split(":")[-1], str(role or ""))
+    cwd = os.path.abspath(cwd or os.getcwd())
+    res = {"ok": True, "role": plain, "ticket": ticket, "gate": None, "message": None, "cap": None, "via": via}
+    if not ticket or plain not in GATED:
+        return res
+    try:
+        refusals, cap = gate_states(plain, ticket, cwd)
+    except Exception:
+        return res
+    res["cap"] = cap
+    if refusals:
+        name, st, msg = refusals[0]
+        res.update(ok=False, gate=name, message=msg)
+        if log:
+            _log(plain, ticket, name, st, via)
+    return res
+
+
+def consume(role, ticket, cwd=None):
+    """Use the owner's allowance when the rework cap let this spawn through on one. Call it only
+    once the launch is certain (after the machine and budget gates). Returns the allowance id."""
+    plain = ROLE_OF.get(str(role or "").split(":")[-1], str(role or ""))
+    if plain != "engineer" or not ticket:
+        return None
+    cap = _safe(lambda: fc().rework_gate(os.path.abspath(cwd or os.getcwd()), ticket))
+    if cap and cap.get("allowed") and cap.get("needs_allowance"):
+        return _safe(lambda: fc().consume_allowance(cap.get("project"), cap.get("ticket"), cap.get("rounds")))
+    return None
+
+
+def _log(role, ticket, gate, st, via):
+    path = os.environ.get("USAGE_PACER_LOG") or os.path.join(fc().STATE_HOME, "pacer-log.jsonl")
+    row = {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "role": role,
+           "decision": gate, "ticket": ticket, "via": via}
+    for k in ("why", "rounds", "cap", "pr"):
+        if isinstance(st, dict) and st.get(k) is not None:
+            row[k] = st[k]
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a") as f:
+            f.write(json.dumps(row) + "\n")
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------- cli
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="fleetgates")
+    ap.add_argument("action", choices=["check", "consume", "selftest"])
+    ap.add_argument("--role")
+    ap.add_argument("--ticket")
+    ap.add_argument("--cwd")
+    ap.add_argument("--via", default="cli", choices=["hook", "lane", "cli"])
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--no-log", action="store_true", help="check only: do not write the refusal to the pacer log (a dry run)")
+    a = ap.parse_args(argv)
+    if a.action == "selftest":
+        ok = [True]
+
+        def chk(name, got, want):
+            ok[0] &= got == want
+            print(f"{'ok  ' if got == want else 'FAIL'} {name}: {got!r}" + ("" if got == want else f" (want {want!r})"))
+        selftest(chk)
+        print("selftest passed" if ok[0] else "selftest FAILED")
+        return 0 if ok[0] else 1
+    if not a.role:
+        ap.error("--role is needed")
+    ticket = (a.ticket or "").strip().upper() or None
+    if a.action == "consume":
+        got = consume(a.role, ticket, a.cwd)
+        print(json.dumps({"consumed": got}) if a.json else (f"allowance {got} used" if got else "no allowance used"))
+        return 0
+    res = check_spawn(a.role, ticket, a.cwd, via=a.via, log=not a.no_log)
+    out = {k: v for k, v in res.items() if k != "cap"}
+    if a.json:
+        print(json.dumps(out))
+    elif res["ok"]:
+        print(f"ok: the gates let this {res['role']} start" + (f" for {ticket}" if ticket else ""))
+    if not res["ok"] and not a.json:
+        print(res["message"], file=sys.stderr)
+    return 0 if res["ok"] else 3
+
+
+# ---------------------------------------------------------------- selftest
+def selftest(check):
+    """The same refusal from the hook and from a lane, through both real entry points."""
+    import contextlib
+    import io
+    import shutil
+    import subprocess
+    import tempfile
+    d = tempfile.mkdtemp(prefix="fleetgates-")
+    repo = os.path.join(d, "repo")
+    os.makedirs(os.path.join(repo, ".plane"))
+    subprocess.run(["git", "init", "-q", repo], check=True)
+    env = {**os.environ, "PLANE_FLEET_HOME": d, "USAGE_PACER_LOG": os.path.join(d, "pacer-log.jsonl")}
+    f = fc()
+    old_home = f.STATE_HOME
+    try:
+        f.STATE_HOME = d
+        for m in ("fleetjoint", "fleetrework", "fleetspec", "fleetpack", "fleetsize"):
+            sys.modules.pop(m, None)
+        # plan first on, spec first off: the first engineer needs a passing work pack
+        json.dump({"fleet": {"plan_first": {"gates": True}}}, open(os.path.join(repo, ".plane", "config.json"), "w"))
+        res = check_spawn("engineer", "GT-1", repo, via="cli", log=False)
+        check("gates: no work pack refuses the first engineer", (res["ok"], res["gate"]), (False, "plan-first"))
+        check("gates: the refusal names the ticket and the switch",
+              ("GT-1" in (res["message"] or ""), "pack-gate-off" in (res["message"] or "")), (True, True))
+        check("gates: hook names map to the same role", check_spawn("team-engineer", "GT-1", repo, log=False)["message"],
+              res["message"])
+        check("gates: a spawn with no ticket is never gated", check_spawn("engineer", None, repo, log=False)["ok"], True)
+        check("gates: a reviewer is never gated", check_spawn("reviewer", "GT-1", repo, log=False)["ok"], True)
+        # the real hook, fed an Agent call
+        hook = os.path.join(HERE, "..", "..", "..", "..", "hooks", "usage-pacer.py")
+        hook_msg = None
+        if os.path.exists(hook):
+            ev = {"tool_name": "Agent", "tool_input": {"subagent_type": "fleet-engineer", "description": "engineer GT-1",
+                                                       "prompt": "Ticket GT-1. Slot A. Read your start file first."}}
+            h = subprocess.run([sys.executable, hook], input=json.dumps(ev), capture_output=True, text=True, cwd=repo,
+                               env={**env, "FLEETCTL_DIR": HERE})
+            hook_msg = h.stderr.strip()
+            check("gates: the hook refuses (exit 2)", h.returncode, 2)
+        # the real lane launcher, dry run, with a codex engineer
+        brief = os.path.join(d, "brief.md")
+        open(brief, "w").write("Ticket GT-1.\n")
+        lane = subprocess.run(["node", os.path.join(HERE, "run-lane.mjs"), "codex", "--model", "gpt-x", "--role", "engineer",
+                               "--ticket", "GT-1", "--cwd", repo, "--brief", brief, "--out", os.path.join(d, "lane"),
+                               "--dry-run"], capture_output=True, text=True, env=env)
+        try:
+            lane_gate = json.loads(lane.stdout).get("gate") or {}
+        except ValueError:
+            lane_gate = {"message": "no JSON: " + lane.stderr[-200:]}
+        check("gates: the lane dry run shows the refusal", lane_gate.get("ok"), False)
+        check("gates: lane and cli print the same refusal", lane_gate.get("message"), res["message"])
+        if hook_msg is not None:
+            check("gates: hook and lane print the same refusal", hook_msg, lane_gate.get("message"))
+        # a real lane launch is refused before anything runs, exit 77, status refused
+        real = subprocess.run(["node", os.path.join(HERE, "run-lane.mjs"), "codex", "--model", "gpt-x", "--role", "engineer",
+                               "--ticket", "GT-1", "--cwd", repo, "--brief", brief, "--out", os.path.join(d, "lane2")],
+                              capture_output=True, text=True, env=env)
+        try:
+            rj = json.load(open(os.path.join(d, "lane2", "result.json")))
+        except (OSError, ValueError):
+            rj = {}
+        check("gates: a refused lane exits 77", real.returncode, 77)
+        check("gates: its result says refused, with the same message", (rj.get("status"), rj.get("error")),
+              ("refused", res["message"]))
+        # the switch file lets both through
+        open(os.path.join(d, "pack-gate-off"), "w").close()
+        check("gates: the switch file opens the gate", check_spawn("engineer", "GT-1", repo, log=False)["ok"], True)
+        os.remove(os.path.join(d, "pack-gate-off"))
+        # a log row says which path refused it
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            os.environ["USAGE_PACER_LOG"] = os.path.join(d, "cli-log.jsonl")
+            try:
+                code = main(["check", "--role", "engineer", "--ticket", "GT-1", "--cwd", repo, "--via", "lane"])
+            finally:
+                os.environ.pop("USAGE_PACER_LOG", None)
+        rows = f.read_jsonl(os.path.join(d, "cli-log.jsonl"))
+        check("gates: cli check exits 3 and logs the path", (code, rows[-1].get("via") if rows else None, rows[-1].get("decision") if rows else None),
+              (3, "lane", "plan-first"))
+    finally:
+        f.STATE_HOME = old_home
+        shutil.rmtree(d, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

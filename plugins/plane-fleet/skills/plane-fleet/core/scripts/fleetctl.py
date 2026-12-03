@@ -1390,6 +1390,9 @@ def selftest():
         fleetprecheck.selftest(check)
         import fleetlint
         fleetlint.selftest(check)
+        # 4.0 one spawn gate for the hook and every lane (ATK-67)
+        import fleetgates
+        fleetgates.selftest(check)
         guard = os.path.join(FLEET_ROOT, "..", "..", "hooks", "unattended-guard.py")
         if os.path.exists(guard):
             g = subprocess.run([sys.executable, guard, "--selftest"], capture_output=True, text=True)

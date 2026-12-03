@@ -16,7 +16,8 @@
 //   After a lane: fleet log add --from-result <out>/result.json --outcome O [--kind K] takes
 //   ticket, role, executor, model, durationMs and usage from result.json.
 //
-// Exit codes: 0 completed · 2 usage error (no result.json) · 75 deferred (no budget, or the
+// Exit codes: 0 completed · 2 usage error (no result.json) · 77 refused by a spawn gate
+// (fleetgates.py, the same refusal the Claude hook gives) · 75 deferred (no budget, or the
 // machine's resource gate is closed: see fleetres.py; budget deferrals carry
 // resumeAt) · 124 timeout · 127 executor missing · 130 aborted · otherwise the executor's
 // own non-zero exit (or 1).
@@ -42,6 +43,17 @@ const FLEETCTL = join(FLEET_ROOT, "core/scripts/fleetctl.py");
 function fleetctl(args) {
   const r = spawnSync("python3", [FLEETCTL, ...args], { encoding: "utf8", timeout: 30000 });
   return { code: r.status, out: (r.stdout || "").trim(), err: (r.stderr || "").trim() };
+}
+
+// The ticket gates (Reread, rework cap, rework gates, spec first, plan first, size), decided by the
+// same function the Claude spawn hook calls (fleetgates.py), so a lane is refused exactly when an
+// Agent spawn would be, with the same message. A gate that cannot run lets the lane go, as in the hook.
+const FLEETGATES = join(FLEET_ROOT, "core/scripts/fleetgates.py");
+function spawnGate(action, role, ticket, cwd, dry = false) {
+  const r = spawnSync("python3", [FLEETGATES, action, "--role", role, "--ticket", ticket, "--cwd", cwd, "--via", "lane", "--json",
+                                  ...(dry ? ["--no-log"] : [])],
+                      { encoding: "utf8", timeout: 120000 });
+  try { return JSON.parse((r.stdout || "").trim()); } catch { return { ok: true, error: (r.stderr || "").trim().slice(-300) || "gate did not run" }; }
 }
 
 // ~ and $HOME expand; {fleet_root} is this plugin's skill folder; {state_home} is PLANE_FLEET_HOME.
@@ -406,8 +418,13 @@ async function run(opts) {
     }
   }
 
+  // Before anything starts: the same spawn gate as the Claude hook (dry run shows it, never acts on it).
+  const gate = spawnGate("check", opts.role, opts.ticket, cwd, !!opts["dry-run"]);
   if (opts["dry-run"]) {
     process.stdout.write(JSON.stringify({ bin, argv, cwd, sandbox, timeoutSec, prompt: paths.prompt, registry: source, modelWarning,
+      role: opts.role, roleCard: role.card ? resolve(FLEET_ROOT, expand(role.card)) : null, plane: role.plane || null,
+      startFile: readFileSync(brief, "utf8").trimStart().startsWith("<!-- fleet start file"), brief,
+      gate: { ok: gate.ok !== false, gate: gate.gate || null, message: gate.message || null },
       ...(laneMcp ? { mcpServers: (exe.mcp_servers || []).filter((n) => !laneMcp.missing.includes(n)), mcpMissing: laneMcp.missing } : {}),
       ...(kind === "claude-cli" ? { providerKey: env.ANTHROPIC_AUTH_TOKEN ? "set" : "MISSING" } : {}),
       ...(kind === "antigravity" ? { mcpMissing: agyMcpMissing(exe) } : {}) }, null, 2) + "\n");
@@ -452,6 +469,11 @@ async function run(opts) {
     return result;
   };
 
+  if (gate.ok === false) {
+    finish({ status: "refused", exitCode: 77, signal: null, lastMessage: "", gate: gate.gate, error: gate.message });
+    process.stderr.write(gate.message + "\n");
+    return 77;
+  }
   // Resource gate (fleetres.py): a lane is not launched on a machine that is already short of
   // memory, swap, CPU or disk. Engineers and testers are heavy unless read-only; a heavy lane
   // also needs room for one more. 2026-10-29: four sessions plus an 11 GB watchman took a
@@ -492,6 +514,8 @@ async function run(opts) {
     finish({ status: "unavailable", exitCode: 127, signal: null, lastMessage: "", error: `${bin} not found or --version failed` });
     return 127;
   }
+  // The launch is certain now: use the owner's round allowance if the rework cap needed one (as the hook does).
+  spawnGate("consume", opts.role, opts.ticket, cwd);
   writeFileSync(paths.started, JSON.stringify({ ...base, pid: process.pid }, null, 2) + "\n");
   writeLane({ status: "running" });
   fleetctl(["budget", "lane-start", executor, "--cwd", cwd]);
