@@ -124,7 +124,7 @@ def spawn_gate(role, tool_input):
         import fleetctl  # noqa
         import fleetgates  # noqa
         text = tool_input.get("prompt") if isinstance(tool_input.get("prompt"), str) else json.dumps(tool_input)
-        return fleetgates.check_spawn(role, fleetctl.ticket_in(text), os.getcwd(), via="hook")
+        return fleetgates.check_spawn(role, fleetctl.ticket_in(text), os.getcwd(), via="hook", text=text)
     except Exception:
         return None  # no gate module: never block on it
 

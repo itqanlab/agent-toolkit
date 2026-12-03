@@ -23,6 +23,7 @@ Standard library only.
 import argparse
 import datetime
 import json
+import re
 import os
 import sys
 
@@ -54,10 +55,38 @@ def _safe(fn):
         return None  # an unreadable config, log or git error never blocks a spawn
 
 
-def gate_states(role, ticket, cwd):
+MODE_RE = re.compile(r"(?:^|\s)(?:Mode:|--mode)\s*([a-z-]+)", re.M)
+START_RE = re.compile(r"(/[^\s'\"`]+/start-[a-z]+\.md)")
+
+
+def mode_of(text):
+    """The spawn's mode (spec, verify, ...) from its prompt or brief, or from the start file the
+    prompt names ("Mode: spec" is written by `fleet start --mode spec`). None when unknown."""
+    if not text:
+        return None
+    m = MODE_RE.search(text)
+    if m:
+        return m.group(1)
+    for path in START_RE.findall(text):
+        try:
+            with open(path) as f:
+                m = MODE_RE.search(f.read(4000))
+        except OSError:
+            continue
+        if m:
+            return m.group(1)
+    return None
+
+
+def gate_states(role, ticket, cwd, mode=None):
     """[(gate name, state, message)] for every gate that refuses, in the hook's order. The first
-    one is the refusal. `cap` (the rework cap state) comes back too, for consume()."""
+    one is the refusal. `cap` (the rework cap state) comes back too, for consume().
+
+    A tester in spec mode writes or amends the failing tests (the spec session, a Reread's
+    amend, a spec dispute). It needs the work pack, not a green build: the verify gates (spec
+    green, branch current, size) are for a tester that checks finished work."""
     text = ticket  # every gate reads the ticket as the first id in its text
+    spec_session = role == "tester" and mode == "spec"
     out, cap = [], None
     if role == "engineer":
         import fleetjoint
@@ -73,14 +102,15 @@ def gate_states(role, ticket, cwd):
             out.append(("rework-gate", st, fleetrework.refusal(st)))
     if role in GATED:
         import fleetspec
-        st = _safe(lambda: fleetspec.engineer_gate(cwd, text) if role == "engineer" else fleetspec.tester_gate(cwd, text))
+        st = None if spec_session else _safe(
+            lambda: fleetspec.engineer_gate(cwd, text) if role == "engineer" else fleetspec.tester_gate(cwd, text))
         if st:
             out.append(("spec-first", st, fleetspec.refusal(st, role)))
         import fleetpack
         st = _safe(lambda: fleetpack.spawn_gate(cwd, text, role))
         if st:
             out.append(("plan-first", st, fleetpack.refusal(st, role)))
-    if role == "tester":
+    if role == "tester" and not spec_session:
         import fleetsize
         st = _safe(lambda: fleetsize.gate(cwd, text))
         if st:
@@ -88,7 +118,7 @@ def gate_states(role, ticket, cwd):
     return out, cap
 
 
-def check_spawn(role, ticket, cwd=None, via="cli", log=True):
+def check_spawn(role, ticket, cwd=None, via="cli", log=True, text=None):
     """The one decision both spawn paths use.
 
     role: any fleet role name (engineer, team-engineer, fleet-tester, scan, ...).
@@ -101,7 +131,7 @@ def check_spawn(role, ticket, cwd=None, via="cli", log=True):
     if not ticket or plain not in GATED:
         return res
     try:
-        refusals, cap = gate_states(plain, ticket, cwd)
+        refusals, cap = gate_states(plain, ticket, cwd, mode_of(text))
     except Exception:
         return res
     res["cap"] = cap
@@ -149,6 +179,8 @@ def main(argv=None):
     ap.add_argument("--cwd")
     ap.add_argument("--via", default="cli", choices=["hook", "lane", "cli"])
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--brief", help="the spawn's brief or start file; its Mode line decides spec vs verify")
+    ap.add_argument("--mode", help="spec, verify, ... (overrides the brief's Mode line)")
     ap.add_argument("--no-log", action="store_true", help="check only: do not write the refusal to the pacer log (a dry run)")
     a = ap.parse_args(argv)
     if a.action == "selftest":
@@ -167,7 +199,14 @@ def main(argv=None):
         got = consume(a.role, ticket, a.cwd)
         print(json.dumps({"consumed": got}) if a.json else (f"allowance {got} used" if got else "no allowance used"))
         return 0
-    res = check_spawn(a.role, ticket, a.cwd, via=a.via, log=not a.no_log)
+    text = f"Mode: {a.mode}" if a.mode else None
+    if not text and a.brief:
+        try:
+            with open(a.brief) as f:
+                text = f.read(8000) + "\n" + a.brief
+        except OSError:
+            text = a.brief
+    res = check_spawn(a.role, ticket, a.cwd, via=a.via, log=not a.no_log, text=text)
     out = {k: v for k, v in res.items() if k != "cap"}
     if a.json:
         print(json.dumps(out))
@@ -181,6 +220,9 @@ def main(argv=None):
 # ---------------------------------------------------------------- selftest
 def selftest(check):
     """The same refusal from the hook and from a lane, through both real entry points."""
+    check("gates: mode from a Mode line", mode_of("x\n- Mode: spec\ny"), "spec")
+    check("gates: mode from --mode", mode_of("fleet start T --role tester --mode verify"), "verify")
+    check("gates: card text is not a mode", mode_of("in spec mode, write failing tests"), None)
     import contextlib
     import io
     import shutil
