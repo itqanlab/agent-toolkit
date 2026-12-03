@@ -1365,6 +1365,10 @@ def selftest():
         fleetpm.selftest(check)
         import fleetspec
         fleetspec.selftest(check)
+        import fleetproc                 # ATK-64: hogs, orphans, agent end
+        fleetproc.selftest(check)
+        import fleetstale
+        fleetstale.selftest(check)
         guard = os.path.join(FLEET_ROOT, "..", "..", "hooks", "unattended-guard.py")
         if os.path.exists(guard):
             g = subprocess.run([sys.executable, guard, "--selftest"], capture_output=True, text=True)
