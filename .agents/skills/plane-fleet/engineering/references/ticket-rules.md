@@ -125,6 +125,13 @@ can still find. A heuristic tool always has one more edge case.
 | medium product work | 2, then the PM decides: ship with a follow-up ticket, or keep going | follow-up ticket for what is left |
 | low priority tooling, docs, guards, catalogs, test-only | **1** | the rest becomes a non-blocking note, an "advisory" label on the tool, or one follow-up ticket |
 
+- **With the joint check on (`fleet.joint_check.gates`), the second failed round is a Reread,
+  not an owner question.** The planner rereads the area as a class and updates the work pack, the
+  tester adds the new cases as failing tests, and one round goes ahead. Only after that round
+  fails does it go to the owner (`engineering/references/verdict-tags.md` §5).
+- **A known-big ticket with one outcome gets its size allowance in the work pack**, at planning
+  time (`Allowance:` in "Size and allowance", `core/planner/role.md`). The PM records it with
+  `fleet size allow` at pick, so nobody rules on size mid-run.
 - The PM records that call as a `PM SCOPE DECISION:` comment, so the next tester judges the
   narrower scope.
 - The usage-pacer hook refuses any rework spawn past `fleet.test_rounds_max` failed test rounds

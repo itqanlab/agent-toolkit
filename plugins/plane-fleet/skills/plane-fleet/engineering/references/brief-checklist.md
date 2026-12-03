@@ -6,6 +6,11 @@ spec (`engineering/tester/skills/spec.md`). The engineer brief carries no `CHECK
 spec is the whole definition of done. (2026-12-01, one project: with this list in engineer briefs
 rework stayed at 35-52%; agents read a check as advice, and a red test as done-or-not.)
 
+**When `fleet.plan_first.gates` is on, the planner reads this list first.** Each item that
+applies becomes a class in the work pack's "Case list by class" (`core/planner/role.md`), so the
+spec tester writes it as tests and the reviewer checks it in the joint check. It is never a
+second list in a brief.
+
 Each item below is a kind of defect that sent tickets back to rework more than once. The PM
 copies the items that apply to a ticket into its engineer brief, under `CHECKLIST:`, numbered as
 here. The engineer checks each one before the handoff and names in the handoff which ones it
@@ -89,7 +94,8 @@ back at least twice.)
 
 19. **The ticket PR opens as a draft and stays a draft.** Never mark it ready and never add the
     e2e label to it. CI runs on the group PR, and the full e2e suite on the release PR
-    (`engineering/references/standing-brief.md`).
+    (`engineering/references/standing-brief.md`). With the joint check on, the engineer opens no
+    PR at all: the PM opens the draft after a clean `fleet check merge`.
 20. **One full gate at a time on the machine.** Take the gate lock before you push
     (`engineering/references/standing-brief.md`, "Run each check once per commit"). Never write
     a gate result line into a log by hand.

@@ -174,6 +174,13 @@ edits there even though another open PR also touches them:
 - **A ticket PR stays a draft.** Never `gh pr ready` it, and never add the e2e label
   (`ci.e2e_label`) to it, even when it adds or changes a browser spec. CI runs on the PM's group
   PR into the trunk, and the full e2e suite runs only on the release PR to production.
+- **Joint check (`JOINT CHECK` in your brief): no PR before it.** The order is planner work pack,
+  spec tester, engineer, joint check, PR, group. The engineer pushes the branch and opens no PR.
+  The tester and the reviewer each check that head on their own and record `fleet verdict`; the
+  PM merges the two with `fleet check merge` and opens the draft PR only on PASS
+  (`engineering/references/verdict-tags.md` §5).
+- **Never end without a pushed branch.** Code you wrote is committed and pushed before your
+  report, whatever the ending: done, `CAP` or blocked. Use a commit type the hook takes.
 - **Soft cap.** At `fleet.session_soft_cap` tool calls (default 300), or after 2 self-review
   passes, stop and report where you stand (done, open, findings left) instead of looping. The PM
   decides the next step. (2026-11-20, one project: sessions ran to 829 tool calls.)

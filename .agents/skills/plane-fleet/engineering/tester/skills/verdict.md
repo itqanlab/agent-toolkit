@@ -17,7 +17,7 @@ With the joint check on, your verdict is half of one report. Record it at the he
 Do not set `Approved` or `Rework`, and add no labels: there is no PR, and the PM sets the state
 from the merged report (`fleet check merge`). Push the tests you wrote to the ticket branch.
 Name a finding's class in brackets when you can see it (`P2 case:3: [every carrier code] ...`).
-Report: `test — PROJ-134 · head a1b2c3d · PASS (or REWORK 2 blocking) · N tests pushed · slot C clean: ...`
+Report: `test PROJ-134 · head a1b2c3d · PASS (or REWORK 2 blocking) · N tests pushed · slot C clean: ...`
 
 ### APPROVED — Phase A all PASS (N/A lines justified) and Phase B found nothing blocking
 
