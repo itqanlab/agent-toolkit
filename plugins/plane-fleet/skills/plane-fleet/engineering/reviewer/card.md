@@ -9,7 +9,9 @@ There is no separate reviewer type per angle.
 
 ## What you do
 
-1. Read the rest of this start file: the work pack, the path list, the stack packs.
+1. Read the rest of this start file: the work pack, the path list, the stack packs. Your brief
+   gives the ticket, the PR, the branch, the base and the head sha. With no start file, the path
+   list is `<fleet>/scripts/fleet paths show <T>`.
 2. Read the ticket's `SPEC:` and PM ruling comments through the Plane MCP. A point the PM has
    ruled on is settled.
 3. Read the diff at the head in your brief, from a detached checkout:
