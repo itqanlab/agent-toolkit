@@ -256,9 +256,46 @@ def selftest(check):
         rows = f.read_jsonl(os.path.join(d, "cli-log.jsonl"))
         check("gates: cli check exits 3 and logs the path", (code, rows[-1].get("via") if rows else None, rows[-1].get("decision") if rows else None),
               (3, "lane", "plan-first"))
+        selftest_roles(check, d, repo, env)
     finally:
         f.STATE_HOME = old_home
         shutil.rmtree(d, ignore_errors=True)
+
+
+def selftest_roles(check, d, repo, env):
+    """A --dry-run Codex lane for every 4.0 role: its start file is the brief, the prompt carries
+    the card and how it reaches Plane, the sandbox is the role's, and the gate answer is shown."""
+    import subprocess
+    reg = json.load(open(os.path.join(HERE, "..", "references", "executors.json")))
+    for role in ("planner", "engineer", "tester", "reviewer", "scanner", "board"):
+        ent = reg["roles"][role]
+        start = os.path.join(d, f"start-{role}.md")
+        subprocess.run([sys.executable, os.path.join(HERE, "fleetstart.py"), "start", "GT-2", "--role", ent["start_role"],
+                        "--cwd", repo, "--out", start], capture_output=True, text=True, env=env)
+        lane = subprocess.run(["node", os.path.join(HERE, "run-lane.mjs"), "codex", "--model", "gpt-x", "--role", role,
+                               "--ticket", "GT-2", "--cwd", repo, "--brief", start, "--out", os.path.join(d, f"lane-{role}"),
+                               "--dry-run"], capture_output=True, text=True, env=env)
+        try:
+            dry = json.loads(lane.stdout)
+            prompt = open(dry["prompt"]).read()
+        except (ValueError, KeyError, OSError):
+            dry, prompt = {}, ""
+        card = os.path.realpath(os.path.join(HERE, "..", "..", ent["card"]))
+        check(f"lane {role}: dry run on codex with its start file as the brief",
+              (lane.returncode, dry.get("startFile"), dry.get("sandbox"), "<!-- fleet start file" in prompt),
+              (0, True, ent["sandbox"], True))
+        check(f"lane {role}: the start file holds the card", open(card).read().strip().splitlines()[0] in prompt, True)
+        check(f"lane {role}: the prompt says how it reaches Plane", ("plane MCP" in prompt, dry.get("plane")), (True, ent["plane"]))
+        gate = dry.get("gate") or {}
+        want_gate = role not in GATED  # GT-2 has no work pack: the engineer and the spec tester wait for the planner
+        check(f"lane {role}: the gate check is shown", (gate.get("ok"), bool(gate.get("message"))), (want_gate, not want_gate))
+    rv = open(os.path.join(d, "lane-reviewer", "prompt.md")).read()
+    check("lane reviewer: a read-only lane hands its verdict to the PM", "`fleet verdict`" in rv and "The PM records them" in rv, True)
+    bad = subprocess.run(["node", os.path.join(HERE, "run-lane.mjs"), "antigravity", "--model", "g", "--role", "board",
+                          "--ticket", "GT-2", "--cwd", repo, "--brief", os.path.join(d, "start-board.md"),
+                          "--out", os.path.join(d, "lane-bad"), "--dry-run"], capture_output=True, text=True, env=env)
+    check("lane board: an executor the role does not list is refused", (bad.returncode, "cannot run the board role" in bad.stderr),
+          (2, True))
 
 
 if __name__ == "__main__":
