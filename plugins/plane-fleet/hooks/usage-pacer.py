@@ -53,7 +53,7 @@ FLEET = {"engineering/engineer/role.md": "team-engineer", "engineering/tester/ro
          "core/planner/skills/write-ticket.md": "team-ticket-writer",
          "team-engineer": "team-engineer", "team-tester": "team-tester", "team-ticket-writer": "team-ticket-writer"}
 # Agent types spawned by subagent_type; logged under the role they run so history stays comparable.
-FLEET_AGENTS = {"fleet-engineer": "team-engineer", "fleet-tester": "team-tester",
+FLEET_AGENTS = {"fleet-engineer": "team-engineer", "fleet-tester": "team-tester", "fleet-reviewer": "fleet-reviewer",
                 "fleet-planner": "fleet-planner", "fleet-board": "fleet-board", "fleet-plane": "fleet-board",
                 "fleet-scanner": "fleet-scanner"}
 LANES_DIRS = [d for d in (

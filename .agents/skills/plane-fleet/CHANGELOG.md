@@ -4,6 +4,20 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [3.3.1] - 2026-12-03
+
+### Added
+
+- Agent `fleet-reviewer`: reads one PR's diff at one head against the ticket, spec and path list,
+  and records a tagged `fleet verdict`. Read-only, short tool list. On 2026-12-02 the PM used the
+  general `code-logic-reviewer` instead: it started at 56k tokens against 20k for fleet agents,
+  and 52 of its 53 runs compacted mid-review.
+
+### Changed
+
+- The PM spawns `fleet-reviewer` for the review that runs beside the tester. `fleet cost` counts
+  it as role `review`; the cache keeper holds it like the other fleet agents.
+
 ## [3.3.0] - 2026-12-03
 
 One project, run 11-30 to 12-02: 37 tickets started, 3 merged, $1,374, 54 failed checks. The

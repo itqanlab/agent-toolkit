@@ -7,8 +7,10 @@
 
 **With `fleet.rework.gates` on (`engineering/references/verdict-tags.md`), this replaces the
 review-then-tester order below.** When a PR opens, start the reviewer and the tester on the same
-head at the same time. Both record `fleet verdict <T> --role ... --head <sha>` with tagged
-findings; the reviewer's brief says so and points at that file. When both are in, the rework
+head at the same time. The reviewer is the `fleet-reviewer` agent type, never a general agent:
+it starts at about 20k tokens with a short tool list, where `code-logic-reviewer` started at 56k
+and 52 of its 53 runs compacted (2026-12-02). Brief: fleet folder, ticket, PR, branch, base, head
+sha. Both record `fleet verdict <T> --role ... --head <sha>` with tagged findings. When both are in, the rework
 brief carries both lists in one message, plus every open path-list item. The spawn hook refuses a
 rework engineer while a verdict is missing or nothing blocks, and after `fleet.rework.hard_max`
 failed rounds. A finding the tool marked follow-up is not argued back into the round: it goes on

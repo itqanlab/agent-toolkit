@@ -22,7 +22,7 @@ Agent(description: "engineer PROJ-140", ... "Work PROJ-140. Slot: B. ...")
 
 `<fleet>` is the absolute fleet folder path. Every path in a brief is absolute.
 
-**Always spawn the fleet agent types** (`fleet-engineer`, `fleet-tester`), not
+**Always spawn the fleet agent types** (`fleet-engineer`, `fleet-tester`, `fleet-reviewer`), not
 `general-purpose` (history §spawn-agent-types). If they are not installed ("agent type not
 found"), fall back to `general-purpose` with "Read <fleet>/engineering/engineer/role.md
 and follow it" in the prompt, and say so.

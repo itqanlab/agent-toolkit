@@ -8,7 +8,7 @@ context again at 1.25x the input price. Measured 2026-10-25 on one project: 637 
 in a month, $529 or 12% of agent spend, almost all after a sleep loop, an e2e run or a build
 the agent waited on for 8 to 10 minutes. A check every 4 minutes costs one cache read instead.
 
-Only fleet agents are held: the hook input's agent_type is fleet-engineer, fleet-tester,
+Only fleet agents are held: the hook input's agent_type is fleet-engineer, fleet-tester, fleet-reviewer,
 fleet-planner, fleet-board or fleet-scanner (a plugin install prefixes it, as plane-fleet:engineering:fleet-engineer).
 The main session and every other agent pass untouched.
 
@@ -22,7 +22,7 @@ Refusals go back to the agent as the reason, and to cache-keeper.jsonl in PLANE_
 import json, os, sys, time
 
 STATE_HOME = os.environ.get("PLANE_FLEET_HOME") or os.path.expanduser("~/.config/plane-fleet")
-FLEET_AGENTS = ("fleet-engineer", "fleet-tester", "fleet-planner", "fleet-board", "fleet-scanner", "fleet-plane")
+FLEET_AGENTS = ("fleet-engineer", "fleet-tester", "fleet-reviewer", "fleet-planner", "fleet-board", "fleet-scanner", "fleet-plane")
 LIMIT_MS = 270000
 WHY = ("The prompt cache of this session lives 5 minutes. A call that waits longer makes the next "
        "call write the whole context again (measured: 12% of fleet agent spend).")
