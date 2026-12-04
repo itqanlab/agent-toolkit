@@ -44,8 +44,12 @@ Go through the ticket line by line, and add the cases each kind of ticket needs:
 | An outside service | Fixtures copied from the service's documented payloads, not built from our own code. One case per documented code or shape, plus "an unknown code". |
 | A changed permission, field or helper | Every existing spec that asserts the old behaviour (grep for it). List them: they must pass after the build too. |
 
-A ticket that needs more than about 25 cases is too wide. Say `too wide` in the report and stop;
-the PM sends it to the planner.
+Over about 25 cases, don't stop: write them in passes of about 25 on the same branch, the
+highest-risk class first (money and permissions, then states, then the rest). Push and record
+`fleet spec mark` (then `fleet spec amend`) after each pass, and say `pass 1 of 2` in the report.
+The engineer may start on pass 1 while you write pass 2. Only a ticket over about 60 cases is
+too wide: say `too wide` and stop, and the PM sends it to the planner. (2026-12-04: six tickets
+between 29 and 64 cases were refused at 25, and each refusal cost a lane and a PM ruling.)
 
 ### 2. Write the tests
 
