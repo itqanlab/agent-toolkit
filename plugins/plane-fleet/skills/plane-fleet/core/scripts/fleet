@@ -62,6 +62,7 @@
 #                                       exit 3 with the refusal. A lane refused by it exits 77, status refused.
 #   fleet antigravity-setup             register Plane and the read-only rules with agy, once
 #   fleet mcp-exec <name>               start an MCP server from ~/.claude.json (agy runs this)
+#   fleet plane <tool> '<json>'          call a plane MCP tool from the shell (codex lanes)
 # Start packs (fleetstart.py):
 #   fleet start <TICKET> --role engineer|tester|reviewer|planner [--cwd DIR] [--out FILE] [--slot S]
 #               [--pr N --branch B --head SHA] [--paths a,b] [--extra FILE]
@@ -100,6 +101,7 @@ case "${1:-}" in
   size) shift; exec python3 "$here/fleetsize.py" "$@" ;;
   pm) shift; exec python3 "$here/fleetpm.py" "$@" ;;
   spec) shift; exec python3 "$here/fleetspec.py" "$@" ;;
+  plane) shift; exec python3 "$here/fleetplane.py" "$@" ;;
   paths|verdict|rework) exec python3 "$here/fleetrework.py" "$@" ;;
   # 4.0 plan first and joint check (ATK-61, ATK-62)
   pack) shift; exec python3 "$here/fleetpack.py" "$@" ;;

@@ -4,6 +4,22 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.1.3] - 2026-12-04
+
+### Added
+
+- `fleet plane <tool> '<json>'` calls the plane MCP server's tools from a shell (`fleet plane tools`
+  lists them). It starts the same server, from the "plane" entry in `~/.claude.json`, over stdio.
+  Same tools and arguments as the MCP.
+
+### Fixed
+
+- Codex lanes reach Plane again. Codex's model catalog moved every model to tool_mode
+  `code_mode_only`, and lanes stopped seeing any MCP server from the user's config (they stopped
+  with "plane MCP unavailable"). A Codex lane that writes or reads Plane is now told to use
+  `fleet plane` when no plane tool is in its list. A read-only Codex lane has no network in its
+  sandbox, so it puts its Plane comment in its report under `PLANE COMMENT:` and the PM posts it.
+
 ## [4.1.2] - 2026-12-04
 
 ### Fixed
