@@ -641,6 +641,21 @@ def existing_dbs(s, names):
     return {l.strip() for l in out.splitlines() if l.strip()}, None
 
 
+def worker_dbs(s, names):
+    """(sorted worker copies of the slot's databases, error or None): <name>_w<n> and
+    <name>_e2e_w<n>, the per-worker copies a test run's global setup clones. A run that dies, or
+    a teardown that drops only the named databases, leaves them, and the next lane on the slot
+    finds them. (2026-12-04: every slot of one project held a _test_w1, verify said clean, and a
+    tester stopped on it.)"""
+    if not names:
+        return [], None
+    pat = "^(" + "|".join(re.escape(n) for n in names) + ")(_e2e)?_w[0-9]+$"
+    ok, out, err = slot_sql(s, f"select datname from pg_database where datname ~ {lit(pat)} order by datname")
+    if not ok:
+        return None, err
+    return [l.strip() for l in out.splitlines() if l.strip()], None
+
+
 def slot_verify(s, slot):
     """What is left of the slot: {"ports", "dbs", "scratch", "worktrees", "unchecked", "checked"}."""
     row = slot_row(s, slot)
@@ -661,6 +676,12 @@ def slot_verify(s, slot):
         else:
             res["dbs"] = [n for n in names if n in have]
             res["checked"].append("db " + ",".join(names))
+        workers, err = worker_dbs(s, names) if have is not None else ([], None)
+        if workers is None:
+            res["unchecked"].append(f"worker copies of {', '.join(names)} ({err})")
+        else:
+            res["dbs"] += [w for w in workers if w not in res["dbs"]]
+            res["checked"].append("worker copies _w<n>")
     res["scratch"] = slot_scratch(s, slot, row)
     res["checked"].append("scratch " + (row["scratch"].replace("<slot>", slot) if isinstance(row.get("scratch"), str)
                                         else s["scratch_prefix"] + slot))
@@ -822,6 +843,10 @@ class FakePG:
         if m:
             want = re.findall(r"'(\w+)'", m.group(1))
             return subprocess.CompletedProcess(argv, 0, "".join(f"{n}\n" for n in want if n in self.dbs), "")
+        m = re.match(r"select datname from pg_database where datname ~ '(.*)' order by datname$", sql)
+        if m:
+            rx = re.compile(m.group(1))
+            return subprocess.CompletedProcess(argv, 0, "".join(f"{n}\n" for n in sorted(self.dbs) if rx.match(n)), "")
         m = re.match(r"select count\(\*\) from pg_stat_activity where datname = '(\w+)'$", sql)
         if m:
             return subprocess.CompletedProcess(argv, 0, f"{self.conns.get(m.group(1), 0)}\n", "")
@@ -1040,6 +1065,14 @@ def slot_selftest(check, d, repo):
     check("slot: no FORCE on a drop", any("FORCE" in x for x in pg.log), False)
     s["listeners"] = None
     check("slot: clean after release", slot_verify(s, "A")["clean"], True)
+    pg.dbs.update({"app_slot_a_test_w1": {}, "app_slot_a_e2e_w2": {}, "app_slot_ab_test_w1": {}})
+    res = slot_verify(s, "A")
+    check("slot: worker copies of the slot's databases are leftovers, another slot's are not",
+          (res["clean"], res["dbs"]), (False, ["app_slot_a_e2e_w2", "app_slot_a_test_w1"]))
+    res, why, done = slot_release(s, "A")
+    check("slot: release drops the worker copies", ("app_slot_a_test_w1" in pg.dbs, "app_slot_ab_test_w1" in pg.dbs), (False, True))
+    pg.dbs.pop("app_slot_ab_test_w1")
+    s["listeners"] = None
     wt = os.path.join(repo, "wt", "x-slot-B")
     os.makedirs(wt)
     res = slot_verify(s, "B")

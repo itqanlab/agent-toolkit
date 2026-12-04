@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.1.2] - 2026-12-04
+
+### Fixed
+
+- `fleet slot verify-clean` and `fleet slot release` now find the per-worker copies of a slot's
+  databases (`<db>_w<n>`, `<db>_e2e_w<n>`) that a test run's global setup clones. Before, verify
+  said clean while every slot of one project still held a `_test_w1`, and a spec tester stopped on
+  it. Release drops them under the same rule as the rest: no live connection, no forced drop.
+
 ## [4.1.1] - 2026-12-04
 
 ### Fixed
