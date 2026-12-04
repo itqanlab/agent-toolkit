@@ -130,6 +130,13 @@ def check_spawn(role, ticket, cwd=None, via="cli", log=True, text=None):
     res = {"ok": True, "role": plain, "ticket": ticket, "gate": None, "message": None, "cap": None, "via": via}
     if not ticket or plain not in GATED:
         return res
+    # A group fix works on the group branch (a merge, a conflict, a migration order, a spec that
+    # breaks only in the merge), not on one ticket's code. The ticket gates (rework rounds, spec
+    # first, size) judge one ticket's branch, so they don't apply; the machine gate still does.
+    # (2026-12-04: a group needed a merge and a migration rename, and every ticket gate refused it.)
+    if plain == "engineer" and mode_of(text) == "group":
+        res["gate"] = None
+        return res
     try:
         refusals, cap = gate_states(plain, ticket, cwd, mode_of(text))
     except Exception:
@@ -221,6 +228,8 @@ def main(argv=None):
 def selftest(check):
     """The same refusal from the hook and from a lane, through both real entry points."""
     check("gates: mode from a Mode line", mode_of("x\n- Mode: spec\ny"), "spec")
+    check("gates: a group-fix engineer passes the ticket gates",
+          check_spawn("engineer", "ZZ-1", text="- Mode: group\n", log=False)["ok"], True)
     check("gates: mode from --mode", mode_of("fleet start T --role tester --mode verify"), "verify")
     check("gates: card text is not a mode", mode_of("in spec mode, write failing tests"), None)
     import contextlib

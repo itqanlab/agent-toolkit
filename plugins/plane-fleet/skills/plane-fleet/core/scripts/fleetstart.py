@@ -421,7 +421,7 @@ def run_start(argv):
     ap.add_argument("--branch")
     ap.add_argument("--base", help="the PR's base branch (default git.trunk)")
     ap.add_argument("--head", help="the commit a reviewer or tester checks")
-    ap.add_argument("--mode", choices=["spec", "verify", "case-list", "build", "rework", "retest", "pack"])
+    ap.add_argument("--mode", choices=["spec", "verify", "case-list", "build", "rework", "retest", "pack", "group"])
     ap.add_argument("--paths", help="comma separated paths the ticket owns, on top of the path list and the work pack")
     ap.add_argument("--extra", help="a file with the PM's ticket-specific lines (checklist, shared registries, stacked on, review prompt)")
     ap.add_argument("--ticket-file", help="the ticket body, saved, used when there is no work pack")
