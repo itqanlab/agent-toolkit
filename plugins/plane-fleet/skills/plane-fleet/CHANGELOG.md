@@ -4,6 +4,18 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.3] - 2026-12-04
+
+### Fixed
+
+- A lane no longer puts its executor on a 30-minute hold when the agent only read the words
+  "rate limit" or "429". run-lane scanned every event line that had an `error` key, tool output
+  included, and agents read the Plane MCP notes that mention both. Now it reads only the error
+  events' messages, and stderr without log timestamps or MCP transport lines. A real 429 or
+  usage-limit message still holds the executor. Found live: Codex at 2% of its week sat on hold.
+- The spec session says where red tests go: in a suite the push hook does not run, usually the
+  end-to-end suites. A spec of 30 red unit tests was refused at push, and hooks are never skipped.
+
 ## [4.0.2] - 2026-12-04
 
 ### Fixed

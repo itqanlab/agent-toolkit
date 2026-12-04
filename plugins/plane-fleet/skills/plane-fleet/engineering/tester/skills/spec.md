@@ -56,6 +56,13 @@ the PM sends it to the planner.
 - Each test names its case number in its title: `case 7: a refund racing a courier return books once`.
 - Run them. Every new test must **fail now, for the right reason**: the missing behaviour, not a
   typo, a missing import or a broken fixture. A test that passes before the build tests nothing.
+- Put them where the repo's push hook does not run them. Most pre-push hooks run the unit tests
+  of the changed projects and not the end-to-end suites, so a red unit test can't be pushed
+  (2026-12-04: a spec of 30 red unit tests was refused at push). Read the hook (`.husky/pre-push`
+  or the script it calls) first. Write the cases as server or client end-to-end tests, or in
+  another suite the hook skips. Never mark a test skipped or expected-to-fail to get it past
+  the hook, and never `--no-verify`: the engineer may not touch spec files, so a marker would
+  stay. If no suite the hook skips can hold a case, write it as a `question:` line and the PM rules.
 - Cases a test cannot hold (how a layout looks, a printer) go in a short visual list in the
   `SPEC:` comment, with exactly what to look at. Keep it short: most cases are tests.
 
