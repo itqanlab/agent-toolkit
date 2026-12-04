@@ -4,6 +4,16 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.10] - 2026-12-04
+
+### Fixed
+
+- A heavy lane starts on a clean slot. run-lane reads the slot from the start file, runs
+  `fleet slot verify-clean`, and on a dirty slot runs `fleet slot release`, which refuses while a
+  live process holds the slot. If the slot still isn't clean, the lane is deferred and does not
+  start. Twice a tester stopped at once on the last lane's database, because the PM had skipped
+  the release.
+
 ## [4.0.9] - 2026-12-04
 
 ### Fixed
