@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.26] - 2026-12-04
+
+### Fixed
+
+- A tester stops for a ticket change only when the description or an owner decision changed after
+  the build, not for a later `updated_at` alone. A state move or a PM comment also moves it, and a
+  tester stopped because the PM had moved the ticket to Testing.
+
 ## [4.0.25] - 2026-12-04
 
 ### Added
