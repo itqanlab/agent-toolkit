@@ -174,6 +174,9 @@ merged once its commits reach the trunk through the group. To make sure the suit
 - a red group PR you fix in place instead: split the failures by effort. The easy ones (a
   snapshot, a test's own race) are pushed first, in one lane. Each hard investigation gets its
   own lane, so it never holds up the easy fixes. Check on every group-fix lane at 30 minutes.
+  Start a group-fix engineer with `fleet start <a ticket in the group> --role engineer --mode group
+  --branch <group branch>`. Mode group skips the ticket gates (rework rounds, spec first, size): the
+  lane works on the group branch, not on one ticket's code. The machine gate still applies.
   While one runs, allow at most one other heavy session on the machine. (2026-10-27: a group
   of 8 took about 4.5 hours, and the work itself took about 1.5. A 20-minute fix waited
   behind a 3-hour investigation in the same lane, on a machine at a load of 36 to 61, and the

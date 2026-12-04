@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.25] - 2026-12-04
+
+### Added
+
+- A group-fix mode: `fleet start <T> --role engineer --mode group --branch <group branch>`. The
+  lane fixes the group branch (a merge, a conflict, a migration order) and skips the ticket gates,
+  which judge one ticket's branch. The machine gate still applies. A group needed a merge and a
+  migration rename, and every ticket gate refused the lane.
+
 ## [4.0.24] - 2026-12-04
 
 ### Changed
