@@ -493,6 +493,27 @@ async function run(opts) {
   // memory, swap, CPU or disk. Engineers and testers are heavy unless read-only; a heavy lane
   // also needs room for one more. 2026-10-29: four sessions plus an 11 GB watchman took a
   // 32 GB Mac to 900 MB of swap left; the old gate was prose the PM skipped.
+  // The slot named in the brief must be clean before a heavy lane uses it. The PM is meant to run
+  // verify-clean and release after each lane (spawn-tester.md); twice on 2026-12-04 it did not,
+  // and a tester stopped at once on the last lane's database. release refuses while a live
+  // process holds the slot's ports, so a slot in use is never touched.
+  {
+    const slot = (readFileSync(brief, "utf8").match(/^\s*-?\s*Slot:\s*([A-Za-z0-9]+)\s*$/m) || [])[1];
+    if (slot && ["engineer", "tester"].includes(opts.role) && opts.sandbox !== "read-only") {
+      const fleetBin = join(dirname(FLEETCTL), "fleet");
+      const v = spawnSync(fleetBin, ["slot", "verify-clean", slot, "--cwd", cwd], { encoding: "utf8", timeout: 60000 });
+      if (v.status !== 0) {
+        const r = spawnSync(fleetBin, ["slot", "release", slot, "--cwd", cwd], { encoding: "utf8", timeout: 120000 });
+        if (r.status !== 0) {
+          finish({ status: "deferred", exitCode: 75, signal: null, lastMessage: "", resumeAt: null,
+                   error: `NOT STARTED: slot ${slot} is not clean and could not be released (in use?). ` +
+                          `${((r.stdout || "") + (r.stderr || "")).trim().split("\n").slice(-3).join(" · ")}` });
+          return 75;
+        }
+        process.stderr.write(`slot ${slot} released before the lane: ${(r.stdout || "").trim().split("\n").slice(-1)[0]}\n`);
+      }
+    }
+  }
   if (!opts["ignore-resources"]) {
     const heavy = ["engineer", "tester"].includes(opts.role) && opts.sandbox !== "read-only";
     const r = spawnSync("python3", [join(dirname(FLEETCTL), "fleetres.py"), "--gate", heavy ? "heavy" : "light", "--json", "--cwd", cwd],
