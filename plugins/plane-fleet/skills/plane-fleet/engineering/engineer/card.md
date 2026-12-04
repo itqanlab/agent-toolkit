@@ -50,8 +50,10 @@ is `engineering/engineer/role.md`; open it only when this card does not answer a
 
 Comment what is blocked and who owns it, move the ticket to `Todo`, report
 `PROJ-134 BLOCKED → Todo · waiting on <what>`. A spec test that contradicts the ticket is a
-`SPEC DISPUTE:` comment plus `needs PM scope call`, never an edit. More than 20 code files or
-2000 code lines (tests apart, `fleet size`): stop and report with numbers before writing code.
+`SPEC DISPUTE:` comment plus `needs PM scope call`, never an edit. The size ceiling is the
+allowance your work pack or start file names (`Size allowance:` or `Estimate`/`Allowance` in the
+pack), else 20 code files or 2000 code lines (tests apart, `fleet size`). Over it: stop and report
+with numbers before writing code. Never stop on the generic 20 when an allowance names more.
 Against the work pack's or the PM's allowance, up to 2 files or 10% of lines over is not a stop:
 finish, and name it in the handoff (`OVER ALLOWANCE: n files / n lines`), and the PM records it.
 More than that over: stop and report with numbers.
