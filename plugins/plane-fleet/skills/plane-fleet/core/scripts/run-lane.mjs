@@ -610,8 +610,27 @@ async function run(opts) {
   let rateLimited = false;
   try {
     const tail = (p) => { const t = readFileSync(p, "utf8"); return t.slice(-200000); };
-    const errText = existsSync(paths.stderr) ? tail(paths.stderr) : "";
-    const evText = existsSync(paths.events) ? tail(paths.events).split("\n").filter((l) => /"type":"(error|turn\.failed|session\.error)"|"error"|"is_error":true|"status":"ERROR"/.test(l)).join("\n") : "";
+    // stderr: drop the log timestamps ("00:40:33.429138Z" is not a 429) and MCP transport
+    // lines (a tool server dying is not the model's quota).
+    const errText = existsSync(paths.stderr)
+      ? tail(paths.stderr).split("\n")
+          .filter((l) => !/rmcp::|mcp_server|transport/i.test(l))
+          .map((l) => l.replace(/^\S*\d{2}:\d{2}:\d{2}(\.\d+)?Z?\s*/, ""))
+          .join("\n")
+      : "";
+    // events: only the error events themselves, and only their message, never a tool's
+    // output (an agent reading docs that mention "rate limit" or "429" is not limited).
+    const errMsg = (e) => {
+      const parts = [e?.message, e?.error?.message, typeof e?.error === "string" ? e.error : null,
+        e?.is_error === true && typeof e?.result === "string" ? e.result : null];
+      return parts.filter((p) => typeof p === "string").join(" ");
+    };
+    const evText = existsSync(paths.events) ? tail(paths.events).split("\n").map((l) => {
+      let e; try { e = JSON.parse(l); } catch { return ""; }
+      const t = e?.type || e?.msg?.type || "";
+      const isErr = /^(error|turn\.failed|session\.error|stream_error)$/.test(t) || e?.is_error === true || e?.status === "ERROR";
+      return isErr ? errMsg(e) + " " + errMsg(e?.msg) : "";
+    }).filter(Boolean).join("\n") : "";
     rateLimited = RATE_RE.test(errText) || RATE_RE.test(evText);
   } catch {}
   if (rateLimited) fleetctl(["budget", "backoff", executor, "--reason", "rate limited in lane", "--cwd", cwd]);
