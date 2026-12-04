@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.15] - 2026-12-04
+
+### Fixed
+
+- A lane that stops because its model was at capacity keeps its message. A generic field later in
+  the result overwrote it, so the PM saw "deferred" with no reason. The message now also says the
+  run may have left uncommitted work in its worktree: the capacity error can come mid-run.
+
 ## [4.0.14] - 2026-12-04
 
 ### Fixed
