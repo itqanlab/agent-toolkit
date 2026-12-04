@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.20] - 2026-12-04
+
+### Changed
+
+- A spec over about 25 cases is written in passes of about 25 on one branch, highest risk first,
+  and the engineer may start on pass 1. Only over about 60 cases is a ticket too wide for the
+  planner. Six tickets between 29 and 64 cases were refused at 25 on one night.
+
 ## [4.0.19] - 2026-12-04
 
 ### Fixed
