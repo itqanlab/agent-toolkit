@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.13] - 2026-12-04
+
+### Fixed
+
+- `fleet resources --wait` exits 0 when the machine is ok or tight. Both admit work, but "tight"
+  returned 1, and the standing brief tells agents to retry a nonzero exit three times and then
+  stop. Two testers stopped with 0 cases run on a machine that had room.
+
 ## [4.0.12] - 2026-12-04
 
 ### Added
