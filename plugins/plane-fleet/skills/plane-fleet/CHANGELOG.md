@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.6] - 2026-12-04
+
+### Fixed
+
+- A deferred lane says so in plain words: "NOT STARTED", which gate held it, and what to do
+  (queue it, or pick another executor). The summary line prints the reason. Before, the
+  reason was the machine summary alone, and a PM read its "disk 59 GB free" as a disk failure.
+
 ## [4.0.5] - 2026-12-04
 
 ### Fixed

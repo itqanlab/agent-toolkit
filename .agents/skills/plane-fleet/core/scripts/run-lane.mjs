@@ -475,7 +475,8 @@ async function run(opts) {
       verdictNote = `verdict: ${((v.stdout || "") + (v.stderr || "")).trim().split("\n").slice(-2).join(" · ") || `exit ${v.status}`}\n`;
     }
     const summary = `lane ${result.status} · ${executor}/${model} · ${opts.role} ${opts.ticket} · exit ${result.exitCode} · ${Math.round(result.durationMs / 1000)}s · ${paths.result}`;
-    process.stdout.write(summary + "\n" + verdictNote + (result.lastMessage ? `--- last message ---\n${result.lastMessage}\n` : ""));
+    const why = result.status === "deferred" && result.error ? result.error + "\n" : "";
+    process.stdout.write(summary + "\n" + why + verdictNote + (result.lastMessage ? `--- last message ---\n${result.lastMessage}\n` : ""));
     return result;
   };
 
@@ -495,7 +496,8 @@ async function run(opts) {
     let gate = null; try { gate = JSON.parse((r.stdout || "").trim()); } catch {}
     if (gate && !gate.admit) {
       finish({ status: "deferred", exitCode: 75, signal: null, lastMessage: "", resources: gate, resumeAt: null,
-               error: `resources ${gate.level}: ${gate.summary}` });
+               error: `NOT STARTED: the machine gate admits no ${heavy ? "heavy" : "light"} lane now (room for ${gate.room_heavy ?? "?"} heavy). ` +
+                      `Queue it (\`fleet queue add\`) and send it when \`fleet queue next\` prints it. Machine: ${gate.summary}` });
       return 75;
     }
   }
@@ -507,7 +509,7 @@ async function run(opts) {
     if (check && check.state !== "ok") {
       finish({ status: "deferred", exitCode: 75, signal: null, lastMessage: "", budget: check,
                resumeAt: check.resume_at ? new Date(check.resume_at * 1000).toISOString() : null,
-               error: `budget ${check.state} for ${executor}${check.note ? ": " + check.note : ""}` });
+               error: `NOT STARTED: ${executor} is on budget ${check.state}${check.note ? " (" + check.note + ")" : ""}. Pick another executor or wait for resumeAt.` });
       return 75;
     }
   }
