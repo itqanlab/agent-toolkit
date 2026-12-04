@@ -607,7 +607,9 @@ def main(argv):
         print(f"machine: {summary_line(s, j)}" + ("" if j["code"] <= 1 else " · still closed, wait again or report"))
         if j["code"] > 1:
             print("\n".join(why()))
-        return j["code"]
+        # ok and tight both admit: exit 0 for either, the level code only when it stays closed.
+        # It returned 1 for "tight", and testers read any non-zero exit as a refusal and stopped.
+        return 0 if j["code"] <= 1 else j["code"]
     s = attach_tool_caches(probe(paths, top_n=a.top), cfg); j = judge(s, cfg, wdirs)
     if a.gate:
         ok = admit(j, a.gate == "heavy")
