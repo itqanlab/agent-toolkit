@@ -372,6 +372,20 @@ async function run(opts) {
   // the running count when it asks (2026-12-04: a tester's own `fleet resources --wait` counted
   // itself, said room 0 and stopped).
   env.FLEET_LANE = `${o.ticket}:${o.role}`;
+  // The lane starts with the slot's database in DATABASE_URL, so a command run without exporting it
+  // hits the slot, not the repo default (2026-12-04: a rerun used the default URL and its teardown
+  // tried to delete branches in the owner's shared local database; a foreign key stopped it).
+  try {
+    const slot = (readFileSync(o.brief, "utf8").match(/^\s*-?\s*Slot:\s*([A-Za-z0-9]+)\s*$/m) || [])[1];
+    if (slot) {
+      const get = (k) => { const r = fleetctl(["config", "--get", k, "--cwd", o.cwd]); try { return JSON.parse(r.out); } catch { return null; } };
+      const s = get(`fleet.slots.${slot}`); const tpl = get("fleet.slot_db_template.url_template");
+      if (s && s.db && typeof tpl === "string" && tpl.includes("<db>")) {
+        env.DATABASE_URL = tpl.replace("<db>", s.db);
+        env.FLEET_SLOT = slot; env.FLEET_SLOT_DB = s.db;
+      }
+    }
+  } catch {}
   // Credentials the executor's own config references as env vars ({env:NAME}): taken from the
   // environment, else from the file the registry names. Values never reach argv, logs or stdout.
   if (exe.env_file && Array.isArray(exe.env_names)) {
