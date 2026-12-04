@@ -368,6 +368,10 @@ async function run(opts) {
     ? JSON.stringify({ event: "user", message: { content: readFileSync(paths.prompt, "utf8") } }) + "\n"
     : readFileSync(paths.prompt, "utf8");
   const env = { ...process.env };
+  // The agent inside this lane is already admitted: the machine gate leaves its own spawn out of
+  // the running count when it asks (2026-12-04: a tester's own `fleet resources --wait` counted
+  // itself, said room 0 and stopped).
+  env.FLEET_LANE = `${o.ticket}:${o.role}`;
   // Credentials the executor's own config references as env vars ({env:NAME}): taken from the
   // environment, else from the file the registry names. Values never reach argv, logs or stdout.
   if (exe.env_file && Array.isArray(exe.env_names)) {

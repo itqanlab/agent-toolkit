@@ -451,8 +451,13 @@ def open_spawns(rows, now=None, project=None, window_s=OPEN_SPAWN_S, lane_alive=
         return None
     results = [(ts(r), r) for r in rows if r.get("outcome") and r.get("outcome") != "spawn"]
     n = 0
+    me = os.environ.get("FLEET_LANE", "")
+    mine_skipped = False
     for t, r in spawns:
         if r.get("role") not in HEAVY_ROLES:
+            continue
+        if not mine_skipped and me and f"{r.get('ticket')}:{r.get('role')}" == me:
+            mine_skipped = True  # the caller is this spawn's own lane: it is admitted already
             continue
         if r.get("agent_id"):
             done = any(x.get("agent_id") == r["agent_id"] and (u or 0) >= t for u, x in results)
@@ -708,6 +713,10 @@ def selftest(check=None):
     lane_log = [{"ts": at(10), "outcome": "spawn", "role": "engineer", "ticket": "P-1", "executor": "codex"},
                 {"ts": at(10), "outcome": "spawn", "role": "tester", "ticket": "P-2", "executor": "codex"},
                 {"ts": at(10), "outcome": "spawn", "role": "tester", "ticket": "P-3"}]
+    os.environ["FLEET_LANE"] = "P-2:tester"
+    check("res: a lane asking from inside leaves itself out",
+          open_spawns(lane_log, now, lane_alive=lambda t, ro: True), 2)
+    os.environ.pop("FLEET_LANE", None)
     check("res: an ended lane with no result row is not running",
           open_spawns(lane_log, now, lane_alive=lambda t, ro: t == "P-2"), 2)
     s = probe([os.getcwd()], top_n=3)

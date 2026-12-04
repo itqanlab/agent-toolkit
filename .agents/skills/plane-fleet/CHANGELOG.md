@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.9] - 2026-12-04
+
+### Fixed
+
+- An agent inside a lane that asks the machine gate (`fleet resources --wait`) is no longer
+  counted against itself. run-lane sets `FLEET_LANE` to its ticket and role, and the gate leaves
+  that one spawn out. A tester saw "room for 0", counting its own lane, and stopped.
+
 ## [4.0.8] - 2026-12-04
 
 ### Fixed
