@@ -57,6 +57,13 @@ the PM sends it to the planner.
   `retest`). Before you write a case, check that no existing test already asserts it; list any
   existing test that does in the `SPEC:` comment instead of writing it again. One file per ticket
   is how the suites grew to over 600 files.
+- Assert the status and error code the repo already returns for that situation. Read the shared
+  error constants and the existing specs for the same case (grep the code name) before you write an
+  expected code. A missing record answers whatever "not found" code that resource already uses, and a
+  request rejected at authentication stays at authentication. A case that needs a new code or a new
+  status is a `question:` line, never an assertion: the engineer may not change a spec, and a shipped
+  code does not change without the owner (2026-12-04: six cases asserted codes the API never used,
+  and the build stopped on a spec dispute).
 - Use the selectors and test ids the ticket names. A screen that does not exist yet still gets
   its spec, written against those ids.
 - Each test names its case number in its title: `case 7: a refund racing a courier return books once`.

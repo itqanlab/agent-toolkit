@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.16] - 2026-12-04
+
+### Changed
+
+- A spec asserts the status and error code the repo already returns for the situation, found in the
+  shared error constants and the existing specs. A new code or status is a question, not an
+  assertion. Six amended cases asserted codes the API never used, and the engineer stopped on a
+  spec dispute.
+
 ## [4.0.15] - 2026-12-04
 
 ### Fixed
