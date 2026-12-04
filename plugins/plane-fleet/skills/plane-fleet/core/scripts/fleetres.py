@@ -45,6 +45,7 @@ Limits come from fleet.resources in the merged project config; every key is opti
                                         Playwright (measured 2.5 to 5 GB on 2026-10-29)
    "reserve_gb": null,                  kept back for the owner; default max(4, 15% of RAM)
    "max_heavy": 4,                      never more heavy sessions than this
+   "cores_per_heavy": 3,                CPU cap: at most cores / this heavy sessions
    "hog_gb": null}                      a process this big is named; default max(1.5, 5% RAM)
 
 Tool caches (optional): fleet.tool_caches names where Jest and temp files land and how big the
@@ -67,7 +68,7 @@ import glob, json, os, platform, re, shutil, subprocess, sys, tempfile, time
 LEVELS = ["ok", "tight", "closed", "critical"]
 DEFAULTS = {"mem_avail_pct": [25, 15, 8], "swap_of_ram_pct": [25, 40, 60], "commit_pct": [80, 88, 95],
             "load_per_core": [1.5, 2.0, 4.0], "cpu_busy_pct": [85, 92, 98], "disk_free_gb": [15, 6, 2],
-            "per_heavy_gb": 3, "reserve_gb": None, "max_heavy": 4, "hog_gb": None,
+            "per_heavy_gb": 3, "reserve_gb": None, "max_heavy": 4, "cores_per_heavy": 3, "hog_gb": None,
             "swapout_mb_s": [5, 25, 100]}
 GB = 1024 ** 3
 
@@ -384,7 +385,9 @@ def judge(s, cfg=None, worktree_dirs=()):
     reserve = L["reserve_gb"] if L["reserve_gb"] is not None else max(4, 0.15 * ram / GB)
     avail_gb = (s["mem_avail"] / GB) if s.get("mem_avail") is not None else 0
     room = int(max(0, avail_gb - reserve) // max(0.5, L["per_heavy_gb"]))
-    room = min(room, L["max_heavy"], max(1, s["cores"] // 3))
+    # A heavy lane spends most of its time reading and editing; its test runs take turns through the
+    # repo's heavy lock. cores_per_heavy sets the CPU cap (default 3) for a project whose lock does that.
+    room = min(room, L["max_heavy"], max(1, s["cores"] // max(1, int(L.get("cores_per_heavy") or 3))))
     running = (cfg or {}).get("_running_heavy")
     if isinstance(running, int):
         room = min(room, max(0, L["max_heavy"] - running))

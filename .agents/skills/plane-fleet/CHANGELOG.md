@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.18] - 2026-12-04
+
+### Added
+
+- `fleet.resources.cores_per_heavy` (default 3) sets the CPU cap on heavy sessions: at most
+  cores / this. The cap was fixed at cores / 3. On a 12-core machine whose repo lock serializes the
+  test runs, that held the fleet at 4 lanes with the load at 3 of 12 and memory 77% free.
+  Memory, `max_heavy` and the level checks still apply.
+
 ## [4.0.17] - 2026-12-04
 
 ### Fixed
