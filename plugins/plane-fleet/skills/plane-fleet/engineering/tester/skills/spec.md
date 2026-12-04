@@ -79,7 +79,12 @@ between 29 and 64 cases were refused at 25, and each refusal cost a lane and a P
   or the script it calls) first. Write the cases as server or client end-to-end tests, or in
   another suite the hook skips. Never mark a test skipped or expected-to-fail to get it past
   the hook, and never `--no-verify`: the engineer may not touch spec files, so a marker would
-  stay. If no suite the hook skips can hold a case, write it as a `question:` line and the PM rules.
+  stay. If no suite the hook skips can hold a case (a small client or helper change that only unit
+  tests reach), don't stop: write the case table in the `SPEC:` comment (case, input, expected, and
+  the test file and test name the engineer creates), record `fleet spec mark` with `--files` naming
+  those planned files, and say `unit-only: N cases` in the report. The engineer writes them during
+  the build with exactly those assertions, and the joint-check tester confirms each one exists and
+  passes. (2026-12-04: two specs stopped on this and each needed a PM ruling.)
 - Cases a test cannot hold (how a layout looks, a printer) go in a short visual list in the
   `SPEC:` comment, with exactly what to look at. Keep it short: most cases are tests.
 
