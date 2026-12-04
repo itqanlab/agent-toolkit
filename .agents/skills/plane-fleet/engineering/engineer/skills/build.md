@@ -63,6 +63,9 @@ The tester wrote the ticket as failing tests before you started (`SPEC:` comment
   git push
   ```
   A commit after that needs a new run and a new record.
+- The last run is the `SPEC:` comment's full run command, word for word. Never a subset, a single
+  file or a `--grep`. The handoff's spec count must equal the case count in the `SPEC:` comment
+  (35 cases means "spec 35/35"). A smaller count is a P1 at the joint check and costs a round.
 
 ### 3b. Build to the case list (trial: `fleet.trials.case_list`)
 

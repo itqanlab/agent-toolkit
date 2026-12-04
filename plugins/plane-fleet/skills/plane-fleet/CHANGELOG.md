@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.7] - 2026-12-04
+
+### Changed
+
+- The engineer's last spec run is the `SPEC:` comment's full run command, word for word, and
+  the handoff count must equal the spec's case count. An engineer reported "spec 25/25" on a
+  35-case spec, and the reviewer had to send it back as a P1 for the 12 regressions not run.
+
 ## [4.0.6] - 2026-12-04
 
 ### Fixed
