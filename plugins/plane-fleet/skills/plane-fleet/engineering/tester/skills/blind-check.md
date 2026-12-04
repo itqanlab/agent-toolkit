@@ -18,9 +18,13 @@ they differ from the description, **they win**. Judge against them, and list whi
 applied in your Phase A comment. Every other comment stays unread until Phase B.
 
 Second: the `built against ticket updated_at <ts>` line in the engineer's handoff.
-Read it first and compare with the ticket's current `updated_at`. If the ticket changed after the
-build, **stop and report to the manager instead of judging**. Say what the new text demands that
-the old did not. Failing work against a spec written after it was built is a false negative.
+Read it first and compare with the ticket's current `updated_at`. A later `updated_at` alone is not
+a change: a state, a label, an assignee or a PM comment moves it too. Read the description and the
+owner-decision comments: if their text after the build demands something the build couldn't know,
+**stop and report to the manager instead of judging**, and say what the new text demands. If only
+the state, labels or PM bookkeeping moved, say "ticket metadata only since the build" and judge.
+Failing work against a spec written after it was built is a false negative. (2026-12-04: a tester
+stopped because the PM had moved the ticket to Testing.)
 
 Third, only when `fleet.trials.path_map` is on: the engineer's `PATH MAP:` comment. It lists
 where the rule runs, not what the engineer found. Check every in-scope row in this round, add any
