@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.4] - 2026-12-04
+
+### Fixed
+
+- The machine gate no longer counts an ended lane as a running heavy session. It counted every
+  engineer or tester spawn with no result row as running for 4 hours, so two Codex lanes that
+  ended unreported held the gate at "room for 0" with the machine at load 6 of 12 and 24 spawns
+  queued. A spawn on another executor now counts only while its run-lane process is alive.
+
 ## [4.0.3] - 2026-12-04
 
 ### Fixed

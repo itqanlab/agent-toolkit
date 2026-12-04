@@ -429,10 +429,13 @@ HEAVY_ROLES = ("engineer", "tester")
 OPEN_SPAWN_S = 4 * 3600
 
 
-def open_spawns(rows, now=None, project=None, window_s=OPEN_SPAWN_S):
+def open_spawns(rows, now=None, project=None, window_s=OPEN_SPAWN_S, lane_alive=None):
     """Heavy sessions still running per the log: spawn rows (engineer or tester) in the window
     with no later result row for the same agent_id, or, without an id, the same ticket and
-    role. None when the window holds no spawn rows (the log does not record spawns)."""
+    role. None when the window holds no spawn rows (the log does not record spawns).
+    lane_alive(ticket, role) -> bool: a spawn on another executor (a lane) whose process has
+    ended is not running, even when its result row was never written (2026-12-04: two ended
+    Codex lanes held the gate shut with the machine at load 6 of 12)."""
     now = now or time.time()
 
     def ts(r):
@@ -456,8 +459,27 @@ def open_spawns(rows, now=None, project=None, window_s=OPEN_SPAWN_S):
         else:
             done = any(x.get("ticket") == r.get("ticket") and x.get("role") == r.get("role") and (u or 0) >= t
                        for u, x in results)
+        if not done and lane_alive and (r.get("executor") or "claude") != "claude":
+            done = not lane_alive(r.get("ticket"), r.get("role"))
         n += not done
     return n
+
+
+def live_lanes():
+    """(ticket, role) of every run-lane process alive now, or None when ps fails."""
+    try:
+        out = subprocess.run(["ps", "-Ao", "command"], capture_output=True, text=True, timeout=5).stdout
+    except Exception:
+        return None
+    live = set()
+    for line in out.splitlines():
+        if "run-lane" not in line:
+            continue
+        t = re.search(r"--ticket\s+(\S+)", line)
+        ro = re.search(r"--role\s+(\S+)", line)
+        if t and ro:
+            live.add((t.group(1), ro.group(1)))
+    return live
 
 
 def running_from_log(cwd):
@@ -472,7 +494,9 @@ def running_from_log(cwd):
                     rows.append(json.loads(line))
                 except ValueError:
                     pass
-        return open_spawns(rows, project=reg.get("_project"))
+        live = live_lanes()
+        alive = (lambda t, ro: (t, ro) in live) if live is not None else None
+        return open_spawns(rows, project=reg.get("_project"), lane_alive=alive)
     except Exception:
         return None
 
@@ -681,6 +705,11 @@ def selftest(check=None):
     log.append({"ts": at(5), "ticket": "T-2", "role": "tester", "outcome": "verify_pass"})
     check("res: a result row closes a spawn without an id", open_spawns(log, now), 1)
     check("res: a log with no spawn rows has no count", open_spawns(log[1:2], now), None)
+    lane_log = [{"ts": at(10), "outcome": "spawn", "role": "engineer", "ticket": "P-1", "executor": "codex"},
+                {"ts": at(10), "outcome": "spawn", "role": "tester", "ticket": "P-2", "executor": "codex"},
+                {"ts": at(10), "outcome": "spawn", "role": "tester", "ticket": "P-3"}]
+    check("res: an ended lane with no result row is not running",
+          open_spawns(lane_log, now, lane_alive=lambda t, ro: t == "P-2"), 2)
     s = probe([os.getcwd()], top_n=3)
     check("res: probe reads this machine", bool(s.get("ram")) and s.get("cores", 0) >= 1, True)
     return 1 if fails else 0
