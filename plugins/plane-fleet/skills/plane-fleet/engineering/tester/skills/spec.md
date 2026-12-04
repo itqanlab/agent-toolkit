@@ -39,7 +39,7 @@ Go through the ticket line by line, and add the cases each kind of ticket needs:
 |---|---|
 | Money, stock, or a state change | Every write path that changes it. For each one: the value read before and the value written after are the same rule (change the input between preview and save, and assert what happens). Out-of-range and boundary inputs typed through the real form or API (0, negative, the max, one over). |
 | Locks, queues, sends, webhooks | Two or more requests at the same time on the same row: the exact command that races them (two processes, or a row held in `psql` with `pg_stat_activity` showing the wait). Repeat delivery, retry after a failure, out-of-order arrival. |
-| A screen | Its states and transitions. Each width in the ticket, each language in `i18n.locales`, each role that sees it. The state after an action (save, then use the next control). |
+| A screen | Its states and transitions. Each width in the ticket, each role that sees it. The state after an action (save, then use the next control). Languages: when the repo's rules walk journeys in one language (its CLAUDE.md or test notes), one walk in that language, and the other locales get a light text check, not a second walk. Otherwise each language in `i18n.locales`. |
 | A sweep ("everywhere", "every list") | The grep or scan command that finds every instance, its output, and one case per instance, including `aria-label`, `title` and option text. |
 | An outside service | Fixtures copied from the service's documented payloads, not built from our own code. One case per documented code or shape, plus "an unknown code". |
 | A changed permission, field or helper | Every existing spec that asserts the old behaviour (grep for it). List them: they must pass after the build too. |
@@ -51,6 +51,12 @@ the PM sends it to the planner.
 
 - Real tests in the repo's own test folders and frameworks, the kind the repo already runs:
   unit and API tests next to the code, browser specs in `test.e2e_spec_dir`.
+- Add the cases to the feature's existing spec file: the screen's, the endpoint's or the service's
+  (grep the spec folders first). Start a new file only when none covers that feature, and name it
+  after the feature, never after a ticket, a round or a retest (`hr-reach-1694`, `-a`/`-b`,
+  `retest`). Before you write a case, check that no existing test already asserts it; list any
+  existing test that does in the `SPEC:` comment instead of writing it again. One file per ticket
+  is how the suites grew to over 600 files.
 - Use the selectors and test ids the ticket names. A screen that does not exist yet still gets
   its spec, written against those ids.
 - Each test names its case number in its title: `case 7: a refund racing a courier return books once`.

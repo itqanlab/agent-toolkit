@@ -4,6 +4,16 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.11] - 2026-12-04
+
+### Changed
+
+- The spec session adds cases to the feature's existing spec file and names a new file after the
+  feature, never a ticket, round or retest. It checks that no existing test already asserts a
+  case before writing it. When the repo walks journeys in one language, a screen gets one walk
+  and a light text check per other locale, not a walk per locale. The spec session had none of
+  the reuse rule the verify session had, and a spec added three new files for one ticket.
+
 ## [4.0.10] - 2026-12-04
 
 ### Fixed
