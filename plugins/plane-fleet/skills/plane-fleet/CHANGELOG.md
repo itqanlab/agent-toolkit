@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.12] - 2026-12-04
+
+### Added
+
+- `fleet verdict <T> --role R --head H --pass --ruling "<evidence>"`: the PM settles one half's
+  findings at a head when the other half's evidence answers them, for example a reviewer's "not
+  run" that the tester's full run at the same head answers. The latest verdict per role counts,
+  and the joint report lists the ruling. Before, the only way out was a pointless engineer round.
+
 ## [4.0.11] - 2026-12-04
 
 ### Changed

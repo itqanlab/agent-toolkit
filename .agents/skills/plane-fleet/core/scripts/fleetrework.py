@@ -317,6 +317,8 @@ def run_verdict(argv):
     ap.add_argument("--model")
     ap.add_argument("--from-result", help="a read-only lane's result.json: record the `fleet verdict` lines in its report")
     ap.add_argument("--once", action="store_true", help="skip it when the same verdict is already recorded at this head")
+    ap.add_argument("--ruling", help="PM: settles this role's findings at this head (with --pass), e.g. a reviewer's "
+                    "'not run' that the tester's full run at the same head answers. The text cites the evidence.")
     a = ap.parse_args(argv)
     if a.from_result:
         return run_from_result(ap, a)
@@ -325,6 +327,8 @@ def run_verdict(argv):
     fc, cwd, ticket, project = setup(ap, a)
     if not a.role or not a.head:
         ap.error("fleet verdict needs --role and --head (the commit that was checked)")
+    if a.ruling and not a.passed:
+        ap.error("--ruling goes with --pass: it records that the PM settled this role's findings at this head")
     if a.passed == bool(a.finding):
         ap.error("give --pass, or one --finding per finding (P3s too, they become follow-ups)")
     found, bad = [], []
@@ -359,6 +363,8 @@ def run_verdict(argv):
         row["executor"] = a.executor
     if a.model:
         row["model"] = a.model
+    if a.ruling:
+        row.update(ruling=a.ruling.strip(), by="pm")
     fc.add_jsonl(vpath, row)
     for f in follow:
         fc.add_jsonl(fc.state_file("followups", project), {"ts": row["ts"], "project": project, "ticket": ticket,
