@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.14] - 2026-12-04
+
+### Fixed
+
+- A Reread binds the next engineer however it was ordered. With spec first on, the engineer spawn
+  is refused until the tester records `fleet spec amend` after the Reread, also when the PM or the
+  owner ordered the Reread on an old-flow ticket with no failed joint checks. One such ticket had
+  its amend skipped, and the engineer built without the 24 new cases.
+
 ## [4.0.13] - 2026-12-04
 
 ### Fixed

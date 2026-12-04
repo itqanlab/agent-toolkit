@@ -228,6 +228,18 @@ def judge_reread(fc, cfg, project, ticket):
     """None when an engineer may start, else {ticket, why}."""
     n_max = reread_after(cfg)
     st = reread_state(fc, project, ticket)
+    spec_first = (((cfg or {}).get("fleet") or {}).get("trials") or {}).get("spec_first")
+    # A Reread with new cases binds the next engineer however it was ordered: by the joint-check
+    # count, or by the PM or owner on an old-flow ticket. 2026-12-04: an owner-ordered Reread on
+    # an old-flow ticket had its spec amend skipped, and the engineer built without the cases.
+    rr_any = st["reread"] or None
+    if spec_first and rr_any and rr_any.get("outcome") in (None, "cases", "plan") and (not n_max or st["fails"] < n_max):
+        amended = any(r.get("ticket") == ticket and r.get("kind") == "amend" and (r.get("ts") or "") > (rr_any.get("ts") or "")
+                      for r in fc.read_jsonl(fc.state_file("spec", project)))
+        if not amended:
+            return {"ticket": ticket, "why": ("the Reread is in the pack, but the tester has not added its new cases yet: "
+                                              f"spawn the tester in spec mode (`fleet start {ticket} --role tester --mode spec`), "
+                                              f"which records `fleet spec amend {ticket}`")}
     if not n_max or st["fails"] < n_max:
         return None
     state, label = plane_names(cfg)
@@ -499,6 +511,11 @@ def selftest(check):
         fc.add_jsonl(fc.state_file("rounds-allow", P), {"ticket": T, "used": False, "reason": "owner"})
         check("reread: the owner's allowance still passes it", judge_reread(fc, cfg, P, T), None)
         check("reread: a ticket with no joint check is not gated", judge_reread(fc, cfg, P, "JC-9"), None)
+        fc.add_jsonl(fc.state_file("reread", P), {"ticket": "JC-8", "ts": fc.now_iso(), "outcome": "cases", "note": "owner-ordered"})
+        check("reread: an owner-ordered Reread waits for the spec amend too",
+              "spec amend" in (judge_reread(fc, cfg3, P, "JC-8") or {}).get("why", ""), True)
+        fc.add_jsonl(fc.state_file("spec", P), {"ticket": "JC-8", "ts": fc.now_iso(), "kind": "amend", "files": ["t.spec.ts"]})
+        check("reread: and goes once the amend is recorded", judge_reread(fc, cfg3, P, "JC-8"), None)
         add_v("reviewer", "ddd4444", follow=[f("P3", "other", "a name")], t="JC-2")
         add_v("tester", "ddd4444", t="JC-2")
         check("joint: no blocking finding is PASS", run_merge(fc, cfg, P, "JC-2", "ddd4444", True, quiet=True), 0)
