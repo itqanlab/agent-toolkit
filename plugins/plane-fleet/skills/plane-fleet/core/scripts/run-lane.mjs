@@ -200,6 +200,12 @@ function composePrompt(o, role) {
   // How this role reaches Plane (roles.<role>.plane): the lane's own plane MCP server, never the REST API.
   if (role?.plane === "write") parts.push("Plane: read and write through your plane MCP server, as your role says. Never the REST API.");
   else if (role?.plane === "read") parts.push("Plane: read only, through your plane MCP server. Never create, update or comment.");
+  // 2026-12-04: Codex models went code_mode_only and lanes stopped seeing MCP servers. The shell
+  // command reaches the same plane server with the same tools and arguments.
+  if (o.kind === "codex" && (role?.plane === "write" || role?.plane === "read") && o.sandbox === "read-only")
+    parts.push("If no plane tool is in your tool list: this sandbox has no network, so read the ticket from your brief and end your report with the exact Plane comment under a line 'PLANE COMMENT:'. The PM posts it. Never stop with \"plane MCP unavailable\".");
+  else if (o.kind === "codex" && (role?.plane === "write" || role?.plane === "read"))
+    parts.push(`If no plane tool is in your tool list, call the same tools through the shell: ${FLEET_ROOT}/scripts/fleet plane <tool> '<json arguments>' (for example: ${FLEET_ROOT}/scripts/fleet plane workitem '{"action":"body","workitem_identifier":"${o.ticket || "PROJ-1"}"}'). Same tools and arguments as the plane MCP. Never report "plane MCP unavailable" before trying it.`);
   if (o.sandbox === "read-only") {
     const viaPm = Array.isArray(role?.via_pm) && role.via_pm.length
       ? ` You cannot write the fleet's state files either. End your report with ${role.via_pm.join(", then ")}. The PM records them for you.`
