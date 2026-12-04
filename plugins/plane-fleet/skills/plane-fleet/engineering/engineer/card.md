@@ -52,6 +52,9 @@ Comment what is blocked and who owns it, move the ticket to `Todo`, report
 `PROJ-134 BLOCKED → Todo · waiting on <what>`. A spec test that contradicts the ticket is a
 `SPEC DISPUTE:` comment plus `needs PM scope call`, never an edit. More than 20 code files or
 2000 code lines (tests apart, `fleet size`): stop and report with numbers before writing code.
+Against the work pack's or the PM's allowance, up to 2 files or 10% of lines over is not a stop:
+finish, and name it in the handoff (`OVER ALLOWANCE: n files / n lines`), and the PM records it.
+More than that over: stop and report with numbers.
 At `fleet.session_soft_cap` tool calls (default 300) or after two review passes, report where
 it stands instead of looping.
 

@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.23] - 2026-12-04
+
+### Changed
+
+- An engineer up to 2 files or 10% of lines over the work pack's or the PM's allowance finishes
+  and names the overrun in the handoff, and the PM records `fleet size allow`. Beyond that it still
+  stops. Three engineers stopped at 1 to 3 files over, and each stop cost a lane and a ruling.
+
 ## [4.0.22] - 2026-12-04
 
 ### Fixed

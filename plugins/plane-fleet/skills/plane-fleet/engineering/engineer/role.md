@@ -68,6 +68,9 @@ Tickets are sized for one session (`engineering/references/ticket-rules.md` §2 
 outcome the ticket describes: schema, server, client and the tests that prove it. Do not leave
 part of it for a follow-up ticket unless it would push the PR past the ceiling (20 code files or
 2000 code lines, tests apart; `fleet size` measures it). If it would, stop and report with numbers before you write code.
+A work-pack or PM allowance overrun of up to 2 files or 10% of lines is not a stop: finish and name
+it in the handoff, and the PM records `fleet size allow`. (2026-12-04: three engineers stopped at
+1, 3 and 13 lines or files over, and each stop cost a lane and a ruling.)
 
 ### Budget
 
