@@ -44,6 +44,12 @@ Go through the ticket line by line, and add the cases each kind of ticket needs:
 | An outside service | Fixtures copied from the service's documented payloads, not built from our own code. One case per documented code or shape, plus "an unknown code". |
 | A changed permission, field or helper | Every existing spec that asserts the old behaviour (grep for it). List them: they must pass after the build too. |
 
+Every "yes" line in the pack's `## Bug classes` gets its cases, written against the real code
+paths, not a stand-in: a late-reply case calls the component's real load method with replies
+resolved out of order; an access-baseline case checks one row of the before/after table; an
+every-path case runs once per listed path. A class the pack says "no" to and you find applies is a
+`question:` line. These classes are why reviews used to find one more instance each round.
+
 Over about 25 cases, don't stop: write them in passes of about 25 on the same branch, the
 highest-risk class first (money and permissions, then states, then the rest). Push and record
 `fleet spec mark` (then `fleet spec amend`) after each pass, and say `pass 1 of 2` in the report.

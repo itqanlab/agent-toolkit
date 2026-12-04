@@ -43,6 +43,31 @@ Delete this comment when you are done.
 
 1. {{case}}
 
+## Bug classes
+
+<!-- One line per class. "yes" names the cases above that cover it; "no" says why it can't happen
+here. These are the kinds of bug a review otherwise finds one instance per round.
+- late replies: a screen or drawer loads data while the user can act (select, switch, submit). An
+  older reply must never replace newer state or decide what gets submitted. One case per load,
+  with replies resolved out of order, driving the real component method.
+- access baseline: the ticket touches permissions, guards, menus or seeds. Write the table of who
+  can see and do what on the trunk today, and the same table after. Every row that changes must be
+  one the ticket asks for; every other row stays the same, with a case.
+- every path: a rule (tenant, confidentiality, branch reach, a validation) must hold on every read
+  and write path that touches the data, found by grep, each listed with a case.
+- failure paths: every error, timeout and partial failure leaves the state consistent: loading
+  flags cleared, the previous screen kept, writes and their audit rows in one transaction.
+- money values: no null or zero amount written by omission, the value saved equals the value
+  shown (preview), decimals compared by value.
+- order and edges: time and order invariants (first ≤ last, Cairo day bounds, ranges, counts,
+  99+), boundaries and empty states. -->
+- late replies: {{yes, cases N.. | no, why}}
+- access baseline: {{yes, cases N.. | no, why}}
+- every path: {{yes, cases N.. | no, why}}
+- failure paths: {{yes, cases N.. | no, why}}
+- money values: {{yes, cases N.. | no, why}}
+- order and edges: {{yes, cases N.. | no, why}}
+
 ## Flows that exist today
 
 <!-- Required when "Changes existing: yes". What the touched screens and endpoints do on the

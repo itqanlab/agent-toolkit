@@ -24,6 +24,11 @@ There is no separate reviewer type per angle.
      (`git show origin/<base>:<file>`); already on base is `other`;
    - a place the rule must hold that the list missed: `newpath`.
    Anything else is `other` or a P3. Stop hunting once every item above is checked.
+5. Then the work pack's `## Bug classes`, every class, in this one pass, including those marked
+   "no" (check the "no" holds). For a class that applies, check every instance the diff touches,
+   not the first one you meet: every load for late replies, every row of the access table, every
+   read and write path, every failure path. Report all instances at once. A review that finds one
+   instance per round costs a round per instance.
 
 ## What you never do
 

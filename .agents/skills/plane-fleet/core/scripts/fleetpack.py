@@ -12,6 +12,7 @@ Sections, with these exact headings (`fleet start` reads them too, so they stay 
   ## Tasks                     numbered, each tied to files
   ## Owned paths               the files and globs the ticket owns (feeds `fleet paths`)
   ## Case list by class        cases grouped by class, not by example
+  ## Bug classes               one line per class in BUG_CLASSES: "<class>: yes, cases N.." or "<class>: no, <why>"
   ## Flows that exist today    required when "Changes existing: yes"
   ## Data check                required when Tags has money, report or migration
   ## Size and allowance        "Estimate: <n> code lines" and "Allowance: none | <value, why>"
@@ -39,9 +40,15 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.normpath(os.path.join(HERE, "..", "planner", "work-pack.md"))
 
-TASKS, OWNED, CASES, FLOWS, DATA, SIZE, QUESTIONS = (
-    "Tasks", "Owned paths", "Case list by class", "Flows that exist today", "Data check", "Size and allowance", "Open questions")
-SECTIONS = (TASKS, OWNED, CASES, FLOWS, DATA, SIZE, QUESTIONS)
+TASKS, OWNED, CASES, CLASSES, FLOWS, DATA, SIZE, QUESTIONS = (
+    "Tasks", "Owned paths", "Case list by class", "Bug classes", "Flows that exist today", "Data check", "Size and allowance",
+    "Open questions")
+SECTIONS = (TASKS, OWNED, CASES, CLASSES, FLOWS, DATA, SIZE, QUESTIONS)
+# The kinds of bug a review found one instance at a time, round after round (2026-12-04: late replies
+# in three tickets, an access change in one over three rounds, leaks on some write paths, failure
+# paths that left a loading flag or dropped an audit row). Every full pack says, for each, whether
+# it applies and which cases cover it, so the spec and the first review cover the whole class.
+BUG_CLASSES = ("late replies", "access baseline", "every path", "failure paths", "money values", "order and edges")
 DATA_TAGS = ("money", "report", "migration")
 REREAD_OUTCOMES = ("cases", "plan", "split", "question")
 ITEM_RE = re.compile(r"^\s*(\d+[.)]|[-*])\s+\S", re.M)
@@ -119,7 +126,7 @@ def check(text, ticket=None):
             probs.append("a light pack needs a header line 'Trivial: <why this ticket is trivial>'")
         if tags:
             probs.append(f"a {'/'.join(tags)} ticket is never trivial: write a full pack")
-    required = [TASKS, OWNED, QUESTIONS] + ([CASES, SIZE] if kind != "light" else [])
+    required = [TASKS, OWNED, QUESTIONS] + ([CASES, CLASSES, SIZE] if kind != "light" else [])
     if changes == "yes":
         required.append(FLOWS)
     if tags:
@@ -132,6 +139,12 @@ def check(text, ticket=None):
     for s in (TASKS, OWNED, CASES):
         if s in required and secs.get(s) and not ITEM_RE.search(secs[s]):
             probs.append(f"section '## {s}' has no list item")
+    if CLASSES in required and secs.get(CLASSES):
+        body = secs[CLASSES].lower()
+        missing = [c for c in BUG_CLASSES if not re.search(rf"(?m)^\s*(\d+[.)]|[-*])?\s*\**{re.escape(c)}\**\s*:\s*(yes|no)\b", body)]
+        if missing:
+            probs.append(f"section '## {CLASSES}' needs a line per class, '<class>: yes, cases N..' or '<class>: no, <why>'; "
+                         f"missing: {', '.join(missing)}")
     if FLOWS in required and secs.get(FLOWS) and not ITEM_RE.search(secs[FLOWS]):
         probs.append(f"section '## {FLOWS}' has no list item: one per flow the ticket touches, each a regression case")
     if DATA in required and secs.get(DATA):
@@ -324,6 +337,15 @@ Planner: fleet-planner, 2026-12-04
 ### every write path that books a refund
 1. Two refunds at once book one
 
+## Bug classes
+
+- late replies: no, no screen loads data in this ticket
+- access baseline: no, no permission changes
+- every path: yes, case 1 (every write path that books a refund)
+- failure paths: yes, case 1 (a failed lock books nothing)
+- money values: yes, case 1
+- order and edges: no, one action
+
 ## Flows that exist today
 
 1. Order screen refund button: refunds the paid amount → keep
@@ -355,6 +377,10 @@ def selftest(check):
     check("pack: a full pack passes", check_pack(GOOD, "ST-1"), [])
     check("pack: the template fails on its placeholders", any("placeholders" in p for p in check_pack(open(TEMPLATE).read(), None)), True)
     check("pack: the template keeps every heading", all(f"## {s}" in open(TEMPLATE).read() for s in SECTIONS), True)
+    check("pack: a full pack without the bug classes fails",
+          any("Bug classes" in p for p in check_pack(GOOD.replace("## Bug classes", "## Other"), "ST-1")), True)
+    check("pack: a bug class with no yes/no line fails",
+          any("late replies" in p for p in check_pack(GOOD.replace("- late replies: no, no screen loads data in this ticket\n", ""), "ST-1")), True)
     no_flows = GOOD.replace("## Flows that exist today", "## Removed")
     check("pack: flows required when it changes what exists",
           any("Flows that exist today' is missing" in p for p in check_pack(no_flows, "ST-1")), True)

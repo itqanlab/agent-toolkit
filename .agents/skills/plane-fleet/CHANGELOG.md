@@ -4,6 +4,21 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.1.0] - 2026-12-04
+
+### Added
+
+- Bug classes. Every full work pack has a `## Bug classes` section with one line for each of six
+  classes: late replies, access baseline, every path, failure paths, money values, order and
+  edges. Each line is "yes, cases N.." or "no, why". `fleet pack check` refuses a pack without it.
+  The spec tester writes cases for every "yes", against the real code paths. The reviewer checks
+  every class, and every instance of it, in its first pass, and reports them all at once.
+  Why: on 2026-12-04 only 7 of 17 tickets passed their first joint check, and most later rounds
+  found the next instance of a class the first round had already seen (late replies in three
+  tickets, one access change over three rounds, leaks on some write paths, failure paths). The
+  round cap hid this: no ticket went past three rounds because the cap stopped them, not because
+  they were done.
+
 ## [4.0.27] - 2026-12-04
 
 ### Fixed
