@@ -4,6 +4,17 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.8] - 2026-12-04
+
+### Fixed
+
+- A reviewer never raises "not run" as a finding. Running the spec is the tester's half of the
+  joint check. Two reviewers each sent a P1 "0/35 not run" because the PM's note asked them to
+  run the cases. The reviewer card says so, and `fleet start --role reviewer` adds a line under a
+  PM note that asks the reviewer to run tests, and warns the PM.
+- A lane whose model was at capacity at the provider ("Selected model is at capacity") ends
+  `deferred` (exit 75) with "respawn on another model", not `failed`. It did no work.
+
 ## [4.0.7] - 2026-12-04
 
 ### Changed

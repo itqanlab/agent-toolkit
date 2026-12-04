@@ -376,6 +376,13 @@ def build(fc, a, cwd):
             L.append("")
             L.append(extra.strip())
             L.append("")
+            # A reviewer reads the diff; the tester runs the spec. A PM note that asks a reviewer to
+            # run cases makes it report "not run" as a P1 (2026-12-04, twice).
+            if a.role == "reviewer" and re.search(r"\brun\b[^.\n]*\b(case|cases|spec|tests?)\b", extra, re.I):
+                L.append("Note for the reviewer: running the spec is the tester's half of this joint check. "
+                         "Review the diff; never raise \"not run\" as a finding.")
+                L.append("")
+                notes.append("the PM note asks the reviewer to run tests: the reviewer reads the diff, the tester runs the spec")
         else:
             notes.append(f"--extra {a.extra} is missing or empty")
 
