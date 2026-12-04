@@ -464,8 +464,18 @@ async function run(opts) {
     };
     writeFileSync(paths.result, JSON.stringify(result, null, 2) + "\n");
     writeLane({ status: result.status, finishedAt: result.finishedAt, durationMs: result.durationMs, usage: result.usage || null });
+    // A reviewer or tester lane ends its report with the `fleet verdict` line it would run. A
+    // read-only lane cannot write the fleet's state, and one that could sometimes only printed
+    // it (2026-12-04: the rework gate then refused the engineer). Record it here, once: --once
+    // skips a verdict the lane already wrote itself.
+    let verdictNote = "";
+    if (["reviewer", "tester"].includes(opts.role) && result.status === "completed" && /fleet verdict /.test(result.lastMessage || "")) {
+      const v = spawnSync("python3", [join(FLEET_ROOT, "core/scripts/fleetrework.py"), "verdict", "--from-result", paths.result, "--cwd", cwd],
+                          { encoding: "utf8", timeout: 60000 });
+      verdictNote = `verdict: ${((v.stdout || "") + (v.stderr || "")).trim().split("\n").slice(-2).join(" · ") || `exit ${v.status}`}\n`;
+    }
     const summary = `lane ${result.status} · ${executor}/${model} · ${opts.role} ${opts.ticket} · exit ${result.exitCode} · ${Math.round(result.durationMs / 1000)}s · ${paths.result}`;
-    process.stdout.write(summary + "\n" + (result.lastMessage ? `--- last message ---\n${result.lastMessage}\n` : ""));
+    process.stdout.write(summary + "\n" + verdictNote + (result.lastMessage ? `--- last message ---\n${result.lastMessage}\n` : ""));
     return result;
   };
 
