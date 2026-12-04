@@ -4,6 +4,13 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.27] - 2026-12-04
+
+### Fixed
+
+- The engineer's size ceiling is the allowance its work pack or start file names, and only else the
+  generic 20 files or 2000 lines. An engineer with an approved 30-file allowance stopped at 20.
+
 ## [4.0.26] - 2026-12-04
 
 ### Fixed
