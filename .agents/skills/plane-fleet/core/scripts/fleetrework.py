@@ -127,7 +127,7 @@ def head_verdicts(vrows):
     head = vrows[-1].get("head")
     by = {}
     for r in vrows:
-        if r.get("head") == head:
+        if r.get("head") == head or same_sha(r.get("head"), head):  # short and full sha: one head
             by[r.get("role")] = r
     return head, by
 
@@ -426,6 +426,9 @@ def run_selftest():
     check("short and full sha are one head", same_sha("4ea44077c", "4ea44077c8e12080ecd070aa0195513bf481f643"), True)
     check("two commits are two heads", same_sha("4ea44077c", "4ea44078a"), False)
     check("a 3-letter prefix is no head", same_sha("4ea", "4ea44077c"), False)
+    hv_head, hv = head_verdicts([{"role": "reviewer", "head": "e8a6da2837dd079954d8af598f0c6946f4fe4ed7"},
+                                 {"role": "tester", "head": "e8a6da2837dd"}])
+    check("head verdicts join a full and a short sha", sorted(hv), ["reviewer", "tester"])
 
     home = tempfile.mkdtemp()
     os.environ["PLANE_FLEET_HOME"] = home
