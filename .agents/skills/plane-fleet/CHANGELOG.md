@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.22] - 2026-12-04
+
+### Fixed
+
+- The rework gate reads a short and a full sha of one commit as one head. It refused an engineer
+  with "no reviewer verdict" when the reviewer recorded the full sha and the tester a short one.
+  The PM found it in fleetrework's `head_verdicts`.
+
 ## [4.0.21] - 2026-12-04
 
 ### Changed
