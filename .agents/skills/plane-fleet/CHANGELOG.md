@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.21] - 2026-12-04
+
+### Changed
+
+- A spec whose cases only unit tests can reach is a case table, not a stop. The tester writes the
+  table in the `SPEC:` comment with the planned test files and names, the engineer writes those
+  tests in the build, and the joint check confirms each one. Two specs stopped on this.
+
 ## [4.0.20] - 2026-12-04
 
 ### Changed
