@@ -4,6 +4,16 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.19] - 2026-12-04
+
+### Fixed
+
+- A lane starts with its slot's database in `DATABASE_URL` (from `fleet.slots.<slot>.db` and
+  `fleet.slot_db_template.url_template`), plus `FLEET_SLOT` and `FLEET_SLOT_DB`. A command run
+  without exporting the URL now hits the slot, not the repo default. A rerun used the default URL
+  and its teardown tried to delete rows in the owner's shared local database, and only a foreign
+  key stopped it.
+
 ## [4.0.18] - 2026-12-04
 
 ### Added
