@@ -283,8 +283,19 @@ def build(fc, a, cwd):
     if a.branch:
         meta.append(f"Branch: {a.branch}")
     meta.append(f"Base: {a.base or trunk}")
+    # A reviewer or a verifying tester checks one commit. Stamp the branch's current remote head
+    # when the PM did not give one, so the file never carries an older round's head (2026-12-04: a
+    # reviewer re-reviewed the previous round's head from a start file nobody rebuilt).
+    checks = a.role == "reviewer" or (a.role == "tester" and (a.mode or "verify") != "spec")
+    if checks and not a.head and a.branch:
+        out = git(top, "ls-remote", "origin", f"refs/heads/{a.branch}") or ""
+        if out.split():
+            a.head = out.split()[0][:12]
+            notes.append(f"Head: {a.head} is the branch's remote head now")
     if a.head:
         meta.append(f"Head: {a.head}")
+    elif checks:
+        notes.append("no Head: line: pass --head or --branch, so run-lane can refuse a stale start file")
     L += [f"- {m}" for m in meta]
     L += ["", f"Paths written `core/...` and `engineering/...` are under {root}. Use the Plane MCP for every "
                "Plane read and write; load its tools in one ToolSearch call before the first one.", ""]

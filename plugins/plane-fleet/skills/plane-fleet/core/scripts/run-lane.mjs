@@ -493,6 +493,24 @@ async function run(opts) {
   // memory, swap, CPU or disk. Engineers and testers are heavy unless read-only; a heavy lane
   // also needs room for one more. 2026-10-29: four sessions plus an 11 GB watchman took a
   // 32 GB Mac to 900 MB of swap left; the old gate was prose the PM skipped.
+  // A start file names the head it checks. When the branch has moved on, the file is stale: the
+  // lane would review or test an older round. Refuse it, so the PM rebuilds with `fleet start`.
+  {
+    const btxt = readFileSync(brief, "utf8");
+    const head = (btxt.match(/^\s*-?\s*Head:\s*([0-9a-f]{7,40})\s*$/m) || [])[1];
+    const branch = (btxt.match(/^\s*-?\s*Branch:\s*(\S+)\s*$/m) || [])[1];
+    if (head && branch && ["reviewer", "tester"].includes(opts.role)) {
+      const r = spawnSync("git", ["-C", cwd, "ls-remote", "origin", `refs/heads/${branch}`], { encoding: "utf8", timeout: 30000 });
+      const remote = (r.stdout || "").trim().split(/\s+/)[0] || "";
+      if (remote && !remote.startsWith(head) && !head.startsWith(remote)) {
+        const msg = `REFUSED: the start file checks ${head.slice(0, 9)}, but ${branch} is at ${remote.slice(0, 9)} now. ` +
+                    `Rebuild it: \`fleet start ${opts.ticket} --role ${opts.role} --branch ${branch}\` (it stamps the current head).`;
+        finish({ status: "refused", exitCode: 77, signal: null, lastMessage: "", error: msg });
+        process.stderr.write(msg + "\n");
+        return 77;
+      }
+    }
+  }
   // The slot named in the brief must be clean before a heavy lane uses it. The PM is meant to run
   // verify-clean and release after each lane (spawn-tester.md); twice on 2026-12-04 it did not,
   // and a tester stopped at once on the last lane's database. release refuses while a live
