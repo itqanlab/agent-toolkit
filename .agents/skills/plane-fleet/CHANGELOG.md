@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.1.1] - 2026-12-04
+
+### Fixed
+
+- The spec-first refusal for a tester now says that a tester in spec mode is not gated, and gives
+  the `fleet start <T> --role tester --mode spec` line. A PM checked a Reread's spec tester
+  without its mode, read the refusal as a deadlock with the reread gate, and asked the owner for
+  the off switch. The mode was all it needed.
+
 ## [4.1.0] - 2026-12-04
 
 ### Added

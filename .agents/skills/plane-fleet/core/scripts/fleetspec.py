@@ -207,7 +207,12 @@ def joint_branch(cfg, srows):
 
 def refusal(st, role):
     fc = fleetctl()
-    return (f"spec first: do not start this {role} for {st['ticket']}. {st['why']}. "
+    # 2026-12-04: a PM checked a Reread's spec tester without its mode, read this refusal as a
+    # deadlock with the reread gate, and asked the owner for the off switch. A tester in spec mode
+    # is not gated here; say so before the switch.
+    hint = (f" A tester that writes or amends the spec (a Reread's cases, a spec dispute) is not gated: "
+            f"start it with `fleet start {st['ticket']} --role tester --mode spec`." if role == "tester" else "")
+    return (f"spec first: do not start this {role} for {st['ticket']}. {st['why']}.{hint} "
             f"(trial fleet.trials.spec_first; off switch, on the owner's word only: touch {fc.STATE_HOME}/spec-gate-off)")
 
 
