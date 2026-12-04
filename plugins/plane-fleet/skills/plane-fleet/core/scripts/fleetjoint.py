@@ -152,6 +152,9 @@ def report_md(ticket, head, by_role, findings, result, nxt):
     lines = [f"# Joint check: {ticket} at {str(head)[:9]}", "",
              f"Result: {result} ({len(blocking)} blocking, {len(follow)} follow-up(s))",
              f"Checks: {per}", f"Duplicates removed: {dups}", ""]
+    rulings = [f"- {r}: settled by a PM ruling: {by_role[r]['ruling']}" for r in ROLES if r in by_role and by_role[r].get("ruling")]
+    if rulings:
+        lines[-1:-1] = ["PM rulings:"] + rulings
     for title, items in (("Blocking, by class", blocking), ("Follow-ups, by class", follow)):
         lines.append(f"## {title}")
         lines.append("")
