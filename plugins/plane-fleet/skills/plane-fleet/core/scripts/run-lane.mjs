@@ -646,13 +646,21 @@ async function run(opts) {
     rateLimited = RATE_RE.test(errText) || RATE_RE.test(evText);
   } catch {}
   if (rateLimited) fleetctl(["budget", "backoff", executor, "--reason", "rate limited in lane", "--cwd", cwd]);
+  // The provider had no room for this model (not a quota: the executor is fine, the model is not).
+  // The lane did no work; say so, so the PM respawns on another model instead of logging a failure.
+  let capacity = false;
+  try {
+    const evAll = existsSync(paths.events) ? readFileSync(paths.events, "utf8").slice(-20000) : "";
+    capacity = /"type":"(error|turn\.failed)"[^\n]*(at capacity|try a different model|model is overloaded|overloaded_error)/i.test(evAll);
+  } catch {}
   const ok = reason === null && code === 0 && lastMessage.length > 0;
-  const status = reason ?? (ok ? "completed" : "failed");
-  const exitCode = status === "timeout" ? 124 : status === "aborted" ? 130 : ok ? 0 : (code && code !== 0 ? code : 1);
+  const status = reason ?? (ok ? "completed" : capacity ? "deferred" : "failed");
+  const exitCode = status === "timeout" ? 124 : status === "aborted" ? 130 : ok ? 0 : status === "deferred" ? 75 : (code && code !== 0 ? code : 1);
   const stderrTail = (() => { try { return readFileSync(paths.stderr, "utf8").split("\n").filter((l) => l.trim()).slice(-15); } catch { return []; } })();
   finish({
     status, exitCode, childExitCode: code, signal: signal || null, lastMessage,
     threadId, sessionId, usage: tokenUsage, rateLimited,
+    ...(capacity ? { error: `NOT DONE: ${model} was at capacity at the provider; the lane did no work. Respawn on another model (\`fleet pick\`).` } : {}),
     // agy soft-denies a tool it may not use and carries on: say which, so a read-only lane's gaps show
     ...(agyResult?.denied_actions?.length ? { deniedActions: agyResult.denied_actions.map((d) => d.action) } : {}),
     ...(kind === "antigravity" ? {

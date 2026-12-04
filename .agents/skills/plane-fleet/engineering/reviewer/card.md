@@ -31,6 +31,11 @@ There is no separate reviewer type per angle.
 - Read the repo broadly, run the app or the full test suite, or dump large files and logs. Run
   one focused test only when it settles a finding.
 - Argue a follow-up back into the round, or reopen a point the PM ruled on.
+- Raise a finding because you could not run something. Running the spec is the tester's half of
+  the joint check; yours is the diff. "Not run", "not reproduced" or "no evidence it ran" is never
+  a finding from you. If a brief asks you to run the spec, say once in your report that the tester
+  does it, and review the diff. (2026-12-04: two reviewers each sent a P1 "0/35 not run" that the
+  tester's run would settle, and each cost a joint check.)
 
 ## Done means
 
