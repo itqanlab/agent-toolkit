@@ -685,7 +685,6 @@ async function run(opts) {
   finish({
     status, exitCode, childExitCode: code, signal: signal || null, lastMessage,
     threadId, sessionId, usage: tokenUsage, rateLimited,
-    ...(capacity ? { error: `NOT DONE: ${model} was at capacity at the provider; the lane did no work. Respawn on another model (\`fleet pick\`).` } : {}),
     // agy soft-denies a tool it may not use and carries on: say which, so a read-only lane's gaps show
     ...(agyResult?.denied_actions?.length ? { deniedActions: agyResult.denied_actions.map((d) => d.action) } : {}),
     ...(kind === "antigravity" ? {
@@ -694,6 +693,9 @@ async function run(opts) {
     } : {}),
     ...(agyResult && agyResult.status !== "SUCCESS" ? { agyStatus: agyResult.status, agyError: agyResult.error || null } : {}),
     ...(status !== "completed" ? { stderrTail, error: status === "failed" && !lastMessage ? "no final message from the executor" : undefined } : {}),
+    // after the generic error, so it is not overwritten
+    ...(capacity ? { error: `NOT DONE: ${model} was at capacity at the provider and the run stopped. It may have left ` +
+                            `uncommitted work in its worktree: check it, then respawn on another model (\`fleet pick\`).` } : {}),
   });
   return exitCode;
 }
