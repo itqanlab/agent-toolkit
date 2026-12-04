@@ -4,6 +4,19 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.5] - 2026-12-04
+
+### Fixed
+
+- A reviewer or tester lane's verdict is recorded when the lane ends. The lane prints its
+  `fleet verdict` line; run-lane now records it (`fleet verdict --from-result`, once). A Codex
+  reviewer had only printed it, and the rework gate refused the engineer until the PM copied it.
+- A short and a full sha of one commit are one head. `--once` missed a verdict recorded with
+  the short sha, and the round count took the two spellings as two rounds.
+- `fleet queue next` drops an item whose ticket and role were spawned after it was queued,
+  instead of serving it. New: `fleet queue front <id>` moves an item to the front, and
+  `fleet queue drop <id> --reason` removes one. The PM had kept the order by hand.
+
 ## [4.0.4] - 2026-12-04
 
 ### Fixed

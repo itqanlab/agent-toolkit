@@ -258,6 +258,12 @@ def run_paths(argv):
     return 0
 
 
+def same_sha(a, b):
+    """One commit, written short or full."""
+    a, b = (a or "").strip().lower(), (b or "").strip().lower()
+    return bool(a and b) and (a.startswith(b) or b.startswith(a)) and min(len(a), len(b)) >= 7
+
+
 def verdict_lines(text):
     """The `fleet verdict ...` commands in a lane's report, as argument lists (ticket first)."""
     import shlex
@@ -332,12 +338,16 @@ def run_verdict(argv):
     vrows = rows(fc, "verdict", project, ticket)
     if a.once:
         texts = sorted(f["text"] for f in found)
-        same = [r for r in vrows if r.get("role") == a.role and r.get("head") == a.head
+        same = [r for r in vrows if r.get("role") == a.role and same_sha(r.get("head"), a.head)
                 and sorted(f.get("text") for f in (r.get("blocking") or []) + (r.get("followups") or [])) == texts]
         if same:
             print(f"{ticket} {a.role} at {a.head[:9]}: already recorded (the lane wrote it itself)")
             return 3 if same[-1].get("blocking") else 0
-    prior_heads = {r.get("head") for r in vrows if r.get("blocking") and r.get("head") != a.head}
+    prior_heads = []
+    for r in vrows:  # one round per distinct commit: a short and a full sha of it are one head
+        h = r.get("head")
+        if r.get("blocking") and h and not same_sha(h, a.head) and not any(same_sha(h, p) for p in prior_heads):
+            prior_heads.append(h)
     logged = fc.failed_rounds(fc.load_rows(fc.load_registry(cwd)), ticket, project) if not vrows else 0
     round_no = max(len(prior_heads), logged) + 1
     _, items, _ = path_list(rows(fc, "paths", project, ticket))
@@ -407,6 +417,9 @@ def run_selftest():
     check("P2 newpath is follow-up later", blocks(f("P2 newpath: x"), 2, 0), False)
     check("P2 listed path blocks", blocks(f("P2 path:2: x"), 3, 3), True)
     check("P2 unlisted path number", blocks(f("P2 path:9: x"), 3, 3), False)
+    check("short and full sha are one head", same_sha("4ea44077c", "4ea44077c8e12080ecd070aa0195513bf481f643"), True)
+    check("two commits are two heads", same_sha("4ea44077c", "4ea44078a"), False)
+    check("a 3-letter prefix is no head", same_sha("4ea", "4ea44077c"), False)
 
     home = tempfile.mkdtemp()
     os.environ["PLANE_FLEET_HOME"] = home

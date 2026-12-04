@@ -1949,6 +1949,11 @@ def run_rounds(args, reg, ap):
     return 0
 
 
+def _neg(ts):
+    """Sort key that puts a later timestamp first."""
+    return "".join(chr(0x10FFFF - ord(c)) for c in (ts or ""))
+
+
 def run_queue(args, reg, ap):
     project = args.project or reg.get("_project")
     path = state_file("queue", project)
@@ -1964,7 +1969,37 @@ def run_queue(args, reg, ap):
         add_jsonl(path, row)
         print(f"queued {row['id']} {args.ticket} {args.role} slot {row['slot']}. Send it when `fleet queue next` prints it.")
         return 0
-    waiting = sorted((r for r in rows if not r.get("popped")), key=lambda r: r.get("ts") or "")
+    if args.action in ("drop", "front"):
+        sid = (args.target or "").strip()
+        hit = [r for r in rows if r.get("id") == sid and not r.get("popped")]
+        if not hit:
+            ap.error(f"queue {args.action}: no waiting item {sid!r} (`fleet queue list` shows the ids)")
+        for r in hit:
+            if args.action == "drop":
+                r.update(popped=True, popped_ts=now_iso(), dropped=(args.reason or "dropped by the PM"))
+            else:
+                r.update(front=True, front_ts=now_iso())
+        write_jsonl(path, rows)
+        print(f"{sid} {'dropped' if args.action == 'drop' else 'moved to the front'}: {queue_line(hit[0])}")
+        return 0
+    # An item whose ticket and role were spawned after it was queued is stale (the PM sent it by
+    # hand): `next` drops it instead of serving it (2026-12-04: the oldest item was already running).
+    if args.action == "next":
+        log = load_rows(reg)
+        stale = []
+        for r in rows:
+            if r.get("popped"):
+                continue
+            if any(x.get("outcome") == "spawn" and x.get("ticket") == r.get("ticket") and x.get("role") == r.get("role")
+                   and (x.get("ts") or "") > (r.get("ts") or "") for x in log):
+                r.update(popped=True, popped_ts=now_iso(), dropped="stale: spawned after it was queued")
+                stale.append(r.get("id"))
+        if stale:
+            write_jsonl(path, rows)
+            print(f"dropped stale: {', '.join(stale)} (spawned after they were queued)", file=sys.stderr)
+    # Front items first, newest move first; then oldest first.
+    waiting = sorted((r for r in rows if not r.get("popped")),
+                     key=lambda r: (0 if r.get("front") else 1, "" if not r.get("front") else _neg(r.get("front_ts")), r.get("ts") or ""))
     if args.action == "list":
         shown = sorted(rows, key=lambda r: r.get("ts") or "") if args.all else waiting
         if args.json:
@@ -2257,7 +2292,8 @@ def main(argv=None, quiet=False):
     rd.add_argument("--ticket"); rd.add_argument("--reason", help="allow: the owner's words"); rd.add_argument("--cwd")
     rd.add_argument("--project"); rd.add_argument("--json", action="store_true")
     qu = sub.add_parser("queue", description="Spawns the machine gate refused, parked until it admits a heavy session.")
-    qu.add_argument("action", choices=["add", "list", "next"]); qu.add_argument("--ticket"); qu.add_argument("--role", choices=QUEUE_ROLES)
+    qu.add_argument("action", choices=["add", "list", "next", "drop", "front"]); qu.add_argument("target", nargs="?", help="drop, front: the item id (s123)")
+    qu.add_argument("--reason", help="drop: why"); qu.add_argument("--ticket"); qu.add_argument("--role", choices=QUEUE_ROLES)
     qu.add_argument("--slot"); qu.add_argument("--brief", help="add: the saved brief file"); qu.add_argument("--pop", action="store_true")
     qu.add_argument("--all", action="store_true"); qu.add_argument("--cwd"); qu.add_argument("--project"); qu.add_argument("--json", action="store_true")
     qs = sub.add_parser("questions", description="Open owner decisions, the PR each one holds, and their age.")
