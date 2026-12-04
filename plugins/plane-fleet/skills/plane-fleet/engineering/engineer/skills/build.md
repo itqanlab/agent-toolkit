@@ -48,8 +48,12 @@ The tester wrote the ticket as failing tests before you started (`SPEC:` comment
 - **Make them green. Never change them.** Not a timeout, not a selector, not an expected value.
   The spawn hook refuses the tester when a spec file changed since the tester's commit. A spec
   test you believe is wrong (it contradicts the ticket or a contract) is a `SPEC DISPUTE:` ticket
-  comment with the test, the line it contradicts and why. Report `In Review · needs PM scope call`
-  and stop. The PM rules and the tester amends the test.
+  comment with the test, the line it contradicts and why. Then keep building: the disputed cases
+  stay red, everything else goes green, and you build to what the ticket says for the disputed ones.
+  Stop only when the dispute changes what the code must do (a status, a code, a rule), and then
+  report `In Review · needs PM scope call`. Otherwise report the build with `disputed: case N`. The
+  PM rules, the tester amends the test, and you merge the amend before your last run. (2026-12-04:
+  an off-by-one in one assertion stopped a 21-file build before a line was written.)
 - Run the whole spec, not only the test you just touched. A fix that turns one case green and
   another red is not progress.
 - Run every regression spec the `SPEC:` table lists, and every existing spec that names what you
