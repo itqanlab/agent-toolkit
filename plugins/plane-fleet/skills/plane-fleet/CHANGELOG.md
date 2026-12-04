@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.24] - 2026-12-04
+
+### Changed
+
+- A spec dispute on one case doesn't stop the build. The engineer files it, builds the rest, and
+  stops only when the dispute changes what the code must do. An off-by-one in one assertion stopped
+  a 21-file build before any code was written.
+
 ## [4.0.23] - 2026-12-04
 
 ### Changed
