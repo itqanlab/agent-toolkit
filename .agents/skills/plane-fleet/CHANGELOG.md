@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.0.17] - 2026-12-04
+
+### Fixed
+
+- A reviewer or tester never checks an old round's head. `fleet start` stamps the branch's current
+  remote head on a review or verify start file when none is given, and run-lane refuses a start file
+  whose `Head:` is no longer the branch head, with the command that rebuilds it. A reviewer re-reviewed
+  the previous round's head from a start file nobody rebuilt, and repeated four findings already fixed.
+
 ## [4.0.16] - 2026-12-04
 
 ### Changed
