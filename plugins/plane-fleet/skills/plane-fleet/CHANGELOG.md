@@ -4,6 +4,17 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.8] - 2026-12-05
+
+### Added
+
+- `fleet ruling <T> --text "..." --source <comment id>` records a ruling in the ticket's pack
+  folder (rulings.md). Every start file now carries those rulings under the work pack, plus a line
+  telling the agent that comments after the WORK PACK comment are part of the ticket. HLMNA-1865
+  failed its joint check on a scope ruling that lived only in a Plane comment. No start file had
+  it, so the engineer, the prereview and the reviewer missed it; only the tester found it.
+- PM role: record every ruling on a packed ticket with `fleet ruling`.
+
 ## [4.6.7] - 2026-12-05
 
 ### Added

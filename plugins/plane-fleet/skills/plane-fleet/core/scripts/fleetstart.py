@@ -320,6 +320,18 @@ def build(fc, a, cwd):
         L.append(f"(from {wp_path})")
         L.append("")
         L.append(wp.strip())
+        # Rulings given after the pack was written. 2026-12-05, HLMNA-1865: a scope ruling lived
+        # only in a Plane comment; no start file carried it, the engineer and both reviewers missed
+        # it and only the tester found it on the board, so the ticket failed its joint check.
+        rl = read_text(os.path.join(pdir, RULINGS))
+        L.append("")
+        if rl and rl.strip():
+            L.append("### Rulings after the work pack (they win where they differ from the pack)")
+            L.append("")
+            L.append(rl.strip())
+            L.append("")
+        L.append(f"Comments on {ticket} after the WORK PACK comment (`SPEC:`, `CASE LIST:`, "
+                 "`PM SCOPE DECISION:`, rulings) are part of the ticket too; with the Plane MCP, read them.")
     else:
         notes.append("no work pack")
         L.append(f"NO WORK PACK at {wp_path}: the planner has not packed this ticket (ATK-61). "
@@ -843,6 +855,36 @@ def status_line(fc, cwd, hours=24):
         return f"start size: not measured ({e})"
 
 
+RULINGS = "rulings.md"
+
+
+def run_ruling(argv):
+    """`fleet ruling <T> --text "..." [--source <comment id>]`: add a ruling to the ticket's pack
+    folder, so every start file written after it carries it in section 2."""
+    ap = argparse.ArgumentParser(prog="fleet ruling", description="Record a ruling so every start file carries it.")
+    ap.add_argument("ticket")
+    ap.add_argument("--text", required=True)
+    ap.add_argument("--source", default="", help="the Plane comment id that holds it")
+    ap.add_argument("--by", default="PM")
+    ap.add_argument("--cwd")
+    a = ap.parse_args(argv)
+    fc = fleetctl()
+    t = a.ticket.strip().upper()
+    if not fc.TICKET_RE.fullmatch(t):
+        ap.error("a ticket id is needed, e.g. PROJ-12")
+    project = fc.load_registry(os.path.abspath(a.cwd or os.getcwd())).get("_project")
+    d = pack_dir(fc, project, t)
+    os.makedirs(d, exist_ok=True)
+    import datetime
+    stamp = datetime.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
+    line = f"- {stamp} · {a.by}" + (f" · comment {a.source}" if a.source else "") + f": {' '.join(a.text.split())}\n"
+    with open(os.path.join(d, RULINGS), "a") as f:
+        f.write(line)
+    print(f"{t}: ruling recorded in {os.path.join(d, RULINGS)}. Start files written from now on carry it; "
+          "rewrite any start file already handed out.")
+    return 0
+
+
 def run_startsize(argv):
     ap = argparse.ArgumentParser(prog="fleet startsize", description="First-call context per role against fleet.start_budget.")
     ap.add_argument("--since", help="ISO date or time (default: 24 hours ago)")
@@ -1019,6 +1061,8 @@ def main(argv=None):
         return run_start(argv)
     if cmd == "startsize":
         return run_startsize(argv)
+    if cmd == "ruling":
+        return run_ruling(argv)
     if cmd == "selftest":
         return run_selftest()
     print("usage: fleetstart.py start|startsize|selftest ...", file=sys.stderr)

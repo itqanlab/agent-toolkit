@@ -238,6 +238,10 @@ run it. Paths are under `<fleet>/core/scripts/`.
   `fleet questions check --ticket T --comments <file|->` closes the open questions with that
   ruling in the same step. When the owner answers in chat, `fleet questions close <id> --answer
   "..."` prints an `Owner ruling (qN): ...` line: post it on the ticket so the next check finds it.
+- Every ruling that changes what a packed ticket must do (an owner answer, a `PM SCOPE DECISION:`, a
+  proxy ruling) also goes in `fleet ruling <T> --text "..." --source <comment id>`. Start files
+  carry the work pack, not the comments; without it the engineer and the reviewers never see the
+  ruling (HLMNA-1865, 2026-12-05). Rewrite any start file already handed out.
 - **When the machine gate refuses, read why.** A refused `fleet resources --gate heavy` and a
   closed `fleet resources` now name the biggest CPU and memory users outside the fleet and any
   orphan (parent 1, older than `fleet.resources.orphan_hours`). `fleet resources --hogs` gives
