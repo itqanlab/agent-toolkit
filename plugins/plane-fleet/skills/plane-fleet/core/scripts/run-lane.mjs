@@ -165,6 +165,21 @@ function snapshot(cwd) {
     branches: lines(git(cwd, ["for-each-ref", "--format=%(refname:short)", "refs/heads"])),
   };
 }
+// Local commits a lane left behind: each local branch that names the ticket and is ahead of its
+// origin twin (or has none). Branch refs are shared by every worktree, so any cwd in the repo works.
+// 2026-12-05: HLMNA-1850's engineer ended BLOCKED with gate-green commit 7e1e461dc never pushed.
+function unpushed(cwd, ticket) {
+  const want = String(ticket || "").toLowerCase();
+  if (!want) return [];
+  const out = [];
+  for (const b of lines(git(cwd, ["for-each-ref", "--format=%(refname:short)", "refs/heads"])) || []) {
+    if (!b.toLowerCase().includes(want)) continue;
+    const remote = git(cwd, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${b}`]);
+    const n = Number((git(cwd, ["rev-list", "--count", remote ? `origin/${b}..${b}` : b, ...(remote ? [] : ["--not", "--remotes=origin"])]) || "0").trim());
+    if (n > 0) out.push({ branch: b, ahead: n, head: (git(cwd, ["rev-parse", "--short=9", b]) || "").trim(), onOrigin: !!remote });
+  }
+  return out;
+}
 // Worktrees and branches are repo-wide (shared git dir), so other live sessions show up too.
 // Keep only entries that name this lane's ticket, e.g. PROJ-12 or proj-12.
 const added = (before, after, ticket) => {
@@ -495,6 +510,10 @@ async function run(opts) {
       finishedAt: new Date().toISOString(), durationMs: Date.now() - startedAt.getTime(),
       touchedFiles: after.status, worktreesAdded: added(before.worktrees, after.worktrees, opts.ticket), branchesAdded: added(before.branches, after.branches, opts.ticket),
     };
+    if (["engineer", "tester"].includes(opts.role) && ["completed", "failed", "timeout"].includes(result.status)) {
+      const left = unpushed(cwd, opts.ticket);
+      if (left.length) result.unpushed = left;
+    }
     writeFileSync(paths.result, JSON.stringify(result, null, 2) + "\n");
     writeLane({ status: result.status, finishedAt: result.finishedAt, durationMs: result.durationMs, usage: result.usage || null });
     // A reviewer or tester lane ends its report with the `fleet verdict` line it would run. A
@@ -508,7 +527,8 @@ async function run(opts) {
       verdictNote = `verdict: ${((v.stdout || "") + (v.stderr || "")).trim().split("\n").slice(-2).join(" · ") || `exit ${v.status}`}\n`;
     }
     const summary = `lane ${result.status} · ${executor}/${model} · ${opts.role} ${opts.ticket} · exit ${result.exitCode} · ${Math.round(result.durationMs / 1000)}s · ${paths.result}`;
-    const why = result.status === "deferred" && result.error ? result.error + "\n" : "";
+    const why = (result.status === "deferred" && result.error ? result.error + "\n" : "") +
+      (result.unpushed ? result.unpushed.map((u) => `UNPUSHED ${u.branch}: ${u.ahead} local commit(s) up to ${u.head} not on origin. Push them before anything else touches the worktree.\n`).join("") : "");
     process.stdout.write(summary + "\n" + why + verdictNote + (result.lastMessage ? `--- last message ---\n${result.lastMessage}\n` : ""));
     return result;
   };

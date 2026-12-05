@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.1] - 2026-12-05
+
+### Added
+
+- run-lane flags work an engineer or tester lane left unpushed. When the lane ends, each local
+  branch naming the ticket that is ahead of origin goes into result.json as `unpushed`, and the
+  summary prints an `UNPUSHED` line with the branch and head. HLMNA-1850's engineer ended
+  BLOCKED with gate-green commit 7e1e461dc never pushed, and nothing in the result said so.
+
 ## [4.6.0] - 2026-12-05
 
 ### Added
