@@ -4,6 +4,11 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.18] - 2026-12-05
+
+### Fixed
+- The joint-check tester writes its extra cases in a new test file, never in a file the ticket's spec record locks. An edit to a locked file refused the next joint check until a spec amend recorded it. Same class as 4.6.16, from the tester's side. Seen on HLMNA-1829: joint 1 added five cases to the locked e2e spec.
+
 ## [4.6.17] - 2026-12-05
 
 ### Fixed
