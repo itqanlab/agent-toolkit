@@ -458,13 +458,15 @@ def open_spawns(rows, now=None, project=None, window_s=OPEN_SPAWN_S, lane_alive=
     results = [(ts(r), r) for r in rows if r.get("outcome") and r.get("outcome") not in ("spawn",) + NOTE_OUTCOMES]
     n = 0
     me = os.environ.get("FLEET_LANE", "")
-    mine_skipped = False
     lanes_counted = set()
     for t, r in spawns:
         if r.get("role") not in HEAVY_ROLES:
             continue
-        if not mine_skipped and me and f"{r.get('ticket')}:{r.get('role')}" == me:
-            mine_skipped = True  # the caller is this spawn's own lane: it is admitted already
+        if me and f"{r.get('ticket')}:{r.get('role')}" == me:
+            # the caller is this ticket and role's own lane: it is admitted already. Every row of
+            # that ticket and role is skipped, since a live lane now counts on its process and an
+            # older spawn row of the same pair would count the caller itself (2026-12-05, 4.5.5:
+            # HLMNA-1861's spec amend lane deferred itself at load 5 of 12)
             continue
         if r.get("agent_id"):
             done = any(x.get("agent_id") == r["agent_id"] and (u or 0) >= t for u, x in results)
@@ -740,6 +742,10 @@ def selftest(check=None):
     check("res: a decision row does not end a spawn", open_spawns(noted, now), 2)
     check("res: a live lane counts after a result row", open_spawns(noted + [{"ts": iso(20), "ticket": "N-1", "role": "tester",
           "outcome": "done"}], now, lane_alive=lambda t, ro: True), 2)
+    os.environ["FLEET_LANE"] = "N-1:tester"
+    check("res: a lane leaves out every row of its own ticket and role", open_spawns(noted + [{"ts": iso(10), "ticket": "N-1",
+          "role": "tester", "outcome": "spawn", "executor": "codex"}], now, lane_alive=lambda t, ro: True), 1)
+    os.environ.pop("FLEET_LANE", None)
     check("res: two spawn rows of one live lane are one session", open_spawns(noted + [{"ts": iso(10), "ticket": "N-1",
           "role": "tester", "outcome": "spawn", "executor": "codex"}], now, lane_alive=lambda t, ro: True), 2)
     s = probe([os.getcwd()], top_n=3)
