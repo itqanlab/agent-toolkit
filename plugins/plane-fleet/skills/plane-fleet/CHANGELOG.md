@@ -4,6 +4,12 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.15] - 2026-12-05
+
+### Fixed
+- A test lock now wins over "a test per case". When a ticket or work pack locks the tests ("no new tests", "unpark the parked cases only"), the spec tester maps each case to an existing test or to a numbered evidence check (`V1`, `V2` ...). A PM start note asking for a test per case no longer lifts the lock or turns into a scope question. Seen on HLMNA-1862: seven locked tests, a start note asking for 28.
+- The joint tester treats each `V` evidence check in the `SPEC:` comment as a case. A check with no evidence at the head fails like a red test, so the cases a lock leaves to evidence are still proven.
+
 ## [4.6.14] - 2026-12-05
 
 ### Fixed
