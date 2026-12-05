@@ -21,7 +21,11 @@ report. Only a clean report gets a PR, which the PM opens as a draft. So in this
   files outside the pack). Exit 0 CLEAN, 3 BLOCKING (each blocking line is printed), 4 it did not
   finish. On 3: fix every blocking line and its siblings, commit, push, run it again. **Cap: 2
   runs.** Still blocking after the second, or exit 4 twice: report `CAP` with the open lines;
-  the PM rules or waives (`fleet prereview waive`). The tester and the reviewer are refused
+  the PM rules or waives (`fleet prereview waive`). A blocking line in a spec file the tester
+  wrote (a spec case that is wrong, not your code) is not yours to fix: fix your own lines, push,
+  and report `SPEC` with the spec lines. The PM sends them to a spec amend (the tester's
+  `fleet spec amend --report`), then you run the prereview again; that run does not count
+  toward the cap. (2026-12-05: HLMNA-1861's four lines were all in its spec files.) The tester and the reviewer are refused
   until the pushed head has a clean prereview or a waiver; a test-only commit after it is fine.
   Your handoff carries the line it printed. (2026-12-04/05, one project: 7 of 22 tickets passed
   their first joint check, and the reviewer found 36 of the 47 blocking findings, each a full
