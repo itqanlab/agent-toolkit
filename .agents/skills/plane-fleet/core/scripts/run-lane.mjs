@@ -521,7 +521,11 @@ async function run(opts) {
     // it (2026-12-04: the rework gate then refused the engineer). Record it here, once: --once
     // skips a verdict the lane already wrote itself.
     let verdictNote = "";
-    if (["reviewer", "tester"].includes(opts.role) && result.status === "completed" && /fleet verdict /.test(result.lastMessage || "")) {
+    // Never for a prereview: its findings are advice to the engineer, not a joint-check verdict
+    // (2026-12-05: a deepseek prereview printed `fleet verdict ... --pass` lines and this hook
+    // recorded a reviewer PASS on HLMNA-1865 at 118d9e09a).
+    const prereview = process.env.FLEET_PREREVIEW === "1" || (() => { try { return /^\s*mode:\s*prereview\s*$/im.test(readFileSync(brief, "utf8")); } catch { return false; } })();
+    if (!prereview && ["reviewer", "tester"].includes(opts.role) && result.status === "completed" && /fleet verdict /.test(result.lastMessage || "")) {
       const v = spawnSync("python3", [join(FLEET_ROOT, "core/scripts/fleetrework.py"), "verdict", "--from-result", paths.result, "--cwd", cwd],
                           { encoding: "utf8", timeout: 60000 });
       verdictNote = `verdict: ${((v.stdout || "") + (v.stderr || "")).trim().split("\n").slice(-2).join(" · ") || `exit ${v.status}`}\n`;

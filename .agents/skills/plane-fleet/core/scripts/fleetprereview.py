@@ -166,7 +166,7 @@ You are the reviewer, run early. The engineer of {ticket} asked for this review 
 `{branch}` at head `{head}` (base `{base}`), before the tester and the real reviewer see it.
 Do exactly what the reviewer card below says, with these changes:
 
-- **Do not run `fleet verdict`, do not comment on Plane or GitHub, change nothing.**
+- **Do not run `fleet verdict` and do not print `fleet verdict` commands, do not comment on Plane or GitHub, change nothing.**
 - Write every finding on its own line, in the verdict-tag format, starting with `FINDING `:
   `FINDING P2 path:3: [class] libs/x/y.ts:120 what is wrong and where its siblings are`
 - Check every bug class in the work pack against every instance in the diff, at once.
@@ -211,6 +211,7 @@ def run_lane(cwd, ticket, brief, out, ex, timeout):
         cmd += ["--effort", ex["effort"]]
     env = dict(os.environ)
     env.pop("FLEET_LANE", None)          # this is its own lane, not a turn of the engineer's
+    env["FLEET_PREREVIEW"] = "1"         # run-lane must not record its report as a reviewer verdict
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 300, env=env)
     msg = ""
     try:
