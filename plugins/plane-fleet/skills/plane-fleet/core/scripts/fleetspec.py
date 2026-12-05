@@ -325,6 +325,14 @@ def main(argv=None):
         missing = [f for f in files if not os.path.exists(os.path.join(cwd, f))] if not a.sha else []
         if missing:
             ap.error(f"not in this checkout: {', '.join(missing)}")
+        # the recorded sha is the base the gate diffs from, so it must hold every spec file. A spec
+        # kept local for a new module recorded at the pushed head would read as the engineer's edit
+        # once the engineer pushes it (2026-12-05: HLMNA-1865's helper spec, recorded at f88694e,
+        # refused the tester as "the engineer changed spec files")
+        absent = [f for f in files if git(cwd, "cat-file", "-e", f"{sha}:{f}")[1] is not None]
+        if absent:
+            ap.error(f"{sha[:9]} does not hold {', '.join(absent)}: pass --sha <the commit that holds the spec files> "
+                     f"(for a spec kept local, its local commit)")
         row.update(sha=sha, files=files, branch=a.branch, run=a.run or None, visual=a.visual, reason=a.reason.strip() or None,
                    reds=len(reds) if reports else None, no_report=a.no_report.strip() or None)
         fc.add_jsonl(path, row)

@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.5.9] - 2026-12-05
+
+### Fixed
+
+- `fleet spec mark` and `amend` refuse a `--sha` that does not hold every spec file. The sha is
+  the base the spec-first gate diffs from; HLMNA-1865's local helper spec was recorded at the
+  pushed head, so once the engineer pushed it the gate refused the tester as "the engineer
+  changed spec files". The tester's spec skill now says to record a local spec at its local commit.
+
 ## [4.5.8] - 2026-12-05
 
 ### Fixed
