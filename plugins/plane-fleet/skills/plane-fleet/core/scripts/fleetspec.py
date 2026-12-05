@@ -377,11 +377,11 @@ def main(argv=None):
         return 0
     # check
     import fleetsize
-    pr = fleetsize.pr_for_ticket(ticket, cwd)
+    pr = fleetsize.pr_for_ticket(ticket, cwd) or joint_branch(fc.project_config(cwd), rows_for(fc, project, ticket))
     if not st["marked"]:
         res = {"ok": bool(st["waived"]), "problems": [] if st["waived"] else ["no spec mark"]}
     elif not pr:
-        res = {"ok": False, "problems": ["no open PR names the ticket yet"]}
+        res = {"ok": False, "problems": ["no open PR and no pushed branch names the ticket yet"]}
     else:
         p = verify_problems(cwd, st, pr["headRefName"], pr.get("baseRefName"))
         res = {"ok": not p, "problems": p}

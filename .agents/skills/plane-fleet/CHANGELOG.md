@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.6] - 2026-12-05
+
+### Fixed
+
+- `fleet spec check` finds the pushed branch in the joint-check flow, as the tester gate does.
+  It said "no open PR names the ticket yet" for every joint ticket. It now reports the real
+  state (HLMNA-1848 and HLMNA-1865 ready, HLMNA-1850 behind develop with no green record).
+
 ## [4.6.5] - 2026-12-05
 
 ### Fixed
