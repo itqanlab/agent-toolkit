@@ -152,6 +152,10 @@ def report_md(ticket, head, by_role, findings, result, nxt):
     lines = [f"# Joint check: {ticket} at {str(head)[:9]}", "",
              f"Result: {result} ({len(blocking)} blocking, {len(follow)} follow-up(s))",
              f"Checks: {per}", f"Duplicates removed: {dups}", ""]
+    carried = [f"- tester: verdict carried from {str(by_role[r]['carried_from'])[:9]}; only test files changed since, and the reviewer read them"
+               for r in ROLES if r in by_role and by_role[r].get("carried_from")]
+    if carried:
+        lines[-1:-1] = carried
     rulings = [f"- {r}: settled by a PM ruling: {by_role[r]['ruling']}" for r in ROLES if r in by_role and by_role[r].get("ruling")]
     if rulings:
         lines[-1:-1] = ["PM rulings:"] + rulings
@@ -351,7 +355,7 @@ def main(argv=None):
     if a.action == "merge":
         if not a.head:
             ap.error("check merge needs --head: the commit both checks ran on")
-        return run_merge(fc, cfg, project, ticket, a.head, a.json)
+        return run_merge(fc, cfg, project, ticket, a.head, a.json, cwd=cwd)
     if a.action == "reread":
         st = judge_reread(fc, cfg, project, ticket)
         print(json.dumps(st) if a.json else ("ok: no Reread needed, an engineer may start" if not st else "REFUSED: " + st["why"]))
@@ -380,11 +384,40 @@ def main(argv=None):
     return 0
 
 
-def run_merge(fc, cfg, project, ticket, head, as_json, quiet=False):
-    vrows = [r for r in fc.read_jsonl(fc.state_file("verdict", project)) if r.get("ticket") == ticket and same_head(r.get("head"), head)]
+def tests_only_since(cwd, old, new, cfg=None):
+    """True when every file changed from old to new is a test file and old is an ancestor of new."""
+    if not cwd or not old or not new:
+        return False
+    if git(cwd, "merge-base", "--is-ancestor", old, new) is None:
+        return False
+    out = git(cwd, "diff", "--name-only", f"{old}..{new}")
+    if not out:
+        return False
+    import fleetsize
+    scfg = fleetsize.size_cfg(cfg)
+    return all(fleetsize.kind_of(p, scfg) in ("test", "ignore") for p in out.splitlines() if p)
+
+
+def carried_tester(all_rows, head, cwd, cfg, changed=tests_only_since):
+    """4.6.9: the tester's verdict at an earlier head carries to `head` when everything after it is tests only.
+    The tester's own tests commit after its PASS then needs only the reviewer's look, not a second heavy tester run."""
+    for r in reversed([r for r in all_rows if r.get("role") == "tester" and not same_head(r.get("head"), head)]):
+        if changed(cwd, r.get("head"), head, cfg):
+            return {**r, "carried_from": r.get("head")}
+        return None
+    return None
+
+
+def run_merge(fc, cfg, project, ticket, head, as_json, quiet=False, cwd=None, changed=tests_only_since):
+    rows = [r for r in fc.read_jsonl(fc.state_file("verdict", project)) if r.get("ticket") == ticket]
     by_role = {}
-    for r in vrows:
-        by_role[r.get("role")] = r
+    for r in rows:
+        if same_head(r.get("head"), head):
+            by_role[r.get("role")] = r
+    if "tester" not in by_role and "reviewer" in by_role:
+        c = carried_tester(rows, head, cwd, cfg, changed)
+        if c:
+            by_role["tester"] = c
     missing = [r for r in ROLES if r not in by_role]
     if missing:
         msg = (f"{ticket} at {head[:9]}: no {' or '.join(missing)} verdict yet. The joint check needs both, on this head: "
@@ -519,6 +552,20 @@ def selftest(check):
         add_v("reviewer", "ddd4444", follow=[f("P3", "other", "a name")], t="JC-2")
         add_v("tester", "ddd4444", t="JC-2")
         check("joint: no blocking finding is PASS", run_merge(fc, cfg, P, "JC-2", "ddd4444", True, quiet=True), 0)
+        # 4.6.9: a tests-only commit after the tester's verdict carries it
+        add_v("tester", "fff1111", t="JC-5")
+        add_v("reviewer", "fff2222", t="JC-5")
+        yes = lambda cwd, old, new, cfg: True
+        no = lambda cwd, old, new, cfg: False
+        check("carry: code changed after the tester verdict is still incomplete",
+              run_merge(fc, cfg, P, "JC-5", "fff2222", True, quiet=True, changed=no), 4)
+        check("carry: tests only since the tester verdict passes",
+              run_merge(fc, cfg, P, "JC-5", "fff2222", True, quiet=True, changed=yes), 0)
+        check("carry: the report says it was carried",
+              "carried from fff1111" in open(os.path.join(d, "packs", P, "JC-5", "joint-fff2222.md")).read(), True)
+        add_v("tester", "fff3333", t="JC-6")
+        check("carry: no reviewer at the new head means no carry",
+              run_merge(fc, cfg, P, "JC-6", "fff4444", True, quiet=True, changed=yes), 4)
         # 4.0 (ATK-67): either half on any executor, and history learns the result
         add_v("tester", "eee5555", [f("P2", "case", "case 1: fails")], t="JC-3")
         fc.add_jsonl(fc.state_file("verdict", P), {"ticket": "JC-3", "project": P, "role": "reviewer", "head": "eee5555",
