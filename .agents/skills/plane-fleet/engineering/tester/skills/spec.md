@@ -99,6 +99,10 @@ between 29 and 64 cases were refused at 25, and each refusal cost a lane and a P
   engineer builds on that commit and pushes the spec together with the module. (2026-12-05:
   HLMNA-1865's 19 helper cases. Recorded at the pushed head instead, the gate later read the
   pushed spec as the engineer's edit and refused the tester.)
+- An amend that only corrects existing cases (a wrong fake, a wrong expectation) has no red run.
+  Record it anyway, with `--no-report "correction: <what and why>"` at the commit that holds it.
+  Unrecorded, the gate reads your spec change as the engineer's edit and refuses the next tester.
+  (2026-12-05: HLMNA-1861.)
 - Cases a test cannot hold (how a layout looks, a printer) go in a short visual list in the
   `SPEC:` comment, with exactly what to look at. Keep it short: most cases are tests.
 

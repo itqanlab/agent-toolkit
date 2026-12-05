@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.5.11] - 2026-12-05
+
+### Fixed
+
+- A spec amend that only corrects existing cases has no red run, so `--report` refused it and
+  HLMNA-1861's 4 corrections went unrecorded, which would read as engineer edits at the next
+  tester gate. The refusal now names `--no-report "correction: ..."`, and the tester's spec skill
+  says to record corrections that way.
+
 ## [4.5.10] - 2026-12-05
 
 ### Fixed

@@ -309,7 +309,11 @@ def main(argv=None):
                 ap.error(f"cannot read {rp} as a jest or playwright json report: {e}")
         bad = setup_reds(reds)
         if reports and not reds:
-            print("refused: the report has no failing test. A spec is red before the build.", file=sys.stderr)
+            print("refused: the report has no failing test. A spec is red before the build." + (
+                " An amend that corrects existing cases (a wrong fake, a wrong expectation) and adds no new red one "
+                "records with --no-report \"correction: <what and why>\" instead, at the commit that holds it, so the "
+                "gate's base moves past it (2026-12-05: HLMNA-1861's 4 corrections went unrecorded)"
+                if a.action == "amend" else ""), file=sys.stderr)
             return 3
         if bad:
             print(f"refused: {len(bad)} of {len(reds)} red test(s) fail in the setup, not on an assertion. Fix the setup "
