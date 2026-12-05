@@ -83,7 +83,7 @@ if ! command -v node >/dev/null 2>&1 || ! command -v opencode >/dev/null 2>&1 ||
 fi
 case "${1:-}" in
   # start packs
-  start|startsize) exec python3 "$here/fleetstart.py" "$@" ;;
+  start|startsize|ruling) exec python3 "$here/fleetstart.py" "$@" ;;
   # --- machine, environment and board hygiene (ATK-64, ATK-65) ---
   agent-end) shift; exec python3 "$here/fleetproc.py" "$@" ;;
   stale) shift; exec python3 "$here/fleetstale.py" "$@" ;;
