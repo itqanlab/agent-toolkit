@@ -276,7 +276,9 @@ function antigravityArgv(o, exe) {
   const prof = exe.permission_profiles?.[o.sandbox];
   if (!prof) usage(`${o.executor} has no permission profile "${o.sandbox}" (have: ${Object.keys(exe.permission_profiles || {}).join(", ")})`);
   const argv = ["--input-format", "stream-json", "--output-format", "stream-json", "--model", o.model,
-    "--disable-slash-commands", "--add-dir", FLEET_ROOT, ...prof.args];
+    // The repo first: agy makes the first workspace the shell's cwd (2026-12-05: with the fleet
+    // folder first, a reviewer's git ran in the toolkit repo and could not see the ticket's branch).
+    "--disable-slash-commands", "--add-dir", o.cwd, "--add-dir", FLEET_ROOT, ...prof.args];
   if (o.effort) argv.push("--effort", o.effort);
   return argv;
 }
