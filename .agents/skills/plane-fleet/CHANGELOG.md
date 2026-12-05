@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.5.6] - 2026-12-05
+
+### Changed
+
+- Engineer open-pr: a prereview blocking line in a spec file the tester wrote goes to a spec
+  amend through the PM (`SPEC` in the handoff), and the rerun after it does not count toward the
+  two-run cap. From HLMNA-1861, whose four lines were all in its spec files.
+
 ## [4.5.5] - 2026-12-05
 
 ### Fixed
