@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.2] - 2026-12-05
+
+### Fixed
+
+- The unpushed flag also covers a deferred lane (4.6.1 checked only completed, failed and
+  timeout). sa2-1850 stopped on provider capacity with 4 local commits and 2 edited specs, and its
+  result said nothing.
+
 ## [4.6.1] - 2026-12-05
 
 ### Added

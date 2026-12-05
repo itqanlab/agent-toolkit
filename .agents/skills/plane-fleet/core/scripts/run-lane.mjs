@@ -510,7 +510,7 @@ async function run(opts) {
       finishedAt: new Date().toISOString(), durationMs: Date.now() - startedAt.getTime(),
       touchedFiles: after.status, worktreesAdded: added(before.worktrees, after.worktrees, opts.ticket), branchesAdded: added(before.branches, after.branches, opts.ticket),
     };
-    if (["engineer", "tester"].includes(opts.role) && ["completed", "failed", "timeout"].includes(result.status)) {
+    if (["engineer", "tester"].includes(opts.role) && result.status !== "refused") {
       const left = unpushed(cwd, opts.ticket);
       if (left.length) result.unpushed = left;
     }
