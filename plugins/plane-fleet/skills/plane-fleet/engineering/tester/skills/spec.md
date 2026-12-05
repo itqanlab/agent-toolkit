@@ -93,10 +93,12 @@ between 29 and 64 cases were refused at 25, and each refusal cost a lane and a P
   passes. (2026-12-04: two specs stopped on this and each needed a PM ruling.)
   A unit spec for a module that does not exist yet (a new helper) can never pass the hook: its
   import fails. Commit it on the local ticket branch, do not push, record
-  `fleet spec mark` (or `amend`) with `--no-report "unit-only: N cases, local <sha>"`, keep the
+  `fleet spec mark` (or `amend`) with `--sha <that local commit>` and
+  `--no-report "unit-only: N cases, local <sha>"`, keep the
   local branch when you remove the worktree, and name the local sha in the `SPEC:` comment. The
   engineer builds on that commit and pushes the spec together with the module. (2026-12-05:
-  HLMNA-1865's 19 helper cases.)
+  HLMNA-1865's 19 helper cases. Recorded at the pushed head instead, the gate later read the
+  pushed spec as the engineer's edit and refused the tester.)
 - Cases a test cannot hold (how a layout looks, a printer) go in a short visual list in the
   `SPEC:` comment, with exactly what to look at. Keep it short: most cases are tests.
 
