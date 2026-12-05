@@ -4,6 +4,25 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.4.0] - 2026-12-05
+
+### Changed
+
+- `fleet pick` fails over for every role. When the first choice is held (quota, 429, backoff),
+  testers, reviewers and planners now move to the next candidate with budget, then to the role's
+  fallback, the way engineers and scanners already did. An owner pin moves too unless it says
+  `"strict": true`. `selection.wait_roles` lists any role that should wait instead;
+  `portable_roles` is retired. On 2026-12-05 Gemini hit its quota and spec, review and planner
+  work sat waiting for a routing decision for about 3.5 hours of reset.
+- PM role: a routing note that sends a role to one provider is a preference. When that provider
+  is out, take the next pick and keep going; never park work or ask because one provider is out.
+
+### Added
+
+- `executors.<exe>.disabled: true` (or `selection.disabled_executors`) takes an executor out of
+  every candidate list and every fallback. Before, a role whose candidates were all held fell back
+  to Claude even when the owner had ruled Claude out.
+
 ## [4.3.1] - 2026-12-05
 
 ### Fixed

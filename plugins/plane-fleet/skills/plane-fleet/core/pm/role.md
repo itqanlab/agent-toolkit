@@ -188,7 +188,10 @@ You choose on every spawn. The spawn step (`core/pm/skills/spawn.md` §3):
 
 1. `fleet pick --role <role> --kind <kind> --ticket <T> --text`: a default and why, from owner
    pins and history.
-2. Decide: take it, or override it with one line why.
+2. Decide: take it, or override it with one line why. A routing note that sends a role to one
+   provider (a handoff, a lane rule) is a preference, not a lock. When that provider is held, take
+   the next one `pick` gives and keep going: never park work or ask the owner because one provider
+   is out. Only `decision: wait` (no enabled executor has budget) parks the spawn.
 3. `fleet start <T> --role <role> ...`: the start file.
 4. `fleet gates check --role <role> --ticket <T>`: the same gate the Claude hook and every lane
    run. A refusal holds on every executor.
