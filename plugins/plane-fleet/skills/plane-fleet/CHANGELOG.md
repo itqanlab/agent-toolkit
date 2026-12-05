@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.5.1] - 2026-12-05
+
+### Fixed
+
+- `fleet prereview run` skips an executor that is on a budget hold or disabled, instead of
+  starting a lane on it. With Neon on a 429 hold, the first lane would hang until its 40 minute
+  timeout before Codex was tried.
+
 ## [4.5.0] - 2026-12-05
 
 ### Changed

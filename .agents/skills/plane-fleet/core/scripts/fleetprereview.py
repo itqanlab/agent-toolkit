@@ -216,6 +216,28 @@ def run_lane(cwd, ticket, brief, out, ex, timeout):
     return r.returncode, msg
 
 
+def live_chain(fc, cwd, chain, check=None):
+    """(executors that may run now, why each other one is skipped). A held executor (quota, 429,
+    backoff) or a disabled one is skipped instead of tried: 2026-12-05, Neon was on a 429 hold for
+    three hours and a lane started on it hangs until its timeout (40 min) before the next is tried."""
+    try:
+        reg = fc.load_registry(cwd)
+    except Exception:
+        return chain, []
+    check = check or (lambda e: fc.budget_check(reg, e))
+    live, skipped = [], []
+    for ex in chain:
+        if fc.disabled(reg, ex["exe"]):
+            skipped.append(f"{ex['exe']}:{ex['model']} (disabled)")
+            continue
+        st = check(ex["exe"])
+        if st.get("state") != "ok":
+            skipped.append(f"{ex['exe']}:{ex['model']} ({st.get('state')}: {st.get('note') or 'over budget'})")
+            continue
+        live.append(ex)
+    return live, skipped
+
+
 def brief_base(fc, project, ticket):
     """The base the PM gave the engineer: the last `Base: origin/<ref>` in its start file (a ticket
     stacked on an open group branch), or None. 2026-12-05: HLMNA-1861 sat on a group branch, and a
@@ -255,6 +277,10 @@ def run(a):
     chain = [{"exe": a.exe, "model": a.model, "effort": a.effort}] if a.exe else \
         (pcfg(cfg).get("executors") or DEFAULT_EXECUTORS)
     timeout = int(a.timeout or pcfg(cfg).get("timeout_sec") or 2400)
+    if not a.exe:
+        chain, skipped = live_chain(fc, cwd, chain)
+        for s in skipped:
+            print(f"prereview: skipping {s}", file=sys.stderr)
     used, msg, code = None, "", None
     for ex in chain:
         lane_out = os.path.join(out_dir, f"lane-{ex['exe']}")
@@ -438,6 +464,10 @@ def selftest():
     check("gate: the prereview lane itself is never held", joint_gate("/", "HLMNA-1 x", "reviewer", "prereview"), None)
     import fleetgates
     check("brief header carries its mode", fleetgates.mode_of(PRE_HEADER.format(ticket="T-1", branch="b", head="h", base="o")), "prereview")
+    fc = fleetctl()
+    st = {"antigravity": "hold", "codex": "ok"}
+    live, skipped = live_chain(fc, os.getcwd(), DEFAULT_EXECUTORS, check=lambda e: {"state": st[e]})
+    check("chain: a held executor is skipped, not tried", ([e["exe"] for e in live], len(skipped)), (["codex"], 1))
     print("prereview selftest:", "FAIL" if fails else "ok")
     return 1 if fails else 0
 
