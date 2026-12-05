@@ -180,6 +180,26 @@ function unpushed(cwd, ticket) {
   }
   return out;
 }
+// Uncommitted edits a lane left in a worktree of its ticket. Unpushed commits miss these
+// (2026-12-05: HLMNA-1850's e5 ended BLOCKED with 11 files, +162 lines of prereview fixes
+// never committed, and the lane said "unpushed 0").
+function uncommitted(cwd, ticket) {
+  const want = String(ticket || "").toLowerCase();
+  if (!want) return [];
+  const out = [];
+  let wt = null;
+  for (const l of lines(git(cwd, ["worktree", "list", "--porcelain"])) || []) {
+    if (l.startsWith("worktree ")) { if (wt) check(wt); wt = { path: l.slice(9) }; }
+    else if (l.startsWith("branch ") && wt) wt.branch = l.slice(7).replace(/^refs\/heads\//, "");
+  }
+  if (wt) check(wt);
+  function check(w) {
+    if (!w.branch || !(w.branch.toLowerCase().includes(want) || w.path.toLowerCase().includes(want))) return;
+    const st = lines(git(w.path, ["status", "--porcelain", "--untracked-files=no"])) || [];
+    if (st.length) out.push({ worktree: w.path, branch: w.branch, files: st.length });
+  }
+  return out;
+}
 // Worktrees and branches are repo-wide (shared git dir), so other live sessions show up too.
 // Keep only entries that name this lane's ticket, e.g. PROJ-12 or proj-12.
 const added = (before, after, ticket) => {
@@ -513,6 +533,8 @@ async function run(opts) {
     if (["engineer", "tester"].includes(opts.role) && result.status !== "refused") {
       const left = unpushed(cwd, opts.ticket);
       if (left.length) result.unpushed = left;
+      const dirty = uncommitted(cwd, opts.ticket);
+      if (dirty.length) result.uncommitted = dirty;
     }
     // An engineer that pushed a new head without `fleet spec green` at it leaves the tester gate
     // shut (2026-12-05: HLMNA-1861 e4 pushed fa6b25a50, record at 7dc7402f6). Say so at the end
@@ -544,6 +566,7 @@ async function run(opts) {
     const summary = `lane ${result.status} · ${executor}/${model} · ${opts.role} ${opts.ticket} · exit ${result.exitCode} · ${Math.round(result.durationMs / 1000)}s · ${paths.result}`;
     const why = (result.status === "deferred" && result.error ? result.error + "\n" : "") +
       (result.unpushed ? result.unpushed.map((u) => `UNPUSHED ${u.branch}: ${u.ahead} local commit(s) up to ${u.head} not on origin. Push them before anything else touches the worktree.\n`).join("") : "") +
+      (result.uncommitted ? result.uncommitted.map((u) => `UNCOMMITTED ${u.branch}: ${u.files} changed file(s) in ${u.worktree} not committed. Commit and push them, or save a patch, before anything resets or removes the worktree.\n`).join("") : "") +
       (result.specStale ? result.specStale.map((p) => `SPEC STALE: ${p}. The tester gate stays shut until it is recorded at the pushed head.\n`).join("") : "");
     process.stdout.write(summary + "\n" + why + verdictNote + (result.lastMessage ? `--- last message ---\n${result.lastMessage}\n` : ""));
     return result;
