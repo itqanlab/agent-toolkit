@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.5.7] - 2026-12-05
+
+### Fixed
+
+- 4.5.5 made a lane count itself: a live lane counts on its process, and the self-exclusion
+  skipped only one spawn row of the caller's ticket and role, so an older row of the same pair
+  counted the caller. HLMNA-1861's spec amend lane deferred itself at load 5 of 12. A lane now
+  leaves out every row of its own ticket and role.
+
 ## [4.5.6] - 2026-12-05
 
 ### Changed
