@@ -13,8 +13,9 @@ opencode or the Antigravity CLI (agy). Everything else in your role skill and th
   `plane.workitem`, `plane__workitem` or similar. Same server, same arguments.
 - Never call the Plane REST API. No curl, no scripts, no Python against it, even if you find a
   key in a config file.
-- If the `plane` tools are missing or fail to start, stop. Report `BLOCKED · plane MCP
-  unavailable` as your final message. Do not work around it.
+- If the `plane` tools are missing or fail to start, use the shell command the lane prompt names
+  (`<fleet>/scripts/fleet plane <tool> '<json>'`, the same server). Only when that fails too,
+  stop and report `BLOCKED · plane MCP unavailable`. Never the REST API.
 - Never open Plane in a browser, and never guess its web address. You don't need the web UI:
   the MCP does everything. The project's Plane is self-hosted, so `app.plane.so` is someone
   else's site. (2026-10-24: a tester lane opened `app.plane.so/<workspace>/browse/<ticket>` in
@@ -24,8 +25,9 @@ opencode or the Antigravity CLI (agy). Everything else in your role skill and th
   to get a URL: that publishes the app's screens to anyone with the link. (Same run: a lane
   uploaded a slot screenshot to catbox.moe.)
 - What your role may do on Plane is in the lane prompt (`roles.<role>.plane` in `executors.json`):
-  `write` (engineer, tester, board), or `read` (planner, reviewer, scanner). A read role never
-  creates, updates or comments, even though the MCP would let it.
+  `write` (engineer, tester, board; the planner writes only its WORK PACK comment), or `read`
+  (reviewer, scanner). A read role never creates, updates or comments, even though the MCP would
+  let it.
 - A read-only lane cannot write the fleet's state files (`fleet verdict`, `fleet spec`, ...).
   When your role would run one, end your report with the exact command lines instead. The PM
   records them (`fleet verdict --from-result`). Never look for a way around the sandbox.

@@ -409,7 +409,10 @@ async function run(opts) {
     const policy = { sandbox, mcp_servers: exe.mcp_servers || [], deny_tools: g.deny_tools || [], write_tools: g.write_tools || [],
       read_tools: g.read_tools || [], seen: join(out, "guard-seen"),
       allow_commands: g.read_only_commands || [], mcp_read_actions: g.mcp_read_actions || "^$",
-      full_deny_commands: g.full_deny_commands || [], denied_log: join(out, "denied.jsonl") };
+      full_deny_commands: g.full_deny_commands || [], denied_log: join(out, "denied.jsonl"),
+      // A role whose job includes Plane writes (planner, reviewer) keeps them in a read-only lane:
+      // read-only is about files, not the board (2026-12-05: a planner could not post its pack).
+      plane_write: role?.plane === "write" };
     for (const f of [policy.denied_log, policy.seen]) rmSync(f, { force: true });
     writeFileSync(join(out, "lane-policy.json"), JSON.stringify(policy, null, 2) + "\n");
     env.FLEET_LANE_POLICY = join(out, "lane-policy.json");
