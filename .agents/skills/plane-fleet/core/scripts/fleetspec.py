@@ -254,6 +254,25 @@ def setup_reds(reds):
     return [(n, m) for n, m in reds if SETUP_RE.search(m or "")]
 
 
+def green_behind(fc, cwd, project, ticket, fetch=True, pr=None):
+    """The reason `spec green` refuses HEAD, or None. Same base as `spec check`: the PR's base, or the
+    trunk for a joint-check branch. Without a base (no PR, gate off) nothing is refused."""
+    import fleetsize
+    try:
+        pr = pr or fleetsize.pr_for_ticket(ticket, cwd) or joint_branch(fc.project_config(cwd), rows_for(fc, project, ticket))
+    except Exception:
+        pr = None
+    base = (pr or {}).get("baseRefName")
+    if not base:
+        return None
+    if fetch:
+        git(cwd, "fetch", "-q", "origin", base, timeout=120)
+    cur, err = is_current(cwd, base, "HEAD")
+    if cur:
+        return None
+    return err or f"HEAD is behind origin/{base}"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="fleet spec")
     ap.add_argument("action", choices=["mark", "amend", "waive", "green", "check", "show", "selftest"])
@@ -368,6 +387,11 @@ def main(argv=None):
         if head and not head.startswith(m.group(1)):
             print(f"refused: the log is for {m.group(1)}, HEAD is {head[:9]}. Run the spec again on HEAD.", file=sys.stderr)
             return 3
+        behind = green_behind(fc, cwd, project, ticket)
+        if behind:
+            print(f"refused: {behind}. Merge it in additively, run the spec again on the merge, then record it. "
+                  "The tester gate refuses a branch behind its base, so a green record here would cost a round.", file=sys.stderr)
+            return 3
         row.update(sha=head or m.group(1), log=os.path.abspath(a.log))
         fc.add_jsonl(path, row)
         print(f"{ticket}: spec green at {row['sha'][:9]}. Push this commit; any later commit needs a new green run.")
@@ -448,6 +472,13 @@ def selftest(check):
         g("add", "."); g("commit", "-q", "-m", "trunk moved"); g("push", "-q", "origin", "develop"); g("fetch", "-q", "origin")
         p = verify_problems(work, {**st, "green": {"sha": head2}, "base": head2}, "feat/ST-1", "develop", fetch=False)
         check("spec: a branch behind its base is refused", any("behind origin/develop" in x for x in p), True)
+        g("checkout", "-q", "feat/ST-1")
+        stand_in = {"headRefName": "feat/ST-1", "baseRefName": "develop"}
+        check("spec green: HEAD behind its base is refused",
+              "behind origin/develop" in (green_behind(fc, work, "p", "ST-1", fetch=False, pr=stand_in) or ""), True)
+        g("merge", "-q", "--no-ff", "--no-edit", "origin/develop")
+        check("spec green: after the merge HEAD is current", green_behind(fc, work, "p", "ST-1", fetch=False, pr=stand_in), None)
+        g("reset", "-q", "--hard", head2)
         # gates with fake config and log
         rows = []
         fc.load_rows = lambda reg: rows
