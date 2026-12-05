@@ -4,6 +4,18 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.5.0] - 2026-12-05
+
+### Changed
+
+- `fleet spec mark` and `fleet spec amend` need the red run's JSON report (`--report`, Jest
+  `--json` or Playwright `--reporter=json`), or `--no-report "<why>"` for unit-only planned files.
+  They refuse a report with no failing test, and refuse when any red test failed in its setup (a
+  Prisma error such as P2002, a beforeEach or beforeAll hook, a module that does not load) instead
+  of on an assertion. 2026-12-05, HLMNA-1860a: 9 of 29 spec reds died on a seed collision and
+  stopped the engineer with a spec dispute.
+- The tester's spec skill shows the report flags in the mark and amend commands.
+
 ## [4.4.0] - 2026-12-05
 
 ### Changed

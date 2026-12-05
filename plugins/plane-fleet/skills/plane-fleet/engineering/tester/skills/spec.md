@@ -28,7 +28,7 @@ is the PM's, not yours.
 
 **After a Reread** (the ticket failed two joint checks and the planner updated the pack): write
 each new case of the pack as a failing test on the ticket branch, record
-`fleet spec amend <T> --files <files> --reason "reread: <class>"`, and report. The engineer
+`fleet spec amend <T> --files <files> --reason "reread: <class>" --report <red run json>`, and report. The engineer
 spawn waits for that amend.
 
 ### 1. Find every case
@@ -99,11 +99,14 @@ between 29 and 64 cases were refused at 25, and each refusal cost a lane and a P
 ```bash
 git fetch origin
 git worktree add .claude/worktrees/spec-<IDENTIFIER>-<n> -b <type>/<IDENTIFIER>-<n>-<slug> origin/<trunk>
-# write the tests, run them red, then:
+# write the tests, run them red with a JSON report, for example
+#   npx jest <files> --json --outputFile=/tmp/spec-<n>.json   or   npx playwright test <files> --reporter=json > /tmp/spec-<n>.json
+# every red must fail on its assertion; `fleet spec mark` refuses a red that dies in a seed or hook. Then:
 git add <test files> && git commit -m "test(spec): <what the ticket promises> (<IDENTIFIER>-<n>)"
 git push -u origin <type>/<IDENTIFIER>-<n>-<slug>
 <fleet>/scripts/fleet spec mark <IDENTIFIER>-<n> --branch <type>/<IDENTIFIER>-<n>-<slug> \
-  --files <comma-separated test files> --run "<the one command that runs exactly these tests>" --visual <N>
+  --files <comma-separated test files> --run "<the one command that runs exactly these tests>" --visual <N> \
+  --report /tmp/spec-<n>.json      # unit-only planned files: --no-report "unit-only: N cases"
 ```
 
 Then record the path list (`engineering/references/verdict-tags.md` §1): `fleet paths set <T> --path "file:line what" ...`
