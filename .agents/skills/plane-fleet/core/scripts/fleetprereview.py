@@ -329,13 +329,19 @@ def run(a):
 
 
 # ---------------------------------------------------------------- gate
-def head_ok(prows, head):
-    """(ok, why) for one head from the prereview rows."""
+def head_ok(prows, head, jrows=None):
+    """(ok, why) for one head from the prereview rows (and, from 4.6.12, the joint rows)."""
     mine = [r for r in prows if same_head(r.get("head"), head)]
     if any(r.get("kind") == "waive" for r in mine):
         return True, "waived"
     runs = [r for r in mine if r.get("kind") == "run" and r.get("finished")]
     if not runs:
+        # 4.6.12: the joint check after a failed joint check is a recheck of the failed items, and
+        # it reads the last failed report itself. The PM waived the prereview by hand on every one
+        # (2026-12-05: 1850 twice, 1860), so it passes here. A run at this head still decides.
+        failed = [r for r in (jrows or []) if r.get("result") == "REWORK" and not same_head(r.get("head"), head)]
+        if failed:
+            return True, f"recheck after the failed joint check at {str(failed[-1].get('head'))[:9]}"
         # 4.6.0: after a CLASS run the PM sends one class round and then the joint check, with no
         # further prereview. A later head with no run of its own passes on that CLASS row.
         cls = [r for i, r in enumerate(prows) if r.get("kind") == "run" and r.get("finished")
@@ -366,7 +372,8 @@ def judge(fc, cfg, cwd, project, ticket):
     head = remote.get(branch)
     if not head:
         return None
-    ok, why = head_ok(prows, head)
+    jrows = [r for r in fc.read_jsonl(fc.state_file("joint", project)) if r.get("ticket") == ticket]
+    ok, why = head_ok(prows, head, jrows)
     if ok:
         return None
     # tests pushed by a tester after a clean prereview do not need a new one
@@ -508,6 +515,12 @@ def selftest():
     check("head ok: a class round after CLASS passes", head_ok(two, "ccc3333")[0], True)
     check("head ok: one blocking run is not CLASS", head_ok(two[:1], "ccc3333")[0], False)
     check("head ok: a run at the class-round head still decides", head_ok(two + [{"kind": "run", "finished": True, "blocking": 1, "head": "ccc3333"}], "ccc3333")[0], False)
+    jr = [{"result": "REWORK", "head": "aaa1111"}]
+    check("head ok: recheck after a failed joint passes", head_ok([], "bbb2222", jr)[0], True)
+    check("head ok: no recheck at the failed head itself", head_ok([], "aaa1111", jr)[0], False)
+    check("head ok: a passed joint is not a recheck", head_ok([], "bbb2222", [{"result": "PASS", "head": "aaa1111"}])[0], False)
+    check("head ok: a blocking run at the recheck head still decides",
+          head_ok([{"kind": "run", "finished": True, "blocking": 1, "head": "bbb2222"}], "bbb2222", jr)[0], False)
     prev = [{"kind": "run", "finished": True, "blocking": 1, "head": "aaa1111"}]
     check("class: a second blocking head signals", class_signal(prev, "bbb2222", 2), True)
     check("class: a clean run never signals", class_signal(prev, "bbb2222", 0), False)

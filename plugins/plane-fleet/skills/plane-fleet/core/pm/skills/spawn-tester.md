@@ -13,7 +13,11 @@ no PR. Then:
    pushed head (`fleet prereview check <T>` exits 0). Without it the gate refuses both halves,
    on Claude or on a lane. An engineer `CAP` on the prereview: read its open lines and rule, then
    `fleet prereview waive <T> --head <sha> --reason "..."` or send it back. A tester's test-only
-   commit after a clean prereview needs no new one. (`engineering/engineer/skills/open-pr.md` §4 step 4b)
+   commit after a clean prereview needs no new one. The recheck after a failed joint check needs
+   none either: the gate passes a new head on its own once the ticket has a REWORK joint row, and
+   the recheck halves read the failed report themselves (4.6.12; the PM had waived 1850 twice and
+   1860 by hand). A prereview the engineer did run at that head still decides.
+   (`engineering/engineer/skills/open-pr.md` §4 step 4b)
 1. `fleet check angles <T> --head origin/<branch>` prints the review angles (client, server,
    data) from the touched paths.
 2. Spawn both on that head, at the same time, each blind to the other: the tester (`fleet-tester`,
