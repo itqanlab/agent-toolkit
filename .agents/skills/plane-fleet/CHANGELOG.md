@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.3] - 2026-12-05
+
+### Changed
+
+- The prereview chain tries Ollama (deepseek-v4-pro, then mistral-large-4) after Neon and
+  before Codex. It is read-only work, Codex is the scarce engineer budget, and the engineers are
+  mostly on Codex, so a different family reads their code. With Neon on hold, every prereview
+  this morning ran on Codex.
+
 ## [4.6.2] - 2026-12-05
 
 ### Fixed

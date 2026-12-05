@@ -39,6 +39,10 @@ if HERE not in sys.path:
 
 DEFAULT_EXECUTORS = [
     {"exe": "antigravity", "model": "gemini-4-neon", "effort": "high"},
+    # Ollama before Codex: a prereview is read-only, Codex is the scarce engineer budget, and most
+    # engineers run on Codex, so another family reads their code (2026-12-05, Codex at 16% weekly).
+    {"exe": "claude-ollama", "model": "deepseek-v4-pro:0813"},
+    {"exe": "claude-ollama", "model": "mistral-large-4"},
     {"exe": "codex", "model": "gpt-6.1-sol", "effort": "high"},
 ]
 FINDING_LINE = re.compile(r'^\s*(?:[-*]\s*)?(?:FINDING:?\s*)?(P[0-3]\s+(?:diff|case:\s*\S+|ticket:\s*".+?"|path:\s*\d+|newpath|other)\s*:\s*.+)$', re.I)
@@ -484,9 +488,12 @@ def selftest():
     import fleetgates
     check("brief header carries its mode", fleetgates.mode_of(PRE_HEADER.format(ticket="T-1", branch="b", head="h", base="o")), "prereview")
     fc = fleetctl()
-    st = {"antigravity": "hold", "codex": "ok"}
+    st = {"antigravity": "hold", "claude-ollama": "hold", "codex": "ok"}
     live, skipped = live_chain(fc, os.getcwd(), DEFAULT_EXECUTORS, check=lambda e: {"state": st[e]})
-    check("chain: a held executor is skipped, not tried", ([e["exe"] for e in live], len(skipped)), (["codex"], 1))
+    check("chain: a held executor is skipped, not tried", ([e["exe"] for e in live], len(skipped)), (["codex"], 3))
+    st["claude-ollama"] = "ok"
+    live, _ = live_chain(fc, os.getcwd(), DEFAULT_EXECUTORS, check=lambda e: {"state": st[e]})
+    check("chain: Ollama comes before Codex", live[0]["exe"], "claude-ollama")
     prev = [{"kind": "run", "finished": True, "blocking": 1, "head": "aaa1111"}]
     check("class: a second blocking head signals", class_signal(prev, "bbb2222", 2), True)
     check("class: a clean run never signals", class_signal(prev, "bbb2222", 0), False)
