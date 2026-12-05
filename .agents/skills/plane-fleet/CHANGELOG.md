@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.5.4] - 2026-12-05
+
+### Fixed
+
+- The rework hard limit counted one round twice when the reviewer recorded a short sha and the
+  tester the full one. HLMNA-1861 had two failed rounds and was refused as if it had three. Five
+  hlmna-sys tickets were over-counted by one (1811, 1825, 1831, 1842, 1861). `rounds_done` now
+  joins a short and a full sha of one commit, as `head_verdicts` already did.
+
 ## [4.5.3] - 2026-12-05
 
 ### Changed
