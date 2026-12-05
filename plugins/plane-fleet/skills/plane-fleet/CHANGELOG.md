@@ -4,6 +4,11 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.13] - 2026-12-05
+
+### Added
+- `fleet status` shows an `IDLE after lane end` line: a ticket whose last lane ended over 15 minutes ago with nothing started since. It skips tickets whose latest joint check passed and tickets on a qa-approved or group PR, since those wait on CI. On 2026-12-05 the HLMNA-1829 spec amend finished green and sat 30 minutes, because the PM's waiter was armed on another lane.
+
 ## [4.6.12] - 2026-12-05
 
 ### Changed
