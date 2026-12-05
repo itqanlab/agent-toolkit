@@ -98,10 +98,18 @@ had; paid orders with no cashout date met the release gate. Each was knowable be
 1. `<fleet>/scripts/fleet pack init <T> --title "<ticket title>" --cwd <repo>` copies the template
    (`core/planner/work-pack.md`) to `<state_home>/packs/<project>/<T>/work-pack.md` and prints the
    path. Write the pack there. Keep the headings as they are: other tools read them.
-2. Fill it from the ticket, its comments and the code:
+2. Save the ticket body (as markdown or the raw `description_html`) and every comment that decides a
+   rule (an owner ruling, a client amendment) to `ticket.md` next to the pack, before you write it.
+3. Fill it from the ticket, its comments and the code:
    - **Tasks**: numbered and concrete, each tied to files. "Do everything" becomes the list.
    - **Owned paths**: the files and globs the ticket owns. The spec tester turns them into
      `fleet paths`.
+   - **Ticket lines**: `fleet pack lines <T>` prints one row per sentence of §3, §3b, §3c, the tests
+     and any decision or amendment heading in `ticket.md`. End each row with `→ <case ids>`, or
+     `→ out: <why, and the ticket that owns it>`. A sentence with no case is the gap a review
+     finds later. (2026-12-04/05, one project: "nobody loses or gains access on deploy" on one
+     ticket and a bearer-change warning on another were in the ticket and in no case; both came
+     back as blocking findings.)
    - **Case list by class**: one `###` heading per class (every error code of an integration,
      every role, every viewport, every state the ticket touches), the cases under it. A class,
      never one example of it.
@@ -116,12 +124,12 @@ had; paid orders with no cashout date met the release gate. Each was knowable be
      nobody rules on size mid-run.
    - **Open questions**: `none`, or a numbered list, each with `Recommendation:`. They are asked
      once, before the spec tester starts.
-3. A ticket you judge trivial (a label, one config value, under about 50 lines, no money, report
+4. A ticket you judge trivial (a label, one config value, under about 50 lines, no money, report
    or migration) may get a light pack: `Pack: light` and `Trivial: <why>`, with the tasks, the
    owned paths and the open questions.
-4. `<fleet>/scripts/fleet pack check <T> --cwd <repo>` must print `ok`. Exit 3 lists what is
+5. `<fleet>/scripts/fleet pack check <T> --cwd <repo>` must print `ok`. Exit 3 lists what is
    missing. The spawn hook refuses the spec tester until it passes (`fleet.plan_first.gates`).
-5. Post one ticket comment that starts with `WORK PACK:`: the pack path, the pack kind and tags,
+6. Post one ticket comment that starts with `WORK PACK:`: the pack path, the pack kind and tags,
    the number of tasks and cases, and the open questions with your recommendations. It is the
    only Plane write you make.
 
@@ -133,6 +141,7 @@ engineer spawn is refused until you finish. Read both joint reports
 the area as a class: what is the rule, and where else does it run? Write the result, one of:
 
 - **cases**: the case list gets every class the failures belong to, whole. Flows and paths too.
+  A pack without `## Ticket lines` gets it now, from a fresh `ticket.md` with every comment since.
 - **plan**: the tasks were wrong. Write the new tasks and cases in the pack.
 - **split**: two outcomes in one ticket. Write the split as a plan for fleet-board.
 - **question**: a rule only the owner can decide. Write it with your recommendation.

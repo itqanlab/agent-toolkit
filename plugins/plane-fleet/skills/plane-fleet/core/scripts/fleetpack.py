@@ -40,10 +40,20 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.normpath(os.path.join(HERE, "..", "planner", "work-pack.md"))
 
-TASKS, OWNED, CASES, CLASSES, FLOWS, DATA, SIZE, QUESTIONS = (
-    "Tasks", "Owned paths", "Case list by class", "Bug classes", "Flows that exist today", "Data check", "Size and allowance",
-    "Open questions")
-SECTIONS = (TASKS, OWNED, CASES, CLASSES, FLOWS, DATA, SIZE, QUESTIONS)
+TASKS, OWNED, LINES, CASES, CLASSES, FLOWS, DATA, SIZE, QUESTIONS = (
+    "Tasks", "Owned paths", "Ticket lines", "Case list by class", "Bug classes", "Flows that exist today", "Data check",
+    "Size and allowance", "Open questions")
+SECTIONS = (TASKS, OWNED, LINES, CASES, CLASSES, FLOWS, DATA, SIZE, QUESTIONS)
+# The ticket body as the planner read it, saved next to the pack. "Ticket lines" quotes each testable
+# line of it and names the cases that cover it. (2026-12-04/05, one project: three blocking findings
+# were ticket sentences no case covered, a warning on 1824 twice and "nobody loses access" on 1834.)
+TICKET_FILE = "ticket.md"
+# Packs whose Planner: date is older keep passing without the section; a Reread adds it.
+LINES_SINCE = "2026-12-05"
+TRACE_HEADS = re.compile(r"required|must not|invariant|acceptance|done when|decision|rule|behaviou?r|amend|tests?\b", re.I)
+SKIP_HEADS = re.compile(r"investigate|symptom|root cause|definition of done|^\W*\d*\W*scope\b", re.I)
+SENT_RE = re.compile(r"(?<=[.;!?])\s+(?=[A-Z\u0600-\u06FF\"(])")
+ARROW_RE = re.compile(r"\s(?:→|->)\s*")
 # The kinds of bug a review found one instance at a time, round after round (2026-12-04: late replies
 # in three tickets, an access change in one over three rounds, leaks on some write paths, failure
 # paths that left a loading flag or dropped an audit row). Every full pack says, for each, whether
@@ -94,13 +104,98 @@ def parse(text):
     return {"meta": meta, "sections": sections}
 
 
+def html_to_text(text):
+    t = re.sub(r"(?i)<h(\d)[^>]*>", lambda m: "\n" + "#" * int(m.group(1)) + " ", text or "")
+    t = re.sub(r"(?i)<li[^>]*>", "\n- ", t)
+    t = re.sub(r"(?i)<br\s*/?>|</p>|</h\d>|</li>", "\n", t)
+    t = re.sub(r"<[^>]+>", "", t)
+    return t.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").replace("&quot;", '"').replace("&#39;", "'")
+
+
+def ticket_items(text):
+    """The testable lines of a ticket body: the list items under a required-behaviour, must-not, invariant,
+    acceptance or decision heading. A body with none of those headings: every list item outside the
+    investigate, symptom, root cause, scope and done sections."""
+    cur, picked, every, headed = None, [], [], False
+    for line in html_to_text(text).splitlines():
+        h = re.match(r"^\s*#{1,6}\s+(.*)", line)
+        if h:
+            cur = h.group(1).strip()
+            headed |= bool(TRACE_HEADS.search(cur)) and not SKIP_HEADS.search(cur)
+            continue
+        m = re.match(r"^\s*(?:\d+[.)]|[-*])\s+(?:\[[ xX]\]\s+)?(.*\S)", line)
+        if not m or len(norm(m.group(1))) < 8:
+            continue
+        skip = bool(cur and SKIP_HEADS.search(cur))
+        # one row per sentence: a second sentence in a bullet is its own rule (1824's bearer warning was one)
+        sents = [x.strip() for x in SENT_RE.split(m.group(1).strip()) if len(norm(x)) >= 8]
+        if not skip:
+            every += sents
+        if cur and not skip and TRACE_HEADS.search(cur):
+            picked += sents
+    return picked if headed else every
+
+
+def norm(s):
+    s = re.sub(r"[`*_\"'“”‘’«»]", "", (s or "").lower())
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", s)).strip()
+
+
+def case_ids(cases_body):
+    """Ids a 'Ticket lines' row may name: letter-number ids written in the case list, and the item numbers."""
+    ids = set(re.findall(r"\b[A-Z]{1,3}\d{1,3}\b", cases_body or ""))
+    ids |= {m.group(1) for m in re.finditer(r"(?m)^\s*(\d+)[.)]\s+\S", cases_body or "")}
+    return ids
+
+
+def trace(secs, ticket_text=None):
+    """Problems with the 'Ticket lines' section: rows with no target or an unknown case id, and ticket
+    lines no row quotes."""
+    probs = []
+    body = secs.get(LINES, "")
+    rows = [l.strip() for l in body.splitlines() if ITEM_RE.match(l)]
+    ids = case_ids(secs.get(CASES, ""))
+    bad, unknown = [], []
+    for r in rows:
+        parts = ARROW_RE.split(r, maxsplit=1)
+        tgt = parts[1].strip() if len(parts) == 2 else ""
+        if re.match(r"(?i)out\s*:\s*\S", tgt):
+            continue
+        refs = re.findall(r"\b(?:[A-Z]{1,3}\d{1,3}|\d{1,3})\b", tgt)
+        if not refs:
+            bad.append(r[:70])
+            continue
+        unknown += [x for x in refs if x not in ids]
+    if bad:
+        probs.append(f"'## {LINES}' row(s) without '→ <case ids>' or '→ out: <why>': {' | '.join(bad[:3])}")
+    if unknown:
+        probs.append(f"'## {LINES}' names case id(s) the case list does not have: {', '.join(sorted(set(unknown))[:8])}")
+    if ticket_text is not None:
+        have = norm(body)
+        missing = [it for it in ticket_items(ticket_text) if norm(it)[:60] not in have]
+        if missing:
+            probs.append(f"{len(missing)} ticket line(s) with no row in '## {LINES}' (quote each as written, then "
+                         f"'→ <case ids>' or '→ out: <why>'): " + " | ".join(m[:70] for m in missing[:4]))
+    return probs
+
+
+def lines_skeleton(ticket_text):
+    return "\n".join(f'- "{it}" → {{{{case ids, or out: why}}}}' for it in ticket_items(ticket_text))
+
+
 def tags_of(meta):
     raw = (meta.get("tags") or "").lower()
     return [t for t in re.split(r"[\s,;/]+", raw) if t and t != "none"]
 
 
-def check(text, ticket=None):
-    """(problems, info). problems is [] when the pack passes."""
+def lines_due(meta):
+    m = re.search(r"\d{4}-\d{2}-\d{2}", meta.get("planner") or "")
+    return not m or m.group(0) >= LINES_SINCE
+
+
+def check(text, ticket=None, ticket_text=None):
+    """(problems, info). problems is [] when the pack passes. ticket_text, when given, is the saved ticket
+    body every line of which 'Ticket lines' must quote."""
     p = parse(text)
     meta, secs = p["meta"], p["sections"]
     probs = []
@@ -127,6 +222,8 @@ def check(text, ticket=None):
         if tags:
             probs.append(f"a {'/'.join(tags)} ticket is never trivial: write a full pack")
     required = [TASKS, OWNED, QUESTIONS] + ([CASES, CLASSES, SIZE] if kind != "light" else [])
+    if kind != "light" and (lines_due(meta) or LINES in secs):
+        required.append(LINES)
     if changes == "yes":
         required.append(FLOWS)
     if tags:
@@ -139,6 +236,8 @@ def check(text, ticket=None):
     for s in (TASKS, OWNED, CASES):
         if s in required and secs.get(s) and not ITEM_RE.search(secs[s]):
             probs.append(f"section '## {s}' has no list item")
+    if LINES in required and secs.get(LINES):
+        probs += trace(secs, ticket_text)
     if CLASSES in required and secs.get(CLASSES):
         body = secs[CLASSES].lower()
         missing = [c for c in BUG_CLASSES if not re.search(rf"(?m)^\s*(\d+[.)]|[-*])?\s*\**{re.escape(c)}\**\s*:\s*(yes|no)\b", body)]
@@ -177,7 +276,14 @@ def check_ticket(fc, project, ticket):
     path = pack_path(fc, project, ticket)
     if not os.path.exists(path):
         return False, [f"no work pack at {path}"], {}
-    probs, info = check(open(path, errors="replace").read(), ticket)
+    text = open(path, errors="replace").read()
+    tpath = os.path.join(os.path.dirname(path), TICKET_FILE)
+    ttext = open(tpath, errors="replace").read() if os.path.exists(tpath) else None
+    probs, info = check(text, ticket, ttext)
+    meta = parse(text)["meta"]
+    if ttext is None and (meta.get("pack") or "").lower() == "full" and lines_due(meta):
+        probs.append(f"no {TICKET_FILE} next to the pack: save the ticket body and every comment that decides a rule "
+                     f"to {tpath}, then quote each line in '## {LINES}' (`fleet pack lines {ticket}` prints the rows)")
     info["path"] = path
     info["hash"] = pack_hash(path)
     return True, probs, info
@@ -235,7 +341,7 @@ def refusal(st, role):
 # ---------------------------------------------------------------- cli
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="fleet pack")
-    ap.add_argument("action", choices=["path", "init", "show", "check", "reread", "selftest"])
+    ap.add_argument("action", choices=["path", "init", "show", "check", "lines", "reread", "selftest"])
     ap.add_argument("ticket", nargs="?")
     ap.add_argument("--title", default="")
     ap.add_argument("--outcome", choices=REREAD_OUTCOMES)
@@ -270,6 +376,11 @@ def main(argv=None):
         text = open(TEMPLATE).read().replace("{{TICKET}}", ticket)
         if a.title.strip():
             text = text.replace("{{title}}", a.title.strip(), 1)
+        tpath = os.path.join(os.path.dirname(path), TICKET_FILE)
+        if os.path.exists(tpath):
+            rows = lines_skeleton(open(tpath, errors="replace").read())
+            if rows:
+                text = re.sub(rf"(?ms)(^## {LINES}\s*\n\n).*?(?=^## )", lambda m: m.group(1) + rows + "\n\n", text, count=1)
         open(path, "w").write(text)
         print(path)
         return 0
@@ -278,6 +389,13 @@ def main(argv=None):
             print(f"{ticket}: no work pack at {path}", file=sys.stderr)
             return 4
         sys.stdout.write(open(path, errors="replace").read())
+        return 0
+    if a.action == "lines":
+        tpath = os.path.join(os.path.dirname(path), TICKET_FILE)
+        if not os.path.exists(tpath):
+            print(f"{ticket}: no {TICKET_FILE} at {tpath}. Save the ticket body there first.", file=sys.stderr)
+            return 4
+        print(lines_skeleton(open(tpath, errors="replace").read()))
         return 0
     if a.action == "check":
         exists, probs, info = check_ticket(fc, project, ticket)
@@ -322,7 +440,7 @@ Ticket: ST-1
 Pack: full
 Tags: money
 Changes existing: yes
-Planner: fleet-planner, 2026-12-04
+Planner: fleet-planner, 2026-12-05
 
 ## Tasks
 
@@ -331,6 +449,11 @@ Planner: fleet-planner, 2026-12-04
 ## Owned paths
 
 - `libs/server/refund.ts`
+
+## Ticket lines
+
+- "Two refunds sent at once book one refund" → 1
+- "The cashier screen redesign" → out: HLMNA-9 owns it
 
 ## Case list by class
 
@@ -406,6 +529,26 @@ def selftest(check):
     check("pack: a money ticket is never light", any("never trivial" in p for p in check_pack(light.replace("Tags: none", "Tags: money"), "ST-3")), True)
     check("pack: a full pack needs the case list", any("Case list by class' is missing" in p
                                                        for p in check_pack(light.replace("Pack: light", "Pack: full"), "ST-3")), True)
+    tk = "<h2>3. Required behaviour (decided)</h2><ul><li>Two refunds sent at once book one refund</li></ul>" \
+         "<h2>4. Scope</h2><ul><li>The cashier screen redesign is out</li></ul>"
+    check("lines: the ticket's required lines are picked, scope is not", ticket_items(tk), ["Two refunds sent at once book one refund"])
+    check("lines: a ticket with no known heading traces every list item", ticket_items("- first rule here\n- second rule here"),
+          ["first rule here", "second rule here"])
+    check("lines: a pack that quotes every ticket line passes", check_pack(GOOD, "ST-1", tk), [])
+    tk2 = tk.replace("</li></ul><h2>4", "</li><li>A refund over the paid amount is refused</li></ul><h2>4")
+    check("lines: a ticket line with no row fails", any("1 ticket line(s) with no row" in p for p in check_pack(GOOD, "ST-1", tk2)), True)
+    check("lines: a row with no target fails",
+          any("without" in p for p in check_pack(GOOD.replace("one refund\" → 1", "one refund\""), "ST-1")), True)
+    check("lines: an unknown case id fails",
+          any("does not have: 7" in p for p in check_pack(GOOD.replace("one refund\" → 1", "one refund\" → 7"), "ST-1")), True)
+    check("lines: a full pack without the section fails",
+          any("Ticket lines' is missing" in p for p in check_pack(re.sub(r"(?s)## Ticket lines.*?(?=## Case)", "", GOOD), "ST-1")), True)
+    check("lines: the skeleton has one row per line, with a placeholder", lines_skeleton(tk),
+          '- "Two refunds sent at once book one refund" → {{case ids, or out: why}}')
+    old = re.sub(r"(?s)## Ticket lines.*?(?=## Case)", "", GOOD).replace("2026-12-05", "2026-12-04")
+    check("lines: a pack planned before the cutoff passes without the section", check_pack(old, "ST-1"), [])
+    check("lines: a pack planned on the cutoff needs it",
+          any("Ticket lines' is missing" in p for p in check_pack(old.replace("2026-12-04", LINES_SINCE), "ST-1")), True)
     check("pack: an empty section fails", any("Tasks' has no list item" in p or "Tasks' is empty" in p
                                               for p in check_pack(GOOD.replace("1. Lock the order row before the refund (`libs/server/refund.ts`)", ""), "ST-1")), True)
     # the gate
@@ -424,6 +567,11 @@ def selftest(check):
         open(pack_path(fc, "st", "ST-1"), "w").write(GOOD.replace("Allowance: none\n", ""))
         check("pack gate: a failing pack is refused", "Allowance" in (spawn_gate(d, "tester spec ST-1", "tester") or {}).get("why", ""), True)
         open(pack_path(fc, "st", "ST-1"), "w").write(GOOD)
+        check("pack gate: a full pack with no ticket.md is refused", "no ticket.md" in (spawn_gate(d, "tester spec ST-1", "tester") or {}).get("why", ""), True)
+        tfile = os.path.join(os.path.dirname(pack_path(fc, "st", "ST-1")), TICKET_FILE)
+        open(tfile, "w").write("## 3. Required behaviour\n- Two refunds sent at once book one refund\n- A refund over the paid amount is refused\n")
+        check("pack gate: a ticket line with no row is refused", "no row" in (spawn_gate(d, "tester spec ST-1", "tester") or {}).get("why", ""), True)
+        open(tfile, "w").write("## 3. Required behaviour\n- Two refunds sent at once book one refund\n")
         check("pack gate: a passing pack lets the spec tester start", spawn_gate(d, "tester spec ST-1", "tester"), None)
         check("pack gate: with spec first on, the engineer is left to the spec gate", spawn_gate(d, "engineer ST-9", "engineer"), None)
         fc.add_jsonl(fc.state_file("spec", "st"), {"ticket": "ST-4", "kind": "mark", "sha": "x", "files": ["a"]})
@@ -443,8 +591,8 @@ def selftest(check):
         shutil.rmtree(d, ignore_errors=True)
 
 
-def check_pack(text, ticket):
-    return check(text, ticket)[0]
+def check_pack(text, ticket, ticket_text=None):
+    return check(text, ticket, ticket_text)[0]
 
 
 if __name__ == "__main__":
