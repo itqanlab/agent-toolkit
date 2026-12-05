@@ -274,6 +274,13 @@ by key; lists and plain values replace.
       "angles": {}                       // OPTIONAL. {"client": ["apps/web/**"], "server": [...], "data": [...]}:
                                          // globs that pick the reviewer's angles; empty = built-in path rules
     },
+    "prereview": {                       // OPTIONAL, 4.2. Only with joint_check.gates on (core/scripts/fleetprereview.py)
+      "gate": true,                      // false: the tester and reviewer no longer wait for a clean prereview
+      "executors": [                     // first one that finishes wins; default antigravity gemini-4-neon, then codex
+        {"exe": "antigravity", "model": "gemini-4-neon", "effort": "high"}
+      ],
+      "timeout_sec": 2400
+    },
     // Turn both on together, between runs. A ticket already in flight carries on under the old rules.
     "rework": {                          // spawn hook gates on rework rounds (engineering/references/verdict-tags.md)
       "gates": false,                    // first engineer needs `fleet paths`; a rework engineer needs a reviewer and a

@@ -49,7 +49,9 @@ Delete this comment when you are done.
 here. These are the kinds of bug a review otherwise finds one instance per round.
 - late replies: a screen or drawer loads data while the user can act (select, switch, submit). An
   older reply must never replace newer state or decide what gets submitted. One case per load,
-  with replies resolved out of order, driving the real component method.
+  with replies resolved out of order, driving the real component method. When the project's
+  stack pack names a shared helper for it, every load uses that helper; a hand-rolled counter
+  is a finding. (2026-12-04/05, one project: 17 of 47 blocking findings were this class.)
 - access baseline: the ticket touches permissions, guards, menus or seeds. Write the table of who
   can see and do what on the trunk today, and the same table after. Every row that changes must be
   one the ticket asks for; every other row stays the same, with a case.

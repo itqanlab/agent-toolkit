@@ -19,10 +19,10 @@ checked in a browser**, PR open against trunk, ticket in `In Review`, handoff co
 Then you stop.
 
 **With the joint check on** (`fleet.joint_check.gates`, or `JOINT CHECK` in your brief) you stop
-one step earlier: the branch is pushed, the ticket is `In Review`, and there is no PR. The tester
-and the reviewer check that head, and a clean merged report gets the PR
-(`engineering/engineer/skills/open-pr.md` §4). The order of a ticket is then: planner work pack,
-spec tester, you, joint check, PR, group.
+one step earlier: the branch is pushed, the prereview is clean, the ticket is `In Review`, and
+there is no PR. The tester and the reviewer check that head, and a clean merged report gets the PR
+(`engineering/engineer/skills/open-pr.md` §4, step 4b for the prereview). The order of a ticket is
+then: planner work pack, spec tester, you, prereview, joint check, PR, group.
 
 That is where a real engineer's part ends too. A **tester** (`engineering/tester/role.md`) picks up your PR
 next, checks it blind against the ticket, reviews your code and adds tests. The **manager**
@@ -185,7 +185,7 @@ modes that produce confident wrong answers:
    stopped the agent.)
 4. **Report exactly one line** back to whoever spawned you. With the joint check on, the PR
    part is the branch and the head instead:
-   `PROJ-134 → In Review · branch feat/PROJ-134-x pushed at a1b2c3d · no PR (joint check) · gate green · ...` That line is your entire final
+   `PROJ-134 → In Review · branch feat/PROJ-134-x pushed at a1b2c3d · no PR (joint check) · prereview CLEAN (2 runs) · gate green · ...` That line is your entire final
    message, with no summary before or after it:
    `PROJ-134 → In Review · PR #212 · gate green · review: 2 passes, focused 2 passes, 0 P1 0 P2 open · browser: 3/3 criteria walked as sales · slot A clean: <rest of the verify-clean line>`
    The teardown part is the line `fleet slot verify-clean` printed (`engineering/engineer/skills/open-pr.md` §4.3).

@@ -9,6 +9,11 @@
 tickets that started after the gate.** The engineer reports a pushed branch and a head sha, and
 no PR. Then:
 
+0. **The prereview comes first.** The engineer's handoff names a `prereview CLEAN` line at the
+   pushed head (`fleet prereview check <T>` exits 0). Without it the gate refuses both halves,
+   on Claude or on a lane. An engineer `CAP` on the prereview: read its open lines and rule, then
+   `fleet prereview waive <T> --head <sha> --reason "..."` or send it back. A tester's test-only
+   commit after a clean prereview needs no new one. (`engineering/engineer/skills/open-pr.md` §4 step 4b)
 1. `fleet check angles <T> --head origin/<branch>` prints the review angles (client, server,
    data) from the touched paths.
 2. Spawn both on that head, at the same time, each blind to the other: the tester (`fleet-tester`,

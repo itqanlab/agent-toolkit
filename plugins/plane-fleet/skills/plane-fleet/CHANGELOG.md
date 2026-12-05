@@ -4,6 +4,35 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.2.0] - 2026-12-05
+
+### Added
+
+- `fleet prereview run <T>`: after its push, the engineer runs the reviewer's own start file
+  (card, work pack bug classes, path list, the last failed joint report) on another model,
+  read-only, in a fresh process. Default Antigravity gemini-4-neon, then Codex
+  (`fleet.prereview.executors`). Two checks run without a model: spec files changed by a
+  non-test commit after the spec record (blocking), and changed files the work pack and path
+  list never name (a warning for the handoff). Exit 0 clean, 3 blocking, 4 not finished. It never
+  records a `fleet verdict`, so the joint counts stay clean. Cap: 2 runs, then `CAP`.
+- Spawn gate `prereview`: with `fleet.joint_check.gates` on, a tester (not spec mode) and the
+  reviewer are refused until the ticket's branch head on origin has a clean prereview or a PM
+  waiver (`fleet prereview waive <T> --head <sha> --reason`). Test-only commits after a clean
+  run pass. The branch is found on origin by the ticket id. Off: `fleet.prereview.gate: false`,
+  or `touch <state_home>/prereview-gate-off` on the owner's word.
+- Work pack, late replies class: when the stack pack names a shared helper, every load uses it,
+  and a hand-rolled counter is a finding.
+- Prereview reads a stacked ticket's base from the engineer's start file (`Base: origin/<ref>`).
+
+  Why: 2026-12-04/05, one project, 23 tickets under the joint check, 8 passed the first check;
+  the reviewer found 36 of the 47 blocking findings. The engineer met that checklist only after
+  a failed round.
+
+### Fixed
+
+- Antigravity read-only lane guard: a pipe, `;`, `<`, `>` or `&` inside quotes is literal, so
+  `grep -n "a\|b"` runs. `$` and backticks inside double quotes are still refused.
+
 ## [4.1.6] - 2026-12-05
 
 ### Fixed

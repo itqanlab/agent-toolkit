@@ -45,7 +45,11 @@ if (policy.sandbox !== "read-only") say(null);
 if ((policy.write_tools || []).includes(name)) deny(name, `${name} writes; this lane is read-only.`);
 if (name === "run_command") {
   const cmd = String(args.CommandLine || "").trim();
-  if (/[;&|<>`$\n]/.test(cmd)) deny(name, `One plain command per call in a read-only lane: no pipes, redirects, && or $(...). Got: ${cmd}`);
+  // Quoted text is literal to the shell, so `grep -n "a\|b"` is one plain command (2026-12-05: a
+  // reviewer's alternation grep was refused). Single quotes hide everything; double quotes still
+  // expand $ and backticks, so those stay refused. A newline anywhere is refused.
+  const bare = cmd.replace(/'[^']*'/g, "''").replace(/"((?:[^"\\$`]|\\.)*)"/g, '""');
+  if (/\n/.test(cmd) || /[;&|<>`$"']/.test(bare.replace(/''|""/g, ""))) deny(name, `One plain command per call in a read-only lane: no pipes, redirects, && or $(...). Got: ${cmd}`);
   // listed commands that can still write or run something else through a flag
   if (/(^|\s)(--pre(-glob)?|--output|--ext-diff|--web|--exec|--open-files-in-pager)(=|\s|$)/.test(cmd)) deny(name, `That flag writes or runs another program; this lane is read-only. Got: ${cmd}`);
   // `git -C <dir> <read subcommand>` is the same read as running it from <dir> (2026-12-05: a
