@@ -334,6 +334,14 @@ def head_ok(prows, head):
     if any(r.get("kind") == "waive" for r in mine):
         return True, "waived"
     runs = [r for r in mine if r.get("kind") == "run" and r.get("finished")]
+    if not runs:
+        # 4.6.0: after a CLASS run the PM sends one class round and then the joint check, with no
+        # further prereview. A later head with no run of its own passes on that CLASS row.
+        cls = [r for i, r in enumerate(prows) if r.get("kind") == "run" and r.get("finished")
+               and not same_head(r.get("head"), head)
+               and (r.get("class_signal") or class_signal(prows[:i], r.get("head"), r.get("blocking") or 0))]
+        if cls:
+            return True, f"class round after CLASS at {str(cls[-1].get('head'))[:9]}"
     if runs and runs[-1].get("blocking") == 0:
         return True, "clean"
     if runs:
@@ -494,6 +502,11 @@ def selftest():
     st["claude-ollama"] = "ok"
     live, _ = live_chain(fc, os.getcwd(), DEFAULT_EXECUTORS, check=lambda e: {"state": st[e]})
     check("chain: Ollama comes before Codex", live[0]["exe"], "claude-ollama")
+    two = [{"kind": "run", "finished": True, "blocking": 1, "head": "aaa1111"},
+           {"kind": "run", "finished": True, "blocking": 2, "head": "bbb2222"}]
+    check("head ok: a class round after CLASS passes", head_ok(two, "ccc3333")[0], True)
+    check("head ok: one blocking run is not CLASS", head_ok(two[:1], "ccc3333")[0], False)
+    check("head ok: a run at the class-round head still decides", head_ok(two + [{"kind": "run", "finished": True, "blocking": 1, "head": "ccc3333"}], "ccc3333")[0], False)
     prev = [{"kind": "run", "finished": True, "blocking": 1, "head": "aaa1111"}]
     check("class: a second blocking head signals", class_signal(prev, "bbb2222", 2), True)
     check("class: a clean run never signals", class_signal(prev, "bbb2222", 0), False)

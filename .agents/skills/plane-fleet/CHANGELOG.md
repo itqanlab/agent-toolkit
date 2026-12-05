@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.4] - 2026-12-05
+
+### Changed
+
+- The prereview gate lets a class round through. A head with no prereview of its own passes when
+  an earlier head was a CLASS run (it also works out CLASS for rows logged before 4.6.0). A run at
+  the new head still decides if someone made one. The PM no longer waives by hand after a class
+  round (HLMNA-1848 at 3e684499d passes on its CLASS row at 0e141c125).
+
 ## [4.6.3] - 2026-12-05
 
 ### Changed
