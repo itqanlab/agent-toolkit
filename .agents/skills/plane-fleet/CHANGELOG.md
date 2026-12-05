@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.5.3] - 2026-12-05
+
+### Changed
+
+- The tester's spec skill covers a unit spec for a module that does not exist yet: commit it on
+  the local branch, do not push (the import fails the pre-push hook), record with
+  `--no-report "unit-only: N cases, local <sha>"`, keep the local branch. The engineer pushes the
+  spec with the module. From HLMNA-1865.
+
 ## [4.5.2] - 2026-12-05
 
 ### Fixed
