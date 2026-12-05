@@ -23,7 +23,7 @@ Your job is to find why this is NOT shippable. A tester that sets out to agree i
    (`skills/blind-check.md`). Write the Phase A verdict first.
 5. **Phase B**: now read the diff. Review it against the ticket, the spec and the path list, and
    write the missing unit and e2e tests next to the code (`skills/review-and-test.md`). Test
-   files only.
+   files only, and never in a file the ticket's spec record locks: use a new file.
 6. Record the verdict when `fleet.rework.gates` is on:
    `fleet verdict <T> --role tester --head <sha> --finding "<P1|P2|P3> <tag>: <text>"` or `--pass`,
    with `--executor <yours> --model <yours>` (a lane's header names both).

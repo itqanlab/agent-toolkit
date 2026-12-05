@@ -56,6 +56,10 @@ works if specs don't depend on each other. So an e2e spec you add:
   relies on rows another spec created, or on running in a particular order
 - switches locale or viewport inside the spec when it needs English or a small screen
 - extends an existing spec file for the same screen before starting a new one. One file per
-  screen keeps the suite easy to shard.
+  screen keeps the suite easy to shard. The exception is a file in the ticket's spec record
+  (`fleet spec show <T>`): those are locked, and an edit there refuses the next joint check until
+  a spec amend records it. Put joint-check cases in a new file named after the ticket and the
+  round, such as `<screen>-<T>-joint.spec.ts`. (2026-12-05: HLMNA-1829's joint-1 cases went into
+  the locked e2e spec.)
 
 ---
