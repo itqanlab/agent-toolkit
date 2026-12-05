@@ -4,6 +4,16 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.5] - 2026-12-05
+
+### Fixed
+
+- run-lane no longer records a prereview's report as a reviewer verdict. The first Ollama
+  prereview (deepseek, HLMNA-1865 at 118d9e09a) printed `fleet verdict ... --pass` lines, and the
+  auto-record hook wrote a joint-check reviewer PASS from them. The prereview sets
+  FLEET_PREREVIEW=1 and run-lane also reads `Mode: prereview` in the brief. The brief now also
+  says not to print verdict commands. The two rows were moved to the removed log.
+
 ## [4.6.4] - 2026-12-05
 
 ### Changed
