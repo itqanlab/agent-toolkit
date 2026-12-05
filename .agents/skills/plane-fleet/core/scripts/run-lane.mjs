@@ -722,7 +722,8 @@ async function run(opts) {
     }
   });
   const dec = new StringDecoder("utf8");
-  child.stdout.on("data", (c) => { appendFileSync(paths.events, c); scan(dec.write(c)); });
+  let lastOutputAt = Date.now();
+  child.stdout.on("data", (c) => { lastOutputAt = Date.now(); appendFileSync(paths.events, c); scan(dec.write(c)); });
   child.stderr.on("data", (c) => errOut.write(c));
   child.stdin.on("error", () => {});
   child.stdin.end(stdinText);
@@ -737,7 +738,25 @@ async function run(opts) {
     setTimeout(() => { if (child.exitCode === null && child.signalCode === null) {
       endedAfterResult = true; killTree("SIGTERM"); setTimeout(() => killTree("SIGKILL"), 10000).unref(); } }, RESULT_GRACE_MS).unref();
   };
-  const timer = setTimeout(() => { reason = "timeout"; killTree("SIGTERM"); setTimeout(() => killTree("SIGKILL"), 15000).unref(); }, timeoutSec * 1000);
+  // A lane still writing events at its timeout is working, not hung: two engineers on 2026-12-05
+  // (e1-1862, e2-1864) were killed mid pre-push and mid final spec run after waiting on the shared
+  // heavy-job locks. Extend an active lane in steps, up to a hard cap; a quiet lane ends on time.
+  const EXTEND_SEC = Number(process.env.FLEET_LANE_EXTEND_SEC ?? 1800);
+  const EXTEND_MAX = Number(process.env.FLEET_LANE_EXTEND_MAX ?? 2);
+  const ACTIVE_SEC = Number(process.env.FLEET_LANE_ACTIVE_SEC ?? 600);
+  let extensions = 0;
+  let timer;
+  const onTimeout = () => {
+    const idleSec = (Date.now() - lastOutputAt) / 1000;
+    if (extensions < EXTEND_MAX && EXTEND_SEC > 0 && idleSec <= ACTIVE_SEC) {
+      extensions += 1;
+      errOut.write(`[run-lane] timeout reached while active (last output ${Math.round(idleSec)}s ago): extension ${extensions}/${EXTEND_MAX}, ${EXTEND_SEC}s more\n`);
+      timer = setTimeout(onTimeout, EXTEND_SEC * 1000);
+      return;
+    }
+    reason = "timeout"; killTree("SIGTERM"); setTimeout(() => killTree("SIGKILL"), 15000).unref();
+  };
+  timer = setTimeout(onTimeout, timeoutSec * 1000);
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) {
     process.on(sig, () => { reason = reason || "aborted"; killTree("SIGTERM"); setTimeout(() => killTree("SIGKILL"), 5000).unref(); });
   }
@@ -804,7 +823,7 @@ async function run(opts) {
   const exitCode = status === "timeout" ? 124 : status === "aborted" ? 130 : ok ? 0 : status === "deferred" ? 75 : (code && code !== 0 ? code : 1);
   const stderrTail = (() => { try { return readFileSync(paths.stderr, "utf8").split("\n").filter((l) => l.trim()).slice(-15); } catch { return []; } })();
   finish({
-    status, exitCode, childExitCode: code, signal: signal || null, lastMessage,
+    status, exitCode, childExitCode: code, signal: signal || null, lastMessage, timeoutExtensions: extensions,
     threadId, sessionId, usage: tokenUsage, rateLimited,
     // agy soft-denies a tool it may not use and carries on: say which, so a read-only lane's gaps show
     ...(agyResult?.denied_actions?.length ? { deniedActions: agyResult.denied_actions.map((d) => d.action) } : {}),
