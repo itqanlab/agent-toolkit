@@ -4,6 +4,11 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.14] - 2026-12-05
+
+### Fixed
+- Any `<area>/group-<date>-<n>` branch now counts as a group branch, as the 4.x note already said. The check only knew `kernel/group`, so `build/group-…` PRs got a false "ticket PR out of draft" warning in `fleet status`. Cost and retro also counted them as ticket PRs, and the idle check from 4.6.13 did not skip their tickets. Seen on group 20 (#1755).
+
 ## [4.6.13] - 2026-12-05
 
 ### Added
