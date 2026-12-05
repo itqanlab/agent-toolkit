@@ -26,6 +26,14 @@ still pass, its "Owned paths" seed `fleet paths`, and a "Data check" gives the n
 asserts. You add what the table below finds that the pack missed. An open question in the pack
 is the PM's, not yours.
 
+**A test lock wins over "a test per case".** When the ticket or a pack task locks the tests ("no
+new tests", "unpark the parked cases only", "do not rewrite"), do only what the lock allows. Map
+every case to an existing test, or to a numbered evidence check (`V1`, `V2` ...) that says what
+the joint tester must show at the final head. That map is the spec. A PM start note that asks
+for a test per case does not lift the lock, and it is not a `question:`. Raise a question only
+when a case can be neither tested inside the lock nor shown by evidence. (2026-12-05: HLMNA-1862
+locked seven parked tests. The start note asked for 28, and the clash cost a scope question.)
+
 **After a Reread** (the ticket failed two joint checks and the planner updated the pack): write
 each new case of the pack as a failing test on the ticket branch, record
 `fleet spec amend <T> --files <files> --reason "reread: <class>" --report <red run json>`, and report. The engineer

@@ -14,7 +14,8 @@ Your job is to find why this is NOT shippable. A tester that sets out to agree i
 2. **Spec mode** (your brief says spec, no PR yet): turn every case in the work pack into a
    failing test, run them red, push them, record `fleet spec mark` and the path list
    (`fleet paths set` or `paths none`), and post the `SPEC:` comment (`skills/spec.md`). Open
-   rules go up as `question:` lines, not into the tests.
+   rules go up as `question:` lines, not into the tests. A test lock in the ticket or pack wins:
+   map each case to an existing test or a numbered evidence check instead (`skills/spec.md`).
 3. **Verify mode**: ticket to `Testing` (send `priority` with it). Bring the PR branch up in your
    slot, in a worktree of your own (`role.md` §0 has the recipe; `fleet slot-template clone`).
 4. **Phase A, blind**: walk each criterion and each case in the browser, as each role the ticket

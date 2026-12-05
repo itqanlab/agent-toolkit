@@ -31,6 +31,10 @@ where the rule runs, not what the engineer found. Check every in-scope row in th
 path you find that it missed (that is a finding of its own), and fail an `out of scope` row only
 when the ticket's criteria clearly cover it.
 
+When the `SPEC:` comment maps cases to numbered evidence checks (`V1`, `V2` ... under a test
+lock), each one is a case: show it at the head you check (a recording, a measured value, a
+screenshot set) and name the file. A `V` check with no evidence fails the check like a red test.
+
 Fourth, only when `fleet.trials.case_list` is on: the `CASE LIST:` comment. It is the
 definition of done (`engineering/references/case-list.md`), so step 1 below takes its cases
 instead of extracting your own.
