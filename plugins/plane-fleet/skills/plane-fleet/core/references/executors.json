@@ -469,11 +469,8 @@
     "demote_window": 20,
     "proven_min_rate": 0.7,
     "no_explore": "urgent or trunk-red fixes, kinds with allow_explore=false, any second attempt after Rework, and the tester of an experimental engineer",
-    "portable_roles": [
-      "engineer",
-      "scan",
-      "scanner"
-    ],
+    "wait_roles": [],
+    "wait_roles_comment": "4.4.0: every role fails over to the next candidate with budget when its first choice is held. List a role here only to make it wait for its first choice instead. portable_roles is retired.",
     "history_margin": 0.05,
     "history_comment": "fleet pick (4.0): when the champion and another candidate both have min_samples scored runs for this role (and kind, else the whole role), the one with the higher first-pass rate by more than history_margin is the default; ties go to fewer rounds, then lower cost. Owner pins (`pins`) always win.",
     "$comment": "Portable work moves to another candidate when its champion has no budget. Pinned work (testers, escalations) waits."

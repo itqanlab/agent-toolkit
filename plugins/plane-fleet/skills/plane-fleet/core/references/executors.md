@@ -236,9 +236,12 @@ Gates:
   hand with `fleet gates check --role R --ticket T`. The switch files (`pack-gate-off`,
   `reread-gate-off`, `rework-cap-off`, `rework-gates-off`, `rework-hard-off`, `spec-gate-off`,
   `size-gate-off`) work for both paths.
-- **Routing:** `pick` only chooses executors whose budget is `ok`. When the champion is held,
-  portable work (engineer, scan) moves to the next candidate with budget; pinned work (testers,
-  escalations) returns `decision: wait` with `resume_at`.
+- **Routing (4.4.0):** `pick` only chooses executors whose budget is `ok`. When the first choice is
+  held (quota, 429, backoff), every role moves to the next candidate with budget, then to its
+  `fallback`. An owner pin moves too, unless the pin says `"strict": true`. A role waits only when
+  the owner lists it in `selection.wait_roles`, or when no enabled executor has budget.
+  `executors.<exe>.disabled: true` (or `selection.disabled_executors`) takes an executor out of
+  every list and every fallback. A provider being out never stops work by itself.
 
 One line for preflight and status updates: `fleet budget` →
 `Claude 58% (5h) · Codex 9% (wk) · Ollama ok (2 lanes) · Claude Code/Ollama ok (2 lanes) · Antigravity gemini 1% · gemini-4-argon 0% · claude/gpt 6%`.

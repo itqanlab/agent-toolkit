@@ -845,8 +845,18 @@ def role_names(role):
     return ROLE_ALIASES.get(role, (role,))
 
 
+def disabled(reg, executor):
+    """True when the owner turned this executor off (executors.<exe>.disabled, or
+    selection.disabled_executors). A disabled executor is never picked, not even as the fallback."""
+    if executor in ((reg.get("selection") or {}).get("disabled_executors") or []):
+        return True
+    return bool(((reg.get("executors") or {}).get(executor) or {}).get("disabled"))
+
+
 def role_allows(reg, role, executor):
-    """False when roles.<role>.executors exists and leaves this executor out."""
+    """False when the executor is disabled, or roles.<role>.executors exists and leaves it out."""
+    if disabled(reg, executor):
+        return False
     ent = (reg.get("roles") or {}).get(role) or {}
     if ent.get("alias_of"):
         ent = {**((reg.get("roles") or {}).get(ent["alias_of"]) or {}), **ent}
@@ -991,7 +1001,9 @@ def pick(reg, role, kind=None, triggers=(), urgent=False, attempt=0, pair_with=N
             why.append(f"{ticket} was built by {pair_with}")
     esc = (reg.get("escalation") or {}).get(role) or {}
     fired = [t for t in triggers if t in (esc.get("triggers") or [])]
-    portable = any(n in sel.get("portable_roles", []) for n in role_names(role))
+    # 4.4.0: every role moves to the next healthy candidate when its first choice is out of budget.
+    # A role waits only when the owner lists it in selection.wait_roles (portable_roles is retired).
+    portable = not any(n in (sel.get("wait_roles") or []) for n in role_names(role))
     pin = None if fired else pin_for(reg, role, kind)
     hist_auto = (kinds.get(kind) or {}).get("auto_promote", True) is not False
     if fired:
@@ -1000,6 +1012,13 @@ def pick(reg, role, kind=None, triggers=(), urgent=False, attempt=0, pair_with=N
         out["source"] = "escalation"
     elif pin:
         cands, list_kind, pinned = [{k: v for k, v in pin.items() if k in ("executor", "model", "effort", "sandbox")}], "pin", True
+        if not pin.get("strict"):
+            for name in role_names(role):
+                rest, _ = candidates_for(reg, name, kind)
+                if rest:
+                    break
+            cands += [c for c in rest if ckey(c) != ckey(cands[0]) and role_allows(reg, role, c["executor"])]
+            pinned = False
         out["reason"] = "owner pin" + (f": {pin['reason']}" if pin.get("reason") else "")
         out["source"] = "pin"
     else:
@@ -1032,11 +1051,15 @@ def pick(reg, role, kind=None, triggers=(), urgent=False, attempt=0, pair_with=N
                 cands = [cands[i]] + [c for j, c in enumerate(cands) if j != i]
                 out["reason"] = hwhy
                 out["source"] = "history"
+    fb_role = (reg.get("fallback") or {}).get(role) or {"executor": "claude", "model": None}
+    fb_role = None if disabled(reg, fb_role["executor"]) else fb_role
     if not cands:
-        fb = (reg.get("fallback") or {}).get(role) or {"executor": "claude", "model": None}
-        cands, out["reason"] = [fb], "no candidates: fallback"
+        cands, out["reason"] = ([fb_role] if fb_role else []), "no candidates: fallback"
         out["source"] = "fallback"
-    execs = sorted({c["executor"] for c in cands} | {((reg.get("fallback") or {}).get(role) or {}).get("executor", "claude")})
+    if not cands:
+        out.update(decision="wait", resume_at=None, reason=f"no enabled executor for {role}", why=why)
+        return out
+    execs = sorted({c["executor"] for c in cands} | ({fb_role["executor"]} if fb_role else set()))
     order = list(reg.get("budget", {}).get("executors", {})) + [e for e in execs if e not in reg.get("budget", {}).get("executors", {})]
     checks = {e: budget_check(reg, e) for e in order}
     out["budget"] = budget_line(reg, list(checks.values()))
@@ -1082,9 +1105,8 @@ def pick(reg, role, kind=None, triggers=(), urgent=False, attempt=0, pair_with=N
             chosen = champ
         elif portable and not fired:
             nxt = next((c for c in cands[1:] if ok(c)), None)
-            fb = (reg.get("fallback") or {}).get(role)
-            if nxt is None and fb and ok(fb):
-                nxt = fb
+            if nxt is None and fb_role and ok(fb_role):
+                nxt = fb_role
             if nxt:
                 chosen = nxt
                 out["reason"] = f"budget: {champ['executor']} {check_of(champ)['state']} → {ckey(nxt)}"
@@ -1113,7 +1135,7 @@ def pick(reg, role, kind=None, triggers=(), urgent=False, attempt=0, pair_with=N
                 out["reason"] += f"; other family than engineer ({pfam})"
     out.update(decision="spawn", executor=chosen["executor"], model=chosen["model"], effort=chosen.get("effort"),
                sandbox=chosen.get("sandbox") or (reg.get("roles", {}).get(role) or {}).get("sandbox"),
-               fallback=(reg.get("fallback") or {}).get(role))
+               fallback=fb_role)
     out["default"] = ckey(chosen)
     out["why"] = why
     out["pick_line"] = (f"{role}/{kind}" + (f" {ticket}" if ticket else "") + f" · {ckey(chosen)}"
@@ -1646,6 +1668,26 @@ def selftest_pick(check, d):
     p2 = pick(reg, "engineer", "ui", rng=rng, rows=rows)
     check("pick: a kind with little history uses the whole role", any("little history" in w for w in p2["why"]), True)
     reg_pin = {**reg, "pins": {"engineer": {"*": {"executor": "claude", "model": "opus", "reason": "owner 12-04"}}}}
+    reg_fo = {**reg, "selection": {**reg["selection"], "portable_roles": []},
+              "candidates": {"reviewer": {"*": [{"executor": "antigravity", "model": "neon"}, {"executor": "codex", "model": "m2"}]}},
+              "fallback": {"reviewer": {"executor": "claude", "model": "opus"}},
+              "executors": {"claude": {"disabled": True}}}
+    held = lambda r, e, model=None: {"executor": e, "state": "hold" if e == "antigravity" else "ok", "resume_at": 9e9,
+                                     "used_pct": None, "resets_at": None, "window_minutes": None, "note": None}
+    real_bc = globals()["budget_check"]
+    globals()["budget_check"] = held
+    try:
+        fo = pick(reg_fo, "reviewer", rng=rng, rows=rows)
+        check("pick: a held first choice fails over for every role", (fo["decision"], fo.get("default")), ("spawn", "codex:m2"))
+        fo2 = pick({**reg_fo, "candidates": {"reviewer": {"*": [{"executor": "antigravity", "model": "neon"}]}}},
+                   "reviewer", rng=rng, rows=rows)
+        check("pick: a disabled fallback is never picked", (fo2["decision"], fo2.get("default")), ("wait", None))
+        fo3 = pick({**reg_fo, "selection": {**reg_fo["selection"], "wait_roles": ["reviewer"]}}, "reviewer", rng=rng, rows=rows)
+        check("pick: wait_roles keeps the old wait", fo3["decision"], "wait")
+        fo4 = pick({**reg_fo, "pins": {"reviewer": {"*": {"executor": "antigravity", "model": "neon"}}}}, "reviewer", rng=rng, rows=rows)
+        check("pick: a held pin fails over unless strict", fo4.get("default"), "codex:m2")
+    finally:
+        globals()["budget_check"] = real_bc
     p3 = pick(reg_pin, "engineer", "api", rng=rng, rows=rows)
     check("pick: an owner pin wins over history", (p3["default"], p3["source"], "owner 12-04" in p3["reason"]),
           ("claude:opus", "pin", True))
