@@ -4,6 +4,11 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.10] - 2026-12-05
+
+### Fixed
+- An engineer or tester lane that ended with edits never committed looked clean: the lane only counted unpushed commits. The lane now also checks every worktree of its ticket and prints `UNCOMMITTED <branch>: N changed file(s) in <worktree>` with `uncommitted` in result.json, so the PM saves the work before anything resets the worktree (HLMNA-1850 e5 ended BLOCKED with 11 files of prereview fixes uncommitted).
+
 ## [4.6.9] - 2026-12-05
 
 ### Fixed
