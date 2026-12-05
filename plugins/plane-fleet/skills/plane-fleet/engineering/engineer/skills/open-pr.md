@@ -30,6 +30,8 @@ report. Only a clean report gets a PR, which the PM opens as a draft. So in this
   `fleet spec amend --report`), then you run the prereview again; that run does not count
   toward the cap. (2026-12-05: HLMNA-1861's four lines were all in its spec files.) The tester and the reviewer are refused
   until the pushed head has a clean prereview or a waiver; a test-only commit after it is fine.
+  A rework round after a failed joint check skips this step: the joint recheck covers the failed
+  items and the gate lets it start without a prereview.
   Your handoff carries the line it printed. (2026-12-04/05, one project: 7 of 22 tickets passed
   their first joint check, and the reviewer found 36 of the 47 blocking findings, each a full
   round with a heavy tester lane. This shows you that checklist before the round.)

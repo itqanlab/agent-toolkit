@@ -4,6 +4,11 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.12] - 2026-12-05
+
+### Changed
+- The joint check after a failed joint check no longer needs a prereview. The prereview gate passes a new head on its own once the ticket has a REWORK joint row, because the recheck reads the failed report and checks those items itself. A prereview the engineer did run at that head still decides. On 2026-12-05 the PM waived it by hand three times for this reason (HLMNA-1850 twice, HLMNA-1860).
+
 ## [4.6.11] - 2026-12-05
 
 ### Added
