@@ -4,6 +4,17 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.5.10] - 2026-12-05
+
+### Fixed
+
+- The rework gate and the spec-first gate could wait on each other: the tester refused a branch
+  behind develop, and the engineer who would merge develop was refused for want of a tester
+  verdict. When the tester gate's only reason is "behind", an engineer merge round may start.
+- `fleet verdict` refuses to record a head that only a prereview checked (no lane of that role
+  spawned on the ticket since the prereview), unless it is a PM `--ruling`. A prereview line
+  recorded as a reviewer verdict counted as a rework round and blocked HLMNA-1865's next engineer.
+
 ## [4.5.9] - 2026-12-05
 
 ### Fixed
