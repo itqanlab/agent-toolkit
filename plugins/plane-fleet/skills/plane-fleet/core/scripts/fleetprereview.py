@@ -300,6 +300,7 @@ def run(a):
     row = {"ts": fc.now_iso(), "project": project, "ticket": ticket, "branch": branch, "head": head,
            "kind": "run", "finished": finished, "blocking": len(blk), "findings": len(findings),
            "warnings": mwarn, "executor": f"{used['exe']}:{used['model']}" if used else None, "report": report}
+    row["class_signal"] = class_signal(rows(fc, project, ticket), head, len(blk))
     append(fc, project, row)
     if a.json:
         print(json.dumps(dict(row, blocking_lines=[f["line"] for f in blk],
@@ -315,6 +316,8 @@ def run(a):
                 print(f"  note    {f['line']}")
         for w in mwarn:
             print(f"  warning {w}")
+        if row["class_signal"]:
+            print(f"  CLASS   {CLASS_NOTE}")
     if not finished:
         return 4
     return 3 if blk else 0
@@ -437,6 +440,22 @@ def main(argv=None):
     return 0 if st is None else 3
 
 
+CLASS_NOTE = ("a fix round was pushed and this run still finds new blocking lines: the rule holds in more places "
+              "than the fixes reached. Do not fix these lines one by one. Report CAP with CLASS; the PM sends one "
+              "class round that lists every place or state the rule must hold in (a table in the handoff), with a "
+              "test per row, then the joint check without another prereview. (2026-12-05: HLMNA-1865 and HLMNA-1848 "
+              "each found one new line per run for 3 runs.)")
+
+
+def class_signal(prows, head, n_blocking):
+    """True when this run blocks and an earlier finished run at another head blocked too: the fix
+    round between them did not reach the whole rule."""
+    if not n_blocking:
+        return False
+    return any(r.get("kind") == "run" and r.get("finished") and (r.get("blocking") or 0) > 0
+               and not same_head(r.get("head"), head) for r in prows)
+
+
 def selftest():
     fails = []
 
@@ -468,6 +487,11 @@ def selftest():
     st = {"antigravity": "hold", "codex": "ok"}
     live, skipped = live_chain(fc, os.getcwd(), DEFAULT_EXECUTORS, check=lambda e: {"state": st[e]})
     check("chain: a held executor is skipped, not tried", ([e["exe"] for e in live], len(skipped)), (["codex"], 1))
+    prev = [{"kind": "run", "finished": True, "blocking": 1, "head": "aaa1111"}]
+    check("class: a second blocking head signals", class_signal(prev, "bbb2222", 2), True)
+    check("class: a clean run never signals", class_signal(prev, "bbb2222", 0), False)
+    check("class: the same head rerun does not signal", class_signal(prev, "aaa1111", 1), False)
+    check("class: a first run does not signal", class_signal([], "bbb2222", 3), False)
     print("prereview selftest:", "FAIL" if fails else "ok")
     return 1 if fails else 0
 

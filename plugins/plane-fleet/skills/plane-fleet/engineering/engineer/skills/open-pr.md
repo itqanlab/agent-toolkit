@@ -21,7 +21,10 @@ report. Only a clean report gets a PR, which the PM opens as a draft. So in this
   files outside the pack). Exit 0 CLEAN, 3 BLOCKING (each blocking line is printed), 4 it did not
   finish. On 3: fix every blocking line and its siblings, commit, push, run it again. **Cap: 2
   runs.** Still blocking after the second, or exit 4 twice: report `CAP` with the open lines;
-  the PM rules or waives (`fleet prereview waive`). A blocking line in a spec file the tester
+  the PM rules or waives (`fleet prereview waive`). A run that prints a `CLASS` line ends the
+  loop at once: report `CAP · CLASS` with the open lines, even on the first rerun, and do not
+  fix them one by one. The rule holds in more places than your fixes reached, and the PM sends
+  one round that lists them all. Never run a third prereview. A blocking line in a spec file the tester
   wrote (a spec case that is wrong, not your code) is not yours to fix: fix your own lines, push,
   and report `SPEC` with the spec lines. The PM sends them to a spec amend (the tester's
   `fleet spec amend --report`), then you run the prereview again; that run does not count
