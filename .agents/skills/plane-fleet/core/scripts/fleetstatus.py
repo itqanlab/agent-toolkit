@@ -236,6 +236,48 @@ def lanes_view(state_home, repo, now=None):
     return running, ended
 
 
+IDLE_S = 15 * 60
+
+
+def idle_after_lane(state_home, repo, joint_rows, prs, now=None, idle_s=IDLE_S):
+    """Tickets whose last lane ended over idle_s ago with nothing started since.
+
+    Found 2026-12-05: a spec amend finished green and sat 30 minutes because the PM's waiter was
+    armed on another lane. A ticket is skipped when its latest joint check passed, or when an
+    open PR carrying it is qa-approved or is a group PR (it waits on CI, not on the PM)."""
+    now = now or time.time()
+    last = {}
+    for p in sorted(glob.glob(os.path.join(state_home, "lanes", "*.json"))):
+        try:
+            with open(p) as f:
+                l = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if repo and l.get("cwd") and not str(l["cwd"]).startswith(repo):
+            continue
+        t = l.get("ticket")
+        if not t:
+            continue
+        if t not in last or (epoch(l.get("startedAt")) or 0) >= (epoch(last[t].get("startedAt")) or 0):
+            last[t] = l
+    joint = {}
+    for r in joint_rows or []:
+        if r.get("ticket"):
+            joint[r["ticket"]] = r.get("result")
+    waiting = set()
+    for p in prs or []:
+        if "qa-approved" in (p.get("labels") or []) or is_group_pr(p):
+            waiting.update(p.get("tickets") or [])
+    out = []
+    for t, l in sorted(last.items()):
+        if l.get("status") == "running" or t in waiting or joint.get(t) == "PASS":
+            continue
+        end = epoch(l.get("finishedAt"))
+        if end and idle_s <= now - end <= RECENT_S:
+            out.append(f"{t} after {l.get('role')} {l.get('status')} · idle {ago(end, now)}")
+    return out
+
+
 # ---------------------------------------------------------------- PRs, CI, worktrees
 def prs_view(repo, cfg, ident_re):
     out, err = sh(["gh", "pr", "list", "--state", "open", "--limit", "100", "--json",
@@ -753,11 +795,16 @@ def collect(fleetctl, cwd):
     except Exception as e:
         start_size = f"start size: not measured ({e})"
     try:
+        jrows = [r for r in read_jsonl(os.path.join(fleetctl.STATE_HOME, f"joint-{project}.jsonl"))]
+        idle = idle_after_lane(fleetctl.STATE_HOME, repo, jrows, prs)
+    except Exception as e:
+        idle = [f"idle check failed: {e}"]
+    try:
         import fleetstale
         stale = fleetstale.status_line(repo, ident, cfg)
     except Exception as e:
         stale = f"stale check failed: {e}"
-    return {"start_size": start_size, "stale": stale, "held_work": held_items, "held_recorded": len(held),
+    return {"start_size": start_size, "stale": stale, "idle": idle, "held_work": held_items, "held_recorded": len(held),
             "machine": machine, "rounds_cap": cap, "dirty_slots": dirty,
             "size_allowed": sorted(size_allowed(fleetctl, project)),
             "stacks": stack_chains(prs, trunk), "one_level": one_level, "pm_context": pm_context_line(cfg), "unlogged": unlogged_spawns(rows), "timer": timer_line(fleetctl.STATE_HOME, project),
@@ -807,6 +854,9 @@ def render(s):
         L.append(f"sessions with no result row ({len(ul)}): " + " | ".join(
             f"{u['ticket']} {u['role']} {u.get('agent_id') or '-'} · {ago(epoch(u['ts']), now)}" for u in ul[:6])
                  + " · log each with `fleet log add ... --outcome <result>`, or `--outcome blocked --reason` if it died")
+    if s.get("idle"):
+        L.append(f"IDLE after lane end ({len(s['idle'])}): " + " | ".join(s["idle"][:8])
+                 + " · spawn the next step or log why it waits (`fleet log add ... --outcome decision`)")
     L.append(f"lanes running ({len(s['lanes_running'])}): " + (" | ".join(s["lanes_running"]) or "none"))
     if s["lanes_ended"]:
         L.append("lanes ended (6h): " + " | ".join(s["lanes_ended"]))
@@ -911,6 +961,27 @@ def selftest(check):
            {"__typename": "CheckRun", "name": "e2e", "status": "COMPLETED", "conclusion": "SKIPPED", "startedAt": "2026-10-25T09:05:00Z"}]
     check("status: a skipped duplicate does not hide a running check", summarize_checks(dup, ["e2e"])[1], "running")
     check("status: required all green", summarize_checks(roll[:2], ["unit"])[1], "green")
+
+    # idle after a lane ended (2026-12-05: a green spec amend sat 30 minutes)
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "lanes"))
+        def lane(name, **kw):
+            with open(os.path.join(d, "lanes", name + ".json"), "w") as f:
+                json.dump({"cwd": "/r", **kw}, f)
+        n0 = epoch("2026-12-05T12:00:00Z")
+        lane("a", ticket="P-1", role="tester", status="completed", startedAt="2026-12-05T11:00:00Z", finishedAt="2026-12-05T11:18:00Z")
+        lane("b", ticket="P-2", role="tester", status="completed", startedAt="2026-12-05T11:00:00Z", finishedAt="2026-12-05T11:18:00Z")
+        lane("c", ticket="P-2", role="reviewer", status="running", startedAt="2026-12-05T11:50:00Z")
+        lane("d", ticket="P-3", role="tester", status="completed", startedAt="2026-12-05T11:00:00Z", finishedAt="2026-12-05T11:10:00Z")
+        lane("e", ticket="P-4", role="engineer", status="completed", startedAt="2026-12-05T11:00:00Z", finishedAt="2026-12-05T11:10:00Z")
+        lane("f", ticket="P-5", role="tester", status="completed", startedAt="2026-12-05T11:00:00Z", finishedAt="2026-12-05T11:55:00Z")
+        idle = idle_after_lane(d, "/r", [{"ticket": "P-3", "result": "PASS"}],
+                               [{"tickets": ["P-4"], "labels": ["qa-approved"], "branch": "feat/P-4-x"}], now=n0)
+        check("status: a ticket idle 42m after its lane is flagged", [x.split()[0] for x in idle], ["P-1"])
+    check("status: a later running lane clears it", "P-2" not in " ".join(idle), True)
+    check("status: joint PASS and qa-approved PRs are not idle", any(t in " ".join(idle) for t in ("P-3", "P-4")), False)
+    check("status: under 15 minutes is not idle yet", "P-5" not in " ".join(idle), True)
 
     # held work
     ok_gate, tight_full = {"code": 0, "room_heavy": 2}, {"code": 1, "room_heavy": 0}
