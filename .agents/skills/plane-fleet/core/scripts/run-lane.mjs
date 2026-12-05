@@ -83,6 +83,36 @@ function projectOf(cwd) {
   const top = gitTop(cwd);
   return top ? top.split("/").pop() : null;
 }
+// Processes still alive after the lane, started during it, whose working directory is inside the
+// lane's cwd (its worktrees included). Read-only: the PM or the next lane decides what to stop.
+function etimeSec(t) {
+  const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(t.trim());
+  if (!m) return Infinity;
+  return (+(m[1] || 0)) * 86400 + (+(m[2] || 0)) * 3600 + (+m[3]) * 60 + (+m[4]);
+}
+function laneLeftovers(cwd, laneMs) {
+  try {
+    const ps = spawnSync("ps", ["-axo", "pid=,ppid=,etime=,command="], { encoding: "utf8", timeout: 10000 });
+    const all = (ps.stdout || "").split("\n").map((l) => /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(l)).filter(Boolean)
+      .map((m) => ({ pid: +m[1], ppid: +m[2], age: etimeSec(m[3]), command: m[4].slice(0, 160) }));
+    const byPid = new Map(all.map((p) => [p.pid, p]));
+    // Orphaned: the chain of parents reaches pid 1 through processes started during the lane. A
+    // live lane's children end at its run-lane process and the session that spawned it instead.
+    const orphaned = (p) => { for (let q = p, n = 0; q && n < 50; q = byPid.get(q.ppid), n++) {
+      if (q.age > laneMs / 1000 + 5 || q.pid === process.pid) return false; if (q.ppid === 1) return true; } return false; };
+    const young = all.filter((p) => p.pid !== process.pid && orphaned(p));
+    if (!young.length) return [];
+    const ls = spawnSync("lsof", ["-a", "-d", "cwd", "-Fpn", "-p", young.map((p) => p.pid).join(",")], { encoding: "utf8", timeout: 15000 });
+    const cwdOf = new Map(); let pid = null;
+    for (const line of (ls.stdout || "").split("\n")) {
+      if (line.startsWith("p")) pid = +line.slice(1); else if (line.startsWith("n") && pid) cwdOf.set(pid, line.slice(1));
+    }
+    const root = cwd.endsWith("/") ? cwd : cwd + "/";
+    return young.filter((p) => { const d = cwdOf.get(p.pid); return d && (d === cwd || d.startsWith(root)); })
+      .map((p) => ({ pid: p.pid, command: p.command, cwd: cwdOf.get(p.pid) }));
+  } catch { return []; }
+}
+
 function loadRegistry(cwd) {
   if (!existsSync(REGISTRY)) return { registry: null, source: "missing" };
   let reg = JSON.parse(readFileSync(REGISTRY, "utf8"));
@@ -765,6 +795,13 @@ async function run(opts) {
   clearTimeout(timer);
   errOut.end();
   if (reason === "timeout" || reason === "aborted") killTree("SIGKILL"); // sweep stragglers in the group
+  // A server the lane started in its own process group outlives the group kill and holds the
+  // slot's ports and DB connections, so the next lane on that slot is refused (2026-12-05: e1-1862
+  // left its API server and nx serve; e2-1862 ended "slot not clean"). List them; never kill.
+  const leftovers = laneLeftovers(cwd, Date.now() - startedAt.getTime());
+  if (leftovers.length) {
+    try { appendFileSync(paths.stderr, `[run-lane] ${leftovers.length} process(es) left running in the lane's folders: ${leftovers.map((p) => `${p.pid} ${p.command}`).join(" | ")}\n`); } catch {}
+  }
 
   let lastMessage = "";
   if (kind === "codex") { try { lastMessage = readFileSync(paths.final, "utf8").trim(); } catch {} }
@@ -823,7 +860,7 @@ async function run(opts) {
   const exitCode = status === "timeout" ? 124 : status === "aborted" ? 130 : ok ? 0 : status === "deferred" ? 75 : (code && code !== 0 ? code : 1);
   const stderrTail = (() => { try { return readFileSync(paths.stderr, "utf8").split("\n").filter((l) => l.trim()).slice(-15); } catch { return []; } })();
   finish({
-    status, exitCode, childExitCode: code, signal: signal || null, lastMessage, timeoutExtensions: extensions,
+    status, exitCode, childExitCode: code, signal: signal || null, lastMessage, timeoutExtensions: extensions, leftovers,
     threadId, sessionId, usage: tokenUsage, rateLimited,
     // agy soft-denies a tool it may not use and carries on: say which, so a read-only lane's gaps show
     ...(agyResult?.denied_actions?.length ? { deniedActions: agyResult.denied_actions.map((d) => d.action) } : {}),
