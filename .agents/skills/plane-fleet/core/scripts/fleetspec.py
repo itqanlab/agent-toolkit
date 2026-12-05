@@ -217,6 +217,43 @@ def refusal(st, role):
 
 
 # ---------------------------------------------------------------- cli
+# A spec red counts only when the test reached its assertion. A red from the setup (a seed that
+# collides, a hook that throws, a module that does not load) tells the engineer nothing and blocks
+# the build (2026-12-05, HLMNA-1860a: 9 of 29 reds died on P2002 in the seed).
+SETUP_RE = re.compile(r"\bP20\d\d\b|PrismaClient\w*Error|Unique constraint|ECONNREFUSED|Cannot find module|SyntaxError"
+                      r"|\b(before|after)(Each|All)\b|hook timed out|in (a |the )?hook|Test suite failed to run", re.I)
+
+
+def report_reds(path):
+    """[(test name, first message line)] for every failing test in a Jest --json or Playwright json report."""
+    d = json.load(open(path))
+    out = []
+    for suite in d.get("testResults") or []:  # Jest
+        tests = suite.get("assertionResults") or []
+        for t in tests:
+            if t.get("status") == "failed":
+                out.append((t.get("fullName") or t.get("title") or "?", "\n".join(t.get("failureMessages") or [])))
+        if suite.get("status") == "failed" and not any(t.get("status") == "failed" for t in tests):
+            out.append((os.path.basename(suite.get("name") or "?") + " (suite)", suite.get("message") or "Test suite failed to run"))
+
+    def walk(su, trail):  # Playwright
+        for sp in su.get("specs") or []:
+            for t in sp.get("tests") or []:
+                res = (t.get("results") or [{}])[-1]
+                if res.get("status") in ("failed", "timedOut") or t.get("status") == "unexpected":
+                    msg = "\n".join((e.get("message") or "") for e in (res.get("errors") or [res.get("error") or {}]))
+                    out.append((" > ".join(trail + [sp.get("title") or "?"]), msg))
+        for ch in su.get("suites") or []:
+            walk(ch, trail + [ch.get("title") or ""])
+    for su in d.get("suites") or []:
+        walk(su, [su.get("title") or ""])
+    return out
+
+
+def setup_reds(reds):
+    return [(n, m) for n, m in reds if SETUP_RE.search(m or "")]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="fleet spec")
     ap.add_argument("action", choices=["mark", "amend", "waive", "green", "check", "show", "selftest"])
@@ -227,6 +264,8 @@ def main(argv=None):
     ap.add_argument("--run", default="")
     ap.add_argument("--visual", type=int, default=0, help="cases a test cannot hold, checked by eye after the build")
     ap.add_argument("--reason", default="")
+    ap.add_argument("--report", default="", help="mark/amend: the red run's JSON report(s), comma-separated (jest --json, playwright --reporter=json)")
+    ap.add_argument("--no-report", default="", help="mark/amend: why there is no red run (unit-only planned files)")
     ap.add_argument("--log")
     ap.add_argument("--cwd")
     ap.add_argument("--json", action="store_true")
@@ -256,6 +295,28 @@ def main(argv=None):
             ap.error("spec mark needs --branch (the ticket branch the engineer builds on) and --run (the command that runs the spec)")
         if a.action == "amend" and not a.reason.strip():
             ap.error("spec amend needs --reason: the failed case it adds, or the PM ruling it follows")
+        reports = [f.strip() for f in a.report.split(",") if f.strip()]
+        if not reports and not a.no_report.strip():
+            ap.error(f"spec {a.action} needs --report <red run json> (jest --json --outputFile, playwright --reporter=json), "
+                     f"or --no-report \"<why>\" for unit-only planned files")
+        reds = []
+        for rp in reports:
+            if not os.path.exists(rp):
+                ap.error(f"no report at {rp}")
+            try:
+                reds += report_reds(rp)
+            except (ValueError, OSError) as e:
+                ap.error(f"cannot read {rp} as a jest or playwright json report: {e}")
+        bad = setup_reds(reds)
+        if reports and not reds:
+            print("refused: the report has no failing test. A spec is red before the build.", file=sys.stderr)
+            return 3
+        if bad:
+            print(f"refused: {len(bad)} of {len(reds)} red test(s) fail in the setup, not on an assertion. Fix the setup "
+                  f"(a seed that collides, a hook that throws) so each one fails on what the ticket promises:", file=sys.stderr)
+            for n, m in bad[:8]:
+                print(f"  - {n}: {SETUP_RE.search(m).group(0)} | {(m.strip().splitlines() or [''])[0][:140]}", file=sys.stderr)
+            return 3
         sha = a.sha
         if not sha:
             sha, err = git(cwd, "rev-parse", "HEAD")
@@ -264,7 +325,8 @@ def main(argv=None):
         missing = [f for f in files if not os.path.exists(os.path.join(cwd, f))] if not a.sha else []
         if missing:
             ap.error(f"not in this checkout: {', '.join(missing)}")
-        row.update(sha=sha, files=files, branch=a.branch, run=a.run or None, visual=a.visual, reason=a.reason.strip() or None)
+        row.update(sha=sha, files=files, branch=a.branch, run=a.run or None, visual=a.visual, reason=a.reason.strip() or None,
+                   reds=len(reds) if reports else None, no_report=a.no_report.strip() or None)
         fc.add_jsonl(path, row)
         st = state(rows_for(fc, project, ticket))
         print(f"{ticket}: spec {a.action} {sha[:9]}, {len(st['files'])} spec file(s)"
@@ -316,7 +378,26 @@ def main(argv=None):
 
 
 # ---------------------------------------------------------------- selftest
+def selftest_reds(check):
+    import tempfile
+    d = tempfile.mkdtemp()
+    jest = {"testResults": [{"name": "/x/a.e2e-spec.ts", "status": "failed", "assertionResults": [
+        {"fullName": "C1 two scenes", "status": "failed", "failureMessages": ["PrismaClientKnownRequestError: P2002 Unique constraint failed"]},
+        {"fullName": "C2 refuses", "status": "failed", "failureMessages": ["Error: expect(received).toBe(expected)\nExpected: 409\nReceived: 200"]},
+        {"fullName": "C3 ok", "status": "passed", "failureMessages": []}]}]}
+    pw = {"suites": [{"title": "a.spec.ts", "specs": [], "suites": [{"title": "drawer", "specs": [{"title": "D1", "tests": [
+        {"status": "unexpected", "results": [{"status": "failed", "errors": [{"message": "Error: expect(locator).toBeVisible() failed"}]}]}]}]}]}]}
+    open(os.path.join(d, "j.json"), "w").write(json.dumps(jest))
+    open(os.path.join(d, "p.json"), "w").write(json.dumps(pw))
+    r = report_reds(os.path.join(d, "j.json"))
+    check("reds: jest failing tests are read", [n for n, _ in r], ["C1 two scenes", "C2 refuses"])
+    check("reds: a seed collision is a setup red", [n for n, _ in setup_reds(r)], ["C1 two scenes"])
+    rp = report_reds(os.path.join(d, "p.json"))
+    check("reds: playwright failing tests are read", ([n for n, _ in rp], setup_reds(rp)), (["a.spec.ts > drawer > D1"], []))
+
+
 def selftest(check):
+    selftest_reds(check)
     import shutil
     import tempfile
     fc = fleetctl()
