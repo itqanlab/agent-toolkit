@@ -429,6 +429,7 @@ def judge(s, cfg=None, worktree_dirs=()):
 
 
 HEAVY_ROLES = ("engineer", "tester")
+NOTE_OUTCOMES = ("decision", "deferred")
 OPEN_SPAWN_S = 4 * 3600
 
 
@@ -452,10 +453,13 @@ def open_spawns(rows, now=None, project=None, window_s=OPEN_SPAWN_S, lane_alive=
     spawns = [(t, r) for t, r in spawns if t and now - window_s <= t <= now + 60]
     if not spawns:
         return None
-    results = [(ts(r), r) for r in rows if r.get("outcome") and r.get("outcome") != "spawn"]
+    # a decision or deferred row is a note about a spawn, not its end (2026-12-05: the PM logged a
+    # model override right after the HLMNA-1860 spec spawn and the count dropped a live lane)
+    results = [(ts(r), r) for r in rows if r.get("outcome") and r.get("outcome") not in ("spawn",) + NOTE_OUTCOMES]
     n = 0
     me = os.environ.get("FLEET_LANE", "")
     mine_skipped = False
+    lanes_counted = set()
     for t, r in spawns:
         if r.get("role") not in HEAVY_ROLES:
             continue
@@ -467,8 +471,12 @@ def open_spawns(rows, now=None, project=None, window_s=OPEN_SPAWN_S, lane_alive=
         else:
             done = any(x.get("ticket") == r.get("ticket") and x.get("role") == r.get("role") and (u or 0) >= t
                        for u, x in results)
-        if not done and lane_alive and (r.get("executor") or "claude") != "claude":
-            done = not lane_alive(r.get("ticket"), r.get("role"))
+        if lane_alive and (r.get("executor") or "claude") != "claude":
+            key = (r.get("ticket"), r.get("role"))
+            # the process is the truth for a lane, and one process is one session however many
+            # spawn rows its ticket and role have in the window
+            done = key in lanes_counted or not lane_alive(*key)
+            lanes_counted.add(key)
         n += not done
     return n
 
@@ -724,6 +732,16 @@ def selftest(check=None):
     os.environ.pop("FLEET_LANE", None)
     check("res: an ended lane with no result row is not running",
           open_spawns(lane_log, now, lane_alive=lambda t, ro: t == "P-2"), 2)
+    iso = lambda dt: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - dt))
+    noted = [{"ts": iso(60), "ticket": "N-1", "role": "tester", "outcome": "spawn", "executor": "codex"},
+             {"ts": iso(50), "ticket": "N-1", "role": "tester", "outcome": "decision"},
+             {"ts": iso(40), "ticket": "N-2", "role": "engineer", "outcome": "spawn"},
+             {"ts": iso(30), "ticket": "N-2", "role": "engineer", "outcome": "decision"}]
+    check("res: a decision row does not end a spawn", open_spawns(noted, now), 2)
+    check("res: a live lane counts after a result row", open_spawns(noted + [{"ts": iso(20), "ticket": "N-1", "role": "tester",
+          "outcome": "done"}], now, lane_alive=lambda t, ro: True), 2)
+    check("res: two spawn rows of one live lane are one session", open_spawns(noted + [{"ts": iso(10), "ticket": "N-1",
+          "role": "tester", "outcome": "spawn", "executor": "codex"}], now, lane_alive=lambda t, ro: True), 2)
     s = probe([os.getcwd()], top_n=3)
     check("res: probe reads this machine", bool(s.get("ram")) and s.get("cores", 0) >= 1, True)
     return 1 if fails else 0
