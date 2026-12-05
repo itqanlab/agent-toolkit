@@ -106,7 +106,8 @@ decisions) comes in the brief itself.
     `fleet watch <TICKET>-gate-lock --until 'mkdir <lock> 2>/dev/null'` (the test takes the
     lock the moment it is free). Push, then `rmdir <lock>`, also when the push fails. A lock
     older than an hour whose holder is gone is stale: remove it and say so. The PM's group gate
-    takes the same lock. (2026-11-04,
+    takes the same lock. When you write a holder into a lock, write `$FLEET_LANE_PID` (set in
+    every lane, alive as long as the lane), never `$$`: each command runs in a new shell. (2026-11-04,
     one project: two gates at once, each running lint, typecheck, test and build across many
     projects, pushed swap past 10 GB.)
   - Put the counts in your report: pushes, and full server or browser spec-set runs.
