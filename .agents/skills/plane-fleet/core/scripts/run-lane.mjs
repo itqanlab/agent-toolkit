@@ -608,6 +608,7 @@ async function run(opts) {
   const errOut = createWriteStream(paths.stderr);
   let threadId = null; let sessionId = null; let tokenUsage = null; let cliResult = null; let agyResult = null;
   const textParts = new Map(); const order = [];
+  let onAgyResult = null; let endedAfterResult = false;
   const scan = makeScanner((ev) => {
     if (kind === "codex") {
       if (ev.type === "thread.started" && ev.thread_id) threadId = ev.thread_id;
@@ -621,6 +622,7 @@ async function run(opts) {
       }
       if (ev.event === "result" && ev.result) {
         agyResult = ev.result;
+        onAgyResult?.();
         // input_tokens leaves cache reads out (total_tokens = input + output); fold them in as codex does.
         const u = ev.result.usage || {};
         const cached = u.cache_read_tokens || 0;
@@ -665,6 +667,14 @@ async function run(opts) {
 
   const killTree = (sig) => { try { process.kill(-child.pid, sig); } catch { try { child.kill(sig); } catch {} } };
   let reason = null;
+  // agy writes its result event and sometimes never exits (2026-12-05, s-1865: "interrupted" at
+  // 455 s, the process alive until the PM killed it at 677 s). The result is the end of the lane:
+  // give the process a grace period to exit, then end it and keep the result.
+  const RESULT_GRACE_MS = Number(process.env.FLEET_AGY_RESULT_GRACE_SEC || 60) * 1000;
+  onAgyResult = () => {
+    setTimeout(() => { if (child.exitCode === null && child.signalCode === null) {
+      endedAfterResult = true; killTree("SIGTERM"); setTimeout(() => killTree("SIGKILL"), 10000).unref(); } }, RESULT_GRACE_MS).unref();
+  };
   const timer = setTimeout(() => { reason = "timeout"; killTree("SIGTERM"); setTimeout(() => killTree("SIGKILL"), 15000).unref(); }, timeoutSec * 1000);
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) {
     process.on(sig, () => { reason = reason || "aborted"; killTree("SIGTERM"); setTimeout(() => killTree("SIGKILL"), 5000).unref(); });
@@ -690,7 +700,7 @@ async function run(opts) {
   else { lastMessage = order.map((id) => textParts.get(id)).join("").trim(); if (lastMessage) writeFileSync(paths.final, lastMessage + "\n"); }
 
   // Quota or rate limit hit: record a back-off so the pacer holds this executor for a while.
-  const RATE_RE = /\b429\b|rate[ _-]?limit|too many requests|usage limit|quota (exceeded|reached)|insufficient_quota|RESOURCE_EXHAUSTED|credits balance is too low/i;
+  const RATE_RE = /\b429\b|rate[ _-]?limit|too many requests|usage limit|quota (exceeded|reached)|individual quota|insufficient_quota|RESOURCE_EXHAUSTED|credits balance is too low/i;
   let rateLimited = false;
   try {
     const tail = (p) => { const t = readFileSync(p, "utf8"); return t.slice(-200000); };
@@ -712,8 +722,9 @@ async function run(opts) {
     const evText = existsSync(paths.events) ? tail(paths.events).split("\n").map((l) => {
       let e; try { e = JSON.parse(l); } catch { return ""; }
       const t = e?.type || e?.msg?.type || "";
-      const isErr = /^(error|turn\.failed|session\.error|stream_error)$/.test(t) || e?.is_error === true || e?.status === "ERROR";
-      return isErr ? errMsg(e) + " " + errMsg(e?.msg) : "";
+      const isErr = /^(error|turn\.failed|session\.error|stream_error)$/.test(t) || e?.is_error === true || e?.status === "ERROR"
+        || e?.result?.status === "ERROR";   // agy: {"event":"result","result":{"status":"ERROR","error":"Individual quota reached..."}}
+      return isErr ? errMsg(e) + " " + errMsg(e?.msg) + " " + errMsg(e?.result) : "";
     }).filter(Boolean).join("\n") : "";
     rateLimited = RATE_RE.test(errText) || RATE_RE.test(evText);
   } catch {}
@@ -725,7 +736,8 @@ async function run(opts) {
     const evAll = existsSync(paths.events) ? readFileSync(paths.events, "utf8").slice(-20000) : "";
     capacity = /"type":"(error|turn\.failed)"[^\n]*(at capacity|try a different model|model is overloaded|overloaded_error)/i.test(evAll);
   } catch {}
-  const ok = reason === null && code === 0 && lastMessage.length > 0;
+  const exitedOk = code === 0 || (endedAfterResult && agyResult?.status === "SUCCESS");
+  const ok = reason === null && exitedOk && lastMessage.length > 0;
   const status = reason ?? (ok ? "completed" : capacity ? "deferred" : "failed");
   const exitCode = status === "timeout" ? 124 : status === "aborted" ? 130 : ok ? 0 : status === "deferred" ? 75 : (code && code !== 0 ? code : 1);
   const stderrTail = (() => { try { return readFileSync(paths.stderr, "utf8").split("\n").filter((l) => l.trim()).slice(-15); } catch { return []; } })();

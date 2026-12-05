@@ -4,6 +4,18 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.5.2] - 2026-12-05
+
+### Fixed
+
+- An antigravity lane ends once agy writes its result event. agy sometimes stays alive after it
+  (s-1865: "interrupted" at 455 s, still running at 677 s when the PM killed it). After a 60 s
+  grace (`FLEET_AGY_RESULT_GRACE_SEC`) the lane ends the process and writes result.json from the
+  result it already has.
+- A quota error inside agy's result event (`result.status: ERROR`, "Individual quota reached")
+  now sets the executor's budget backoff. Before, only top-level error fields were read, so a
+  Neon quota never held the executor on its own.
+
 ## [4.5.1] - 2026-12-05
 
 ### Fixed
