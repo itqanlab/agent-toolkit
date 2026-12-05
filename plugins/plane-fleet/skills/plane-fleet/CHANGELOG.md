@@ -4,6 +4,11 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.16] - 2026-12-05
+
+### Fixed
+- A class round puts its row tests in a new test file, not in the spec files the tester wrote. Those files are locked, so an edit there refused the joint check and cost a spec amend round. A row that needs a spec file changed (a fixture, a case a ruling changed) is reported as `SPEC` and goes to a spec amend. Seen on HLMNA-1829: the class round changed three spec files.
+
 ## [4.6.15] - 2026-12-05
 
 ### Fixed
