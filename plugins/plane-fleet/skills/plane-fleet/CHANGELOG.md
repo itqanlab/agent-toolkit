@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.11] - 2026-12-05
+
+### Added
+- `fleet check stats [--since DAY] [--json]` counts the joint-check numbers from the logs, so the PM stops keeping them by hand. It gives:
+  - the first-pass rate, from each ticket's first joint check;
+  - each reviewer and tester model's misses, meaning heads where it passed and the other half blocked;
+  - the prereview: what it caught, what it passed that the joint check then failed, and fix rounds after a blocking prereview that still failed.
+  On 2026-12-05 the PM's hand count drifted from 8/25 to 8/26, and mistral passed HLMNA-1860 item 5 after checking one screen of several. Neither showed anywhere.
+
 ## [4.6.10] - 2026-12-05
 
 ### Fixed

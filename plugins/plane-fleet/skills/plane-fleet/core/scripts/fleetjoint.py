@@ -13,6 +13,11 @@
         the review angles for the reviewer, chosen by the touched paths: client, server, data.
   fleet check reread <T> [--json]
         what the Reread gate says for the next engineer of T.
+  fleet check stats [--since YYYY-MM-DD] [--json]
+        counted from the logs, so nobody keeps them by hand: the first-pass rate (each ticket's
+        first joint check), the heads where only one half blocked (per model: who missed what the
+        other caught), and the prereview: what it caught, what it passed that the joint check then
+        failed, and fix rounds after a blocking prereview that still failed.
 
 A finding may name its class first, in brackets: --finding "P2 path:3: [tenant scope] ...". With
 no class, the tag decides it (path list, spec cases, ticket rules, added by the diff, ...).
@@ -329,12 +334,13 @@ def git(cwd, *args):
 # ---------------------------------------------------------------- cli
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="fleet check")
-    ap.add_argument("action", choices=["merge", "angles", "reread", "selftest"])
+    ap.add_argument("action", choices=["merge", "angles", "reread", "stats", "selftest"])
     ap.add_argument("ticket", nargs="?")
     ap.add_argument("--head")
     ap.add_argument("--base")
     ap.add_argument("--cwd")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--since", help="stats: only tickets whose first joint check is on or after this day (UTC)")
     a = ap.parse_args(argv)
     if a.action == "selftest":
         ok = [True]
@@ -347,6 +353,12 @@ def main(argv=None):
         return 0 if ok[0] else 1
     fc = fleetctl()
     cwd = os.path.abspath(a.cwd or os.getcwd())
+    if a.action == "stats":
+        project = fc.load_registry(cwd).get("_project")
+        st = stats(fc.read_jsonl(fc.state_file("joint", project)), fc.read_jsonl(fc.state_file("verdict", project)),
+                   fc.read_jsonl(fc.state_file("prereview", project)), a.since)
+        print(json.dumps(st, indent=2) if a.json else stats_text(st, project))
+        return 0
     ticket = (a.ticket or "").strip().upper()
     if not fc.TICKET_RE.fullmatch(ticket):
         ap.error("a ticket id is needed: fleet check <merge|angles|reread> <TICKET>")
@@ -467,6 +479,91 @@ def run_merge(fc, cfg, project, ticket, head, as_json, quiet=False, cwd=None, ch
 
 
 # ---------------------------------------------------------------- selftest
+# ---------------------------------------------------------------- stats
+def _model(v):
+    return ":".join(x for x in (v.get("executor"), v.get("model")) if x) or "unknown"
+
+
+def _nblock(v):
+    b = v.get("blocking")
+    return len(b) if isinstance(b, list) else int(b or 0)
+
+
+def stats(jrows, vrows, prows, since=None):
+    """First-pass rate, one-sided heads per model, and prereview catches and misses, from the logs."""
+    by_t = {}
+    for r in sorted(jrows, key=lambda r: r.get("ts") or ""):
+        if r.get("ticket") and r.get("head"):
+            by_t.setdefault(r["ticket"], []).append(r)
+    firsts = {}
+    for t, rs in by_t.items():
+        h = rs[0]["head"]
+        first = [r for r in rs if same_head(r.get("head"), h)][-1]    # a re-merge at the same head decides
+        if not since or (rs[0].get("ts") or "") >= since:
+            firsts[t] = first
+    passed = sorted(t for t, r in firsts.items() if r.get("result") == "PASS")
+    failed = sorted(t for t, r in firsts.items() if r.get("result") == "REWORK")
+    tickets = set(firsts)
+    one_sided, per_model = [], {}
+    for t in sorted(tickets):
+        heads = []
+        for r in by_t[t]:
+            if not any(same_head(r["head"], h) for h in heads):
+                heads.append(r["head"])
+        for h in heads:
+            last = {}
+            for v in vrows:
+                if v.get("ticket") == t and v.get("role") in ROLES and same_head(v.get("head"), h):
+                    last[v["role"]] = v
+            if len(last) < 2:
+                continue
+            for role in ROLES:
+                m = per_model.setdefault(role, {}).setdefault(_model(last[role]), {"heads": 0, "missed": 0})
+                m["heads"] += 1
+            nt, nr = _nblock(last["tester"]), _nblock(last["reviewer"])
+            if (nt == 0) != (nr == 0):
+                missed = "reviewer" if nr == 0 else "tester"
+                per_model[missed][_model(last[missed])]["missed"] += 1
+                one_sided.append({"ticket": t, "head": str(h)[:9], "missed_by": missed,
+                                  "model": _model(last[missed]), "caught_by": _model(last["tester" if missed == "reviewer" else "reviewer"])})
+    pre = {"caught": {}, "missed": [], "fix_round_short": [], "no_prereview": []}
+    for t in sorted(tickets):
+        cut = by_t[t][0].get("ts") or "~"
+        runs = [r for r in prows if r.get("ticket") == t and r.get("kind") == "run" and r.get("finished")
+                and (r.get("ts") or "") <= cut]
+        for r in runs:
+            if r.get("blocking"):
+                pre["caught"][t] = pre["caught"].get(t, 0) + int(r["blocking"])
+        if not runs:
+            pre["no_prereview"].append(t)
+        elif t in failed:
+            (pre["missed"] if runs[-1].get("blocking") == 0 else pre["fix_round_short"]).append(t)
+    return {"since": since, "tickets": len(tickets), "first_pass": len(passed), "first_pass_tickets": passed,
+            "first_fail_tickets": failed, "one_sided": one_sided, "per_model": per_model, "prereview": pre}
+
+
+def stats_text(st, project):
+    n = st["tickets"]
+    pre = st["prereview"]
+    ran = n - len(pre["no_prereview"])
+    lines = [f"joint checks · {project}" + (f" · since {st['since']}" if st["since"] else ""),
+             f"first pass: {st['first_pass']}/{n}" + (f" ({100 * st['first_pass'] // n}%)" if n else ""),
+             f"prereview: ran before the first joint check on {ran}/{n}; caught "
+             f"{sum(pre['caught'].values())} blocking on {len(pre['caught'])} ticket(s); "
+             f"passed clean and the joint check failed: {len(pre['missed'])}"
+             + (f" ({', '.join(pre['missed'])})" if pre["missed"] else "")
+             + f"; blocked, fix round still failed: {len(pre['fix_round_short'])}"
+             + (f" ({', '.join(pre['fix_round_short'])})" if pre["fix_round_short"] else "")]
+    for role in ROLES:
+        ms = st["per_model"].get(role) or {}
+        if ms:
+            lines.append(f"{role}s, missed what the other half caught: " + "; ".join(
+                f"{m} {v['missed']}/{v['heads']}" for m, v in sorted(ms.items(), key=lambda kv: -kv[1]["heads"])))
+    for o in st["one_sided"][-8:]:
+        lines.append(f"  {o['ticket']} {o['head']}: {o['missed_by']} {o['model']} passed, {o['caught_by']} blocked")
+    return "\n".join(lines)
+
+
 def selftest(check):
     import shutil
     import tempfile
@@ -606,6 +703,30 @@ def selftest(check):
         check("angles: docs alone have no angle", angles_for(["docs/a.md"]), {})
         check("angles: config globs replace the defaults",
               sorted(angles_for(["web/x.ts"], {"fleet": {"joint_check": {"angles": {"client": ["web/**"]}}}})), ["client"])
+        # stats (4.6.11)
+        J = [{"ts": "2026-12-05T01:00:00Z", "ticket": "S-1", "head": "aaa1111", "result": "PASS"},
+             {"ts": "2026-12-05T02:00:00Z", "ticket": "S-2", "head": "bbb1111", "result": "REWORK"},
+             {"ts": "2026-12-05T03:00:00Z", "ticket": "S-2", "head": "bbb2222", "result": "PASS"},
+             {"ts": "2026-12-05T04:00:00Z", "ticket": "S-3", "head": "ccc1111", "result": "REWORK"},
+             {"ts": "2026-12-05T04:30:00Z", "ticket": "S-3", "head": "ccc1111", "result": "PASS"},
+             {"ts": "2026-12-03T04:00:00Z", "ticket": "S-0", "head": "ddd1111", "result": "REWORK"}]
+        V = [{"ticket": "S-2", "role": "tester", "head": "bbb1111ffff", "blocking": [{"sev": "P2"}], "executor": "codex", "model": "t"},
+             {"ticket": "S-2", "role": "reviewer", "head": "bbb1111", "blocking": 0, "executor": "ollama", "model": "r"},
+             {"ticket": "S-1", "role": "tester", "head": "aaa1111", "blocking": 0, "executor": "codex", "model": "t"},
+             {"ticket": "S-1", "role": "reviewer", "head": "aaa1111", "blocking": 0, "executor": "ollama", "model": "r"}]
+        Pr = [{"ticket": "S-2", "kind": "run", "finished": True, "blocking": 0, "ts": "2026-12-05T01:30:00Z"},
+              {"ticket": "S-1", "kind": "run", "finished": True, "blocking": 3, "ts": "2026-12-05T00:30:00Z"},
+              {"ticket": "S-1", "kind": "run", "finished": True, "blocking": 0, "ts": "2026-12-05T00:50:00Z"},
+              {"ticket": "S-2", "kind": "run", "finished": True, "blocking": 9, "ts": "2026-12-05T05:00:00Z"}]
+        st = stats(J, V, Pr, since="2026-12-04")
+        check("stats: first joint check per ticket, a re-merge at that head decides, since drops older",
+              (st["tickets"], st["first_pass_tickets"], st["first_fail_tickets"]), (3, ["S-1", "S-3"], ["S-2"]))
+        check("stats: a reviewer that passed what the tester blocked is counted against its model",
+              (st["per_model"]["reviewer"]["ollama:r"], [o["missed_by"] for o in st["one_sided"]]),
+              ({"heads": 2, "missed": 1}, ["reviewer"]))
+        check("stats: prereview clean before a failed first joint is a miss; rows after it do not count",
+              (st["prereview"]["missed"], st["prereview"]["caught"], st["prereview"]["no_prereview"]),
+              (["S-2"], {"S-1": 3}, ["S-3"]))
     finally:
         fc.STATE_HOME, fc.now_iso = old, old_now
         shutil.rmtree(d, ignore_errors=True)

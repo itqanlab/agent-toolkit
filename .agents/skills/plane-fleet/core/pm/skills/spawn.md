@@ -237,6 +237,8 @@ evidence rules.
 
 **Read it in preflight (`core/pm/skills/preflight.md` §0) and act on it.** Compute first-pass verify rate per (role, model):
 
+With the joint check on, take these numbers from `fleet check stats` (4.6.11), not a hand count. It also lists each reviewer and tester model's misses, the heads where one half passed and the other blocked. Quote its line in reports.
+
 - a model whose workers pass verify first time **< ~70%** over **5+ tickets**: raise that default and say so
 - a model passing **~100%** over **10+ tickets** with no escalations is a candidate to drop a tier
 - **fewer than 5 samples is not a signal.** Say "not enough data yet"
