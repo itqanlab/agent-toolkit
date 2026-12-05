@@ -4,6 +4,11 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.9] - 2026-12-05
+
+### Fixed
+- `fleet check merge` refused a ticket when the tester pushed its own tests after its PASS, because the tester verdict sat on the older head. The tester verdict now carries to the new head when every file changed since is a test file, the old head is an ancestor, and the reviewer has a verdict at the new head. The joint report says the verdict was carried. Code changes after the verdict still need a new tester run (HLMNA-1861 at 7c104f125).
+
 ## [4.6.8] - 2026-12-05
 
 ### Added
