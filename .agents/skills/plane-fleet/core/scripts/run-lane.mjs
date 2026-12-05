@@ -514,6 +514,17 @@ async function run(opts) {
       const left = unpushed(cwd, opts.ticket);
       if (left.length) result.unpushed = left;
     }
+    // An engineer that pushed a new head without `fleet spec green` at it leaves the tester gate
+    // shut (2026-12-05: HLMNA-1861 e4 pushed fa6b25a50, record at 7dc7402f6). Say so at the end
+    // of the lane, while the engineer's worktree is still there to rerun it.
+    if (opts.role === "engineer" && result.status === "completed" && !result.unpushed) {
+      const c = spawnSync("python3", [join(FLEET_ROOT, "core/scripts/fleetspec.py"), "check", opts.ticket, "--json", "--cwd", cwd],
+                          { encoding: "utf8", timeout: 150000 });
+      try {
+        const probs = (JSON.parse((c.stdout || "").trim().split("\n").pop()).problems || []).filter((p) => /green record/.test(p));
+        if (probs.length) result.specStale = probs;
+      } catch { /* no spec on this ticket, or the check could not run */ }
+    }
     writeFileSync(paths.result, JSON.stringify(result, null, 2) + "\n");
     writeLane({ status: result.status, finishedAt: result.finishedAt, durationMs: result.durationMs, usage: result.usage || null });
     // A reviewer or tester lane ends its report with the `fleet verdict` line it would run. A
@@ -532,7 +543,8 @@ async function run(opts) {
     }
     const summary = `lane ${result.status} · ${executor}/${model} · ${opts.role} ${opts.ticket} · exit ${result.exitCode} · ${Math.round(result.durationMs / 1000)}s · ${paths.result}`;
     const why = (result.status === "deferred" && result.error ? result.error + "\n" : "") +
-      (result.unpushed ? result.unpushed.map((u) => `UNPUSHED ${u.branch}: ${u.ahead} local commit(s) up to ${u.head} not on origin. Push them before anything else touches the worktree.\n`).join("") : "");
+      (result.unpushed ? result.unpushed.map((u) => `UNPUSHED ${u.branch}: ${u.ahead} local commit(s) up to ${u.head} not on origin. Push them before anything else touches the worktree.\n`).join("") : "") +
+      (result.specStale ? result.specStale.map((p) => `SPEC STALE: ${p}. The tester gate stays shut until it is recorded at the pushed head.\n`).join("") : "");
     process.stdout.write(summary + "\n" + why + verdictNote + (result.lastMessage ? `--- last message ---\n${result.lastMessage}\n` : ""));
     return result;
   };

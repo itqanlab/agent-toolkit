@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.7] - 2026-12-05
+
+### Added
+
+- run-lane prints `SPEC STALE` when an engineer lane completes with its branch pushed but the
+  spec green record is missing or at an older head. HLMNA-1861's engineer pushed fa6b25a50 with
+  the record still at 7dc7402f6, and the tester gate refused the joint check. The PM now sees
+  it when the lane ends, while the engineer's worktree is still there to rerun the spec.
+
 ## [4.6.6] - 2026-12-05
 
 ### Fixed
