@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.22] - 2026-12-05
+
+### Added
+- Light joint check for small UI-only tickets (owner, 2026-12-05). When `fleet.joint_check.light_ui` is on (or `{state_home}/light-ui-joint-on` exists), a ticket whose diff touches only client paths, with nothing on the server, the data, a contract, permissions, money, audit or tenancy, and whose prereview at that head is a real clean run, passes on the tester alone. `fleet check merge` puts the prereview in the reviewer's place and names it in the report. Every other ticket keeps both halves. Measured that day: 70% of tickets failed their first joint check and each extra round cost about 2 hours.
+
+### Fixed
+- `leftovers` (4.6.21) listed other live lanes' processes. Lanes are detached, so their run-lane's parent is pid 1 and a lane started later looked orphaned. A chain that passes through any run-lane or fleet script now belongs to that lane. Seen on g21-text: 44 pids, including the live 1829 joint check and three spec testers.
+
 ## [4.6.21] - 2026-12-05
 
 ### Added

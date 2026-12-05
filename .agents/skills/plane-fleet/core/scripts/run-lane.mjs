@@ -98,8 +98,12 @@ function laneLeftovers(cwd, laneMs) {
     const byPid = new Map(all.map((p) => [p.pid, p]));
     // Orphaned: the chain of parents reaches pid 1 through processes started during the lane. A
     // live lane's children end at its run-lane process and the session that spawned it instead.
+    // Another lane started after this one is detached too (its run-lane's parent is pid 1), so a
+    // chain that passes through any run-lane process belongs to that lane, not to this one. The
+    // fleet's own launchers (fleetprereview.py and friends) detach the same way and are live work.
+    const otherLane = (q) => q.pid !== process.pid && /run-lane\.mjs|plane-fleet\/core\/scripts\//.test(q.command);
     const orphaned = (p) => { for (let q = p, n = 0; q && n < 50; q = byPid.get(q.ppid), n++) {
-      if (q.age > laneMs / 1000 + 5 || q.pid === process.pid) return false; if (q.ppid === 1) return true; } return false; };
+      if (q.age > laneMs / 1000 + 5 || q.pid === process.pid || otherLane(q)) return false; if (q.ppid === 1) return true; } return false; };
     const young = all.filter((p) => p.pid !== process.pid && orphaned(p));
     if (!young.length) return [];
     const ls = spawnSync("lsof", ["-a", "-d", "cwd", "-Fpn", "-p", young.map((p) => p.pid).join(",")], { encoding: "utf8", timeout: 15000 });

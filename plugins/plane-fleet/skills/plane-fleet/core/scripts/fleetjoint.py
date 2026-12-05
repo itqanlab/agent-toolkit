@@ -161,6 +161,10 @@ def report_md(ticket, head, by_role, findings, result, nxt):
                for r in ROLES if r in by_role and by_role[r].get("carried_from")]
     if carried:
         lines[-1:-1] = carried
+    light = [f"- reviewer: light check (small UI-only ticket, owner 2026-12-05): the clean prereview at this head stands in; {by_role[r]['light']}"
+             for r in ROLES if r in by_role and by_role[r].get("light")]
+    if light:
+        lines[-1:-1] = light
     rulings = [f"- {r}: settled by a PM ruling: {by_role[r]['ruling']}" for r in ROLES if r in by_role and by_role[r].get("ruling")]
     if rulings:
         lines[-1:-1] = ["PM rulings:"] + rulings
@@ -420,6 +424,53 @@ def carried_tester(all_rows, head, cwd, cfg, changed=tests_only_since):
     return None
 
 
+# 4.6.22 (owner, 2026-12-05): a small UI-only ticket goes through on the tester alone when its prereview
+# at that head is a real clean run. No server, data, contract, permission or money path may be touched.
+LIGHT_SENSITIVE_RX = r"(^|/)contracts/|permission|money|payment|expense|payroll|ledger|refund|tenant|audit"
+
+
+def light_on(fc, cfg):
+    return bool(jcfg(cfg).get("light_ui")) or os.path.exists(os.path.join(fc.STATE_HOME, "light-ui-joint-on"))
+
+
+def diff_paths(cwd, cfg, head):
+    trunk = ((cfg.get("git") or {}).get("trunk")) or "main"
+    out = git(cwd, "diff", "--name-only", f"origin/{trunk}...{head}") if cwd else None
+    return None if out is None else [l for l in out.splitlines() if l]
+
+
+def light_ui(paths, cfg=None):
+    """(ok, why): every path is client-only and none is sensitive."""
+    if not paths:
+        return False, "no diff to judge"
+    found = angles_for(paths, cfg)
+    for name in ("server", "data"):
+        if found.get(name):
+            return False, f"{name} path {found[name][0]}"
+    bad = [p for p in paths if re.search(LIGHT_SENSITIVE_RX, p, re.I)]
+    if bad:
+        return False, f"sensitive path {bad[0]}"
+    other = [p for p in paths if p not in (found.get("client") or []) and not re.search(r"(\.spec\.ts|\.e2e-spec\.ts|\.md|\.png|\.json)$", p)]
+    if other:
+        return False, f"non-client path {other[0]}"
+    return True, f"{len(paths)} client-only path(s)"
+
+
+def light_reviewer(fc, cfg, project, ticket, head, cwd, paths_of=diff_paths):
+    """A stand-in reviewer row when the light rule applies, else None."""
+    if not light_on(fc, cfg):
+        return None
+    prows = [r for r in fc.read_jsonl(fc.state_file("prereview", project)) if r.get("ticket") == ticket]
+    runs = [r for r in prows if r.get("kind") == "run" and r.get("finished") and same_head(r.get("head"), head)]
+    if not runs or runs[-1].get("blocking") != 0:
+        return None
+    ok, why = light_ui(paths_of(cwd, cfg, head) or [], cfg)
+    if not ok:
+        return None
+    return {"role": "reviewer", "head": head, "blocking": [], "followups": [], "light": why,
+            "executor": runs[-1].get("executor"), "model": runs[-1].get("model")}
+
+
 def run_merge(fc, cfg, project, ticket, head, as_json, quiet=False, cwd=None, changed=tests_only_since):
     rows = [r for r in fc.read_jsonl(fc.state_file("verdict", project)) if r.get("ticket") == ticket]
     by_role = {}
@@ -430,6 +481,10 @@ def run_merge(fc, cfg, project, ticket, head, as_json, quiet=False, cwd=None, ch
         c = carried_tester(rows, head, cwd, cfg, changed)
         if c:
             by_role["tester"] = c
+    if "reviewer" not in by_role and "tester" in by_role:
+        lr = light_reviewer(fc, cfg, project, ticket, head, cwd)
+        if lr:
+            by_role["reviewer"] = lr
     missing = [r for r in ROLES if r not in by_role]
     if missing:
         msg = (f"{ticket} at {head[:9]}: no {' or '.join(missing)} verdict yet. The joint check needs both, on this head: "
@@ -584,6 +639,25 @@ def selftest(check):
             "ticket": t, "project": P, "role": role, "head": head, "blocking": list(blocking), "followups": list(follow)})
         cfg = {"fleet": {"joint_check": {"gates": True}}}
         check("joint: no verdicts yet is incomplete", run_merge(fc, cfg, P, T, "aaa1111", True, quiet=True), 4)
+        ui = ["libs/client/shell/a.component.scss", "apps/client/src/app/shell/b.component.ts",
+              "apps/client-e2e/src/shell/b.spec.ts", "apps/client/src/assets/i18n/ar/common.json"]
+        check("light: client-only paths pass", light_ui(ui)[0], True)
+        check("light: a server path fails", light_ui(ui + ["libs/server/feature-x/src/a.service.ts"])[0], False)
+        check("light: a prisma path fails", light_ui(ui + ["libs/server/data-access/prisma/x.prisma"])[0], False)
+        check("light: a permission screen fails", light_ui(["libs/client/feature-settings/src/permission-matrix.component.ts"])[0], False)
+        check("light: a contract fails", light_ui(ui + ["contracts/PERMISSIONS_CONTRACT.md"])[0], False)
+        LT = "JC-L"
+        fc.add_jsonl(fc.state_file("prereview", P), {"ticket": LT, "kind": "run", "finished": True, "blocking": 0,
+                                                     "head": "ccc3333", "executor": "antigravity", "model": "gemini-4-neon"})
+        paths = lambda cwd, cfg, head: ui
+        check("light: off by default", light_reviewer(fc, cfg, P, LT, "ccc3333", None, paths), None)
+        lcfg = {"fleet": {"joint_check": {"gates": True, "light_ui": True}}}
+        check("light: on, clean prereview, UI only stands in",
+              bool(light_reviewer(fc, lcfg, P, LT, "ccc3333", None, paths)), True)
+        check("light: no clean prereview at this head, no stand-in",
+              light_reviewer(fc, lcfg, P, LT, "ddd4444", None, paths), None)
+        check("light: server path, no stand-in", light_reviewer(
+            fc, lcfg, P, LT, "ccc3333", None, lambda c, g, h: ui + ["libs/server/x.ts"]), None)
         add_v("reviewer", "aaa1111", [f("P2", "path", "[tenant scope] libs/x/a.ts:12 no tenant on update", "path:1")],
               [f("P3", "other", "rename x")])
         check("joint: one verdict is still incomplete", run_merge(fc, cfg, P, T, "aaa1111", True, quiet=True), 4)
