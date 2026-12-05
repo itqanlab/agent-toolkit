@@ -4,6 +4,19 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.1.5] - 2026-12-05
+
+### Fixed
+
+- The planner role may write to Plane: its one write is the WORK PACK comment, as its role file
+  already said. The registry had it as read-only, so a Gemini Neon planner followed the registry
+  and left the post to the PM while a Codex planner posted anyway.
+- In a read-only Antigravity lane, a role whose Plane access is `write` (board, and the planner
+  when it runs read-only) keeps its Plane writes; read-only is about files. Other read-only lanes
+  still get reads only.
+- The non-Claude adapter now points a lane with no plane tools at `fleet plane` before it stops
+  with "plane MCP unavailable".
+
 ## [4.1.4] - 2026-12-05
 
 ### Fixed

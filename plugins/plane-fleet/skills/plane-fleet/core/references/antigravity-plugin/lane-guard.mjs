@@ -26,7 +26,7 @@ if ((policy.deny_tools || []).some((p) => new RegExp(`^(${p})$`).test(name))) {
 if (name === "call_mcp_tool") {
   const server = args.ServerName || "";
   if (!(policy.mcp_servers || []).includes(server)) deny(name, `MCP server ${server} is off in fleet lanes; only ${(policy.mcp_servers || []).join(", ")} is on.`);
-  if (policy.sandbox === "read-only") {
+  if (policy.sandbox === "read-only" && !policy.plane_write) {
     const action = String(args.Arguments?.action || "");
     if (!new RegExp(policy.mcp_read_actions || "^$").test(action)) deny(name, `Plane action ${action || "(none)"} is not a read; this lane is read-only.`);
   }
