@@ -564,7 +564,10 @@ async function run(opts) {
   if (!opts["ignore-resources"]) {
     const heavy = ["engineer", "tester"].includes(opts.role) && opts.sandbox !== "read-only";
     const r = spawnSync("python3", [join(dirname(FLEETCTL), "fleetres.py"), "--gate", heavy ? "heavy" : "light", "--json", "--cwd", cwd],
-                        { encoding: "utf8", timeout: 60000 });
+                        // the gate leaves this lane's own ticket and role out: the run-lane process is
+                        // alive while it asks, so an older spawn row of the pair would count the lane
+                        // itself (2026-12-05: HLMNA-1850's finisher deferred twice at room 0 of 1)
+                        { encoding: "utf8", timeout: 60000, env: { ...process.env, FLEET_LANE: `${opts.ticket}:${opts.role}` } });
     let gate = null; try { gate = JSON.parse((r.stdout || "").trim()); } catch {}
     if (gate && !gate.admit) {
       finish({ status: "deferred", exitCode: 75, signal: null, lastMessage: "", resources: gate, resumeAt: null,

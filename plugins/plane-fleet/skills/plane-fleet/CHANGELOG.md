@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.5.8] - 2026-12-05
+
+### Fixed
+
+- run-lane's own machine gate, asked before the agent starts, did not say which lane it was. The
+  run-lane process is alive while it asks, so since 4.5.5 an older spawn row of the same ticket and
+  role counted the lane itself. HLMNA-1850's finisher deferred twice at a real room of 1. The gate
+  call now carries FLEET_LANE.
+
 ## [4.5.7] - 2026-12-05
 
 ### Fixed
