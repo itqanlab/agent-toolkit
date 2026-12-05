@@ -463,8 +463,10 @@ def main(argv=None):
 CLASS_NOTE = ("a fix round was pushed and this run still finds new blocking lines: the rule holds in more places "
               "than the fixes reached. Do not fix these lines one by one. Report CAP with CLASS; the PM sends one "
               "class round that lists every place or state the rule must hold in (a table in the handoff), with a "
-              "test per row, then the joint check without another prereview. (2026-12-05: HLMNA-1865 and HLMNA-1848 "
-              "each found one new line per run for 3 runs.)")
+              "test per row in a NEW test file (the tester's spec files are locked: an edit there refuses the joint "
+              "check). A ruled change to a spec file goes to a spec amend (`fleet spec amend`) after the round. Then "
+              "the joint check without another prereview. (2026-12-05: HLMNA-1865 and HLMNA-1848 each found one new "
+              "line per run for 3 runs; HLMNA-1829's class round put its row tests in 3 spec files.)")
 
 
 def class_signal(prows, head, n_blocking):

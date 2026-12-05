@@ -24,7 +24,10 @@ report. Only a clean report gets a PR, which the PM opens as a draft. So in this
   the PM rules or waives (`fleet prereview waive`). A run that prints a `CLASS` line ends the
   loop at once: report `CAP · CLASS` with the open lines, even on the first rerun, and do not
   fix them one by one. The rule holds in more places than your fixes reached, and the PM sends
-  one round that lists them all. Never run a third prereview. A blocking line in a spec file the tester
+  one round that lists them all. In that class round, put each row's test in a new test file,
+  never in a spec file the tester wrote: those are locked, and an edit there refuses the joint
+  check. A row that needs a spec file changed (a fixture, a case a ruling changed) goes in your
+  report as `SPEC`, and the PM sends it to a spec amend. (2026-12-05: HLMNA-1829.) Never run a third prereview. A blocking line in a spec file the tester
   wrote (a spec case that is wrong, not your code) is not yours to fix: fix your own lines, push,
   and report `SPEC` with the spec lines. The PM sends them to a spec amend (the tester's
   `fleet spec amend --report`), then you run the prereview again; that run does not count
