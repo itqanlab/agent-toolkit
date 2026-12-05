@@ -4,6 +4,11 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.19] - 2026-12-05
+
+### Fixed
+- An amend lane that leads straight into a joint check merges develop in first when the branch is behind it, then records green at the final head. The tester gate refuses a head behind its base or with an older green, so a stale amend needed a second lane. Seen on HLMNA-1829 after group 20 merged.
+
 ## [4.6.18] - 2026-12-05
 
 ### Fixed
