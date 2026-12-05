@@ -69,6 +69,11 @@ in the spec is a question for the tester: amend the spec first, then spawn.
 - A ruling that changes what done means is a spec change: the tester amends the test
   (`fleet spec amend --reason "<the ruling>"`) before the engineer resumes. Write the ruling in the
   ticket body in the same turn, as `core/pm/skills/ruling.md` says.
+- An amend lane that goes straight on to a joint check: if the branch is behind origin/develop,
+  its brief merges develop in first (additive only: every locked case kept), then runs the spec
+  once and records green at that final head. The tester gate refuses a head that is behind its
+  base, or whose last green is at an older sha, so an amend on a stale head costs a second lane.
+  (2026-12-05: HLMNA-1829's amend at 250badf32 was refused for both after group 20 merged.)
 - A `SPEC DISPUTE:` from the engineer: rule on it from the ticket and the contracts. If the test is
   wrong, the tester fixes it and amends the spec. If the test is right, the engineer builds to it.
 
