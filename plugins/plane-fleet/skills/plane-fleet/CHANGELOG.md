@@ -4,6 +4,21 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.0] - 2026-12-05
+
+### Added
+
+- Prereview class signal. A run that still blocks after a fix round was pushed (an earlier
+  finished run at another head blocked too) prints a `CLASS` line and records `class_signal`.
+  The engineer then reports `CAP · CLASS` and stops, and the PM sends one round that lists every
+  place or state the rule must hold in, with a test per row, then the joint check. On this
+  morning's log it flags HLMNA-1865 and HLMNA-1848 at their second run; both had gone on to find
+  one new line per run.
+
+### Changed
+
+- The engineer never runs a third prereview (HLMNA-1865 ran four).
+
 ## [4.5.11] - 2026-12-05
 
 ### Fixed
