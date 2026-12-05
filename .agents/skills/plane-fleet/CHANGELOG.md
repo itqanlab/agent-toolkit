@@ -4,6 +4,18 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.3.0] - 2026-12-05
+
+### Added
+
+- Work pack section `## Ticket lines`: the planner saves the ticket body and every comment that
+  decides a rule to `ticket.md` next to the pack, and quotes each sentence of its required,
+  must-not, invariant, test, decision and amendment sections as one row, `→ <case ids>` or
+  `→ out: <why>`. `fleet pack lines <T>` prints the rows; `fleet pack init` fills them when
+  `ticket.md` is already there. `fleet pack check` refuses a ticket sentence with no row, a row
+  with no target, a case id the case list does not have, and a full pack with no `ticket.md`.
+  Packs planned before 2026-12-05 keep passing without it; a Reread adds it.
+
 ## [4.2.0] - 2026-12-05
 
 ### Added

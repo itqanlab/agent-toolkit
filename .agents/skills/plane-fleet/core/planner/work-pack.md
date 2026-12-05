@@ -33,6 +33,16 @@ Delete this comment when you are done.
 
 - `{{path/or/glob/**}}`
 
+## Ticket lines
+
+<!-- Save the ticket body, and every comment that decides a rule, to ticket.md next to this pack
+first; `fleet pack lines <TICKET>` then prints one row per testable line (§3, §3b, §3c and any
+"decision" or "rule" heading). Quote each line as written, then name its cases, or "out:" and why
+(the ticket that owns it). `fleet pack check` refuses a ticket line with no row, a row with no
+target, and a case id the case list does not have. -->
+
+- "{{a line of the ticket, quoted as written}}" → {{case ids, or out: why}}
+
 ## Case list by class
 
 ### {{class: for example "every error code the carrier returns"}}
