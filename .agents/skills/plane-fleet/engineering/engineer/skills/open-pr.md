@@ -10,8 +10,22 @@ green, run the local gate, commit and push the branch. That is the end of your p
 and the reviewer then check that pushed head, each on its own, and `fleet check merge` writes one
 report. Only a clean report gets a PR, which the PM opens as a draft. So in this section:
 - step 3b: one self-review pass on your own diff, as with spec first. A P1 or P2 your diff adds
-  or that breaks a spec case is fixed; the rest is named in the handoff. The joint check is the
-  real review.
+  or that breaks a spec case is fixed; the rest is named in the handoff.
+- **step 4b, after the push: the prereview.** Run the reviewer's own brief on another model
+  against your pushed head:
+  ```bash
+  <fleet>/scripts/fleet prereview run <T> --cwd <worktree>     # base: your brief's Base line
+  ```
+  It runs the reviewer card, the work pack's bug classes, the path list and the last failed joint
+  report, read-only, in a fresh process, plus two checks without a model (spec files you changed,
+  files outside the pack). Exit 0 CLEAN, 3 BLOCKING (each blocking line is printed), 4 it did not
+  finish. On 3: fix every blocking line and its siblings, commit, push, run it again. **Cap: 2
+  runs.** Still blocking after the second, or exit 4 twice: report `CAP` with the open lines;
+  the PM rules or waives (`fleet prereview waive`). The tester and the reviewer are refused
+  until the pushed head has a clean prereview or a waiver; a test-only commit after it is fine.
+  Your handoff carries the line it printed. (2026-12-04/05, one project: 7 of 22 tickets passed
+  their first joint check, and the reviewer found 36 of the 47 blocking findings, each a full
+  round with a heavy tester lane. This shows you that checklist before the round.)
 - step 4: push the branch, do not run `gh pr create`. `fleet size` takes the ticket id
   (`fleet size <T>`) once a PR exists; before that, report the estimate from the work pack and
   your own `git diff --stat origin/<base>...HEAD` count.

@@ -110,6 +110,11 @@ def gate_states(role, ticket, cwd, mode=None):
         st = _safe(lambda: fleetpack.spawn_gate(cwd, text, role))
         if st:
             out.append(("plan-first", st, fleetpack.refusal(st, role)))
+    if role in ("tester", "reviewer"):
+        import fleetprereview
+        st = _safe(lambda: fleetprereview.joint_gate(cwd, text, role, mode))
+        if st:
+            out.append(("prereview", st, fleetprereview.refusal(st)))
     if role == "tester" and not spec_session:
         import fleetsize
         st = _safe(lambda: fleetsize.gate(cwd, text))
@@ -128,7 +133,7 @@ def check_spawn(role, ticket, cwd=None, via="cli", log=True, text=None):
     plain = ROLE_OF.get(str(role or "").split(":")[-1], str(role or ""))
     cwd = os.path.abspath(cwd or os.getcwd())
     res = {"ok": True, "role": plain, "ticket": ticket, "gate": None, "message": None, "cap": None, "via": via}
-    if not ticket or plain not in GATED:
+    if not ticket or plain not in GATED + ("reviewer",):  # the reviewer: the prereview gate only
         return res
     # A group fix works on the group branch (a merge, a conflict, a migration order, a spec that
     # breaks only in the merge), not on one ticket's code. The ticket gates (rework rounds, spec
@@ -246,7 +251,7 @@ def selftest(check):
     old_home = f.STATE_HOME
     try:
         f.STATE_HOME = d
-        for m in ("fleetjoint", "fleetrework", "fleetspec", "fleetpack", "fleetsize"):
+        for m in ("fleetjoint", "fleetrework", "fleetspec", "fleetpack", "fleetsize", "fleetprereview"):
             sys.modules.pop(m, None)
         # plan first on, spec first off: the first engineer needs a passing work pack
         json.dump({"fleet": {"plan_first": {"gates": True}}}, open(os.path.join(repo, ".plane", "config.json"), "w"))
