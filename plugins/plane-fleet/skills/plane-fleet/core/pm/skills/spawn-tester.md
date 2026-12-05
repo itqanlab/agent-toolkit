@@ -20,6 +20,12 @@ no PR. Then:
    (`engineering/engineer/skills/open-pr.md` §4 step 4b)
 1. `fleet check angles <T> --head origin/<branch>` prints the review angles (client, server,
    data) from the touched paths.
+1b. **Light check (owner, 2026-12-05; on with `fleet.joint_check.light_ui` or `{state_home}/light-ui-joint-on`).**
+   A small ticket whose diff against the trunk touches only client paths, with no server, data,
+   contract, permission, money, audit or tenant path, and whose prereview at this head is a real
+   clean run (not a waiver), needs the tester only. Do not spawn the reviewer: `fleet check merge`
+   puts the clean prereview in the reviewer's place and says so in the report. Any other ticket
+   keeps both halves.
 2. Spawn both on that head, at the same time, each blind to the other: the tester (`fleet-tester`,
    a slot, brief: ticket, branch, head sha, `JOINT CHECK`) and the reviewer (`fleet-reviewer`, no
    slot, brief: ticket, branch, base, head sha, the angles). Never paste one's list into the
