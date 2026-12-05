@@ -48,8 +48,11 @@ SECTIONS = (TASKS, OWNED, LINES, CASES, CLASSES, FLOWS, DATA, SIZE, QUESTIONS)
 # line of it and names the cases that cover it. (2026-12-04/05, one project: three blocking findings
 # were ticket sentences no case covered, a warning on 1824 twice and "nobody loses access" on 1834.)
 TICKET_FILE = "ticket.md"
-# Packs whose Planner: date is older keep passing without the section; a Reread adds it.
+# Packs planned before the rule keep passing without the section: a Planner: date before LINES_SINCE,
+# or a file last written before 4.3.0 went live (LINES_LIVE, epoch seconds). Any later edit, a Reread
+# for one, makes the section due.
 LINES_SINCE = "2026-12-05"
+LINES_LIVE = 1796445420  # 2026-12-05T04:37:00Z
 TRACE_HEADS = re.compile(r"required|must not|invariant|acceptance|done when|decision|rule|behaviou?r|amend|tests?\b", re.I)
 SKIP_HEADS = re.compile(r"investigate|symptom|root cause|definition of done|^\W*\d*\W*scope\b", re.I)
 SENT_RE = re.compile(r"(?<=[.;!?])\s+(?=[A-Z\u0600-\u06FF\"(])")
@@ -188,12 +191,14 @@ def tags_of(meta):
     return [t for t in re.split(r"[\s,;/]+", raw) if t and t != "none"]
 
 
-def lines_due(meta):
+def lines_due(meta, mtime=None):
     m = re.search(r"\d{4}-\d{2}-\d{2}", meta.get("planner") or "")
-    return not m or m.group(0) >= LINES_SINCE
+    if m and m.group(0) < LINES_SINCE:
+        return False
+    return mtime is None or mtime >= LINES_LIVE
 
 
-def check(text, ticket=None, ticket_text=None):
+def check(text, ticket=None, ticket_text=None, mtime=None):
     """(problems, info). problems is [] when the pack passes. ticket_text, when given, is the saved ticket
     body every line of which 'Ticket lines' must quote."""
     p = parse(text)
@@ -222,7 +227,7 @@ def check(text, ticket=None, ticket_text=None):
         if tags:
             probs.append(f"a {'/'.join(tags)} ticket is never trivial: write a full pack")
     required = [TASKS, OWNED, QUESTIONS] + ([CASES, CLASSES, SIZE] if kind != "light" else [])
-    if kind != "light" and (lines_due(meta) or LINES in secs):
+    if kind != "light" and (lines_due(meta, mtime) or LINES in secs):
         required.append(LINES)
     if changes == "yes":
         required.append(FLOWS)
@@ -279,9 +284,10 @@ def check_ticket(fc, project, ticket):
     text = open(path, errors="replace").read()
     tpath = os.path.join(os.path.dirname(path), TICKET_FILE)
     ttext = open(tpath, errors="replace").read() if os.path.exists(tpath) else None
-    probs, info = check(text, ticket, ttext)
+    mtime = os.path.getmtime(path)
+    probs, info = check(text, ticket, ttext, mtime)
     meta = parse(text)["meta"]
-    if ttext is None and (meta.get("pack") or "").lower() == "full" and lines_due(meta):
+    if ttext is None and (meta.get("pack") or "").lower() == "full" and lines_due(meta, mtime):
         probs.append(f"no {TICKET_FILE} next to the pack: save the ticket body and every comment that decides a rule "
                      f"to {tpath}, then quote each line in '## {LINES}' (`fleet pack lines {ticket}` prints the rows)")
     info["path"] = path
@@ -549,6 +555,8 @@ def selftest(check):
     check("lines: a pack planned before the cutoff passes without the section", check_pack(old, "ST-1"), [])
     check("lines: a pack planned on the cutoff needs it",
           any("Ticket lines' is missing" in p for p in check_pack(old.replace("2026-12-04", LINES_SINCE), "ST-1")), True)
+    check("lines: a pack written before 4.3.0 went live passes", lines_due({"planner": "x, " + LINES_SINCE}, LINES_LIVE - 60), False)
+    check("lines: a pack edited after it is due", lines_due({"planner": "x, " + LINES_SINCE}, LINES_LIVE + 60), True)
     check("pack: an empty section fails", any("Tasks' has no list item" in p or "Tasks' is empty" in p
                                               for p in check_pack(GOOD.replace("1. Lock the order row before the refund (`libs/server/refund.ts`)", ""), "ST-1")), True)
     # the gate

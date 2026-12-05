@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.3.1] - 2026-12-05
+
+### Fixed
+
+- `Ticket lines` is due only for packs written after 4.3.0 went live (2026-12-05 04:37 UTC). A pack
+  written earlier that day and not edited since keeps passing; any later edit, a Reread for one,
+  makes the section due.
+
 ## [4.3.0] - 2026-12-05
 
 ### Added
