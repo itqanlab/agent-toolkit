@@ -317,7 +317,9 @@ def main(argv=None):
             return 3
         if bad:
             print(f"refused: {len(bad)} of {len(reds)} red test(s) fail in the setup, not on an assertion. Fix the setup "
-                  f"(a seed that collides, a hook that throws) so each one fails on what the ticket promises:", file=sys.stderr)
+                  f"(a seed that collides, a hook that throws) so each one fails on what the ticket promises. An object the "
+                  f"ticket's migration creates (a table, a catalog key, a system tag) gets a named expect before the seed "
+                  f"(engineering/tester/skills/spec.md):", file=sys.stderr)
             for n, m in bad[:8]:
                 print(f"  - {n}: {SETUP_RE.search(m).group(0)} | {(m.strip().splitlines() or [''])[0][:140]}", file=sys.stderr)
             return 3

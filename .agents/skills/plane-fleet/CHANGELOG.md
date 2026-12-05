@@ -4,6 +4,11 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.17] - 2026-12-05
+
+### Fixed
+- The spec tester puts a named expect on each object the ticket's own migration creates (a table, a catalog key, a system tag) before seeding or querying it. The case then fails on an assertion before the build instead of dying in setup, which `fleet spec mark` refuses. The spec skill also says to assert an error envelope before reading it and to send the bearer token on `page.request` calls. The setup refusal message points to this. Seen on HLMNA-1830: five cases died in setup.
+
 ## [4.6.16] - 2026-12-05
 
 ### Fixed
