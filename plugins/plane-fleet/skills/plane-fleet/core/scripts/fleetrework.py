@@ -100,8 +100,15 @@ def parse_finding(text):
 
 
 def rounds_done(vrows):
-    """Rework rounds so far: distinct heads that had a blocking verdict."""
-    return len({r.get("head") for r in vrows if r.get("blocking")})
+    """Rework rounds so far: distinct heads that had a blocking verdict. A short and a full sha of
+    one commit are one head (2026-12-05: HLMNA-1861's reviewer wrote 12 chars, its tester 40, and
+    two rounds counted as three, so the hard limit refused a legal engineer)."""
+    heads = []
+    for r in vrows:
+        h = r.get("head")
+        if r.get("blocking") and not any(h == k or same_sha(h, k) for k in heads):
+            heads.append(h)
+    return len(heads)
 
 
 def blocks(f, round_no, list_size):
@@ -429,6 +436,9 @@ def run_selftest():
     hv_head, hv = head_verdicts([{"role": "reviewer", "head": "e8a6da2837dd079954d8af598f0c6946f4fe4ed7"},
                                  {"role": "tester", "head": "e8a6da2837dd"}])
     check("head verdicts join a full and a short sha", sorted(hv), ["reviewer", "tester"])
+    check("short and full sha of one blocked head are one round",
+          rounds_done([{"head": "7dc7402f61e8", "blocking": [1]}, {"head": "7dc7402f61e86fad75f33a5b508dcc7553d3ab80", "blocking": [1]},
+                       {"head": "b16b4418c7ff", "blocking": [1]}]), 2)
 
     home = tempfile.mkdtemp()
     os.environ["PLANE_FLEET_HOME"] = home
