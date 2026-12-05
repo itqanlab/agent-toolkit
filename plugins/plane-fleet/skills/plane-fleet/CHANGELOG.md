@@ -4,6 +4,16 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.5.5] - 2026-12-05
+
+### Fixed
+
+- The machine gate's running count dropped a live lane when the PM logged a `decision` row (a
+  model override) after its spawn: any later row ended the spawn. Decision and deferred rows are
+  notes now, not ends. For a lane, the process decides: a live run-lane counts as running even
+  after a result row, and once however many spawn rows its ticket and role have. hlmna-sys showed
+  "3 running" with five lanes live at load 17 of 12.
+
 ## [4.5.4] - 2026-12-05
 
 ### Fixed
