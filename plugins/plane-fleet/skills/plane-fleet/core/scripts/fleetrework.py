@@ -153,7 +153,23 @@ def engineer_gate(cwd, text):
         return None
     reg = fc.load_registry(cwd)
     project = reg.get("_project")
-    return judge(fc, cfg, project, ticket, fc.load_rows(reg))
+    st = judge(fc, cfg, project, ticket, fc.load_rows(reg))
+    if st and "verdict yet" in st["why"] and behind_only(cwd, ticket):
+        return None  # a develop-merge round: the tester cannot check until develop is in (2026-12-05: HLMNA-1865)
+    return st
+
+
+def behind_only(cwd, ticket):
+    """True when the spec-first tester gate refuses this ticket only because the branch is behind
+    its base. Then no tester verdict can come until an engineer merges the base in, and the two
+    gates would wait on each other."""
+    try:
+        import fleetspec
+        t = fleetspec.tester_gate(cwd, ticket)
+    except Exception:
+        return False
+    parts = [x for x in ((t or {}).get("why") or "").split("; ") if x]
+    return bool(parts) and all(x.startswith("the branch is behind origin/") for x in parts)
 
 
 def judge(fc, cfg, project, ticket, log_rows):
@@ -189,6 +205,22 @@ def judge(fc, cfg, project, ticket, log_rows):
         return {"ticket": ticket, "why": (f"nothing blocking at head {str(head)[:9]}: every finding is a follow-up. Merge it and "
                                           f"file the follow-ups (fleet rework show {ticket})")}
     return None
+
+
+def prereview_only(fc, cwd, project, ticket, role, head):
+    """True when this head has a prereview row and no lane of this role was spawned on the ticket
+    after it, so a verdict at this head would be the prereview's findings."""
+    pre = [r for r in fc.read_jsonl(fc.state_file("prereview", project))
+           if r.get("ticket") == ticket and same_sha(r.get("head"), head)]
+    if not pre:
+        return False
+    since = min(r.get("ts", "") for r in pre)
+    try:
+        log = fc.load_rows(fc.load_registry(cwd))
+    except Exception:
+        return False
+    return not any(r.get("ticket") == ticket and r.get("role") == role and r.get("outcome") == "spawn"
+                   and r.get("ts", "") >= since for r in log)
 
 
 def refusal(st):
@@ -347,6 +379,11 @@ def run_verdict(argv):
                  "path:N, newpath, other. Not understood: " + " | ".join(bad))
     vpath = fc.state_file("verdict", project)
     vrows = rows(fc, "verdict", project, ticket)
+    if not a.ruling and prereview_only(fc, cwd, project, ticket, a.role, a.head):
+        ap.error(f"{a.head[:9]} was checked by `fleet prereview`, and no {a.role} lane ran on {ticket} since. A prereview's "
+                 f"findings go back to the engineer; they are not a verdict and do not count as a rework round. "
+                 f"Record the joint check's verdict instead (2026-12-05: a prereview line recorded as a reviewer verdict "
+                 f"blocked HLMNA-1865's next engineer)")
     if a.once:
         texts = sorted(f["text"] for f in found)
         same = [r for r in vrows if r.get("role") == a.role and same_sha(r.get("head"), a.head)
