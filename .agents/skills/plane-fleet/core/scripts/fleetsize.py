@@ -92,8 +92,12 @@ def text_line(m, scfg, truncated=False):
             f"ignored {m['ignored_lines']:,} · ceiling {scfg['ceiling_lines']:,} lines / {scfg['ceiling_files']} files")
 
 
+GROUP_BRANCH_RE = re.compile(r"^(release/|group/|[\w.-]+/group[-/])")
+
+
 def is_group_branch(branch):
-    return str(branch or "").startswith(("release/", "group/", "kernel/group", "hotfix/group"))
+    """release/..., group/..., or any <area>/group-<date>-<n> (kernel/, build/, hotfix/ ...)."""
+    return bool(GROUP_BRANCH_RE.match(str(branch or "")))
 
 
 # ---------------------------------------------------------------- GitHub
@@ -268,6 +272,8 @@ def selftest(check):
     check("size: config ceilings win", verdict(big, size_cfg({"fleet": {"size": {"ceiling_lines": 5000, "ceiling_files": 30}}}))[0], False)
     check("size: group branches", [is_group_branch("release/group-1"), is_group_branch("kernel/group-2026-11-30-9"),
                                    is_group_branch("feat/HLMNA-1-x")], [True, True, False])
+    check("size: any <area>/group- branch is a group", [is_group_branch("build/group-2026-12-05-20"),
+                                   is_group_branch("hotfix/group-1"), is_group_branch("feat/HLMNA-9-groupings")], [True, True, False])
     # the gate, against a temporary state home
     import tempfile
     fc = fleetctl()
