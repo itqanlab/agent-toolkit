@@ -4,6 +4,11 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.20] - 2026-12-05
+
+### Fixed
+- A lane that is still writing events when its timeout hits gets more time instead of being killed: up to two 30-minute extensions (`FLEET_LANE_EXTEND_SEC`, `FLEET_LANE_EXTEND_MAX`), only while its last output is under 10 minutes old (`FLEET_LANE_ACTIVE_SEC`). A quiet lane still ends on time. Each extension is noted in stderr.log, and `result.json` records `timeoutExtensions`. Seen on 2026-12-05: e1-1862 was killed during its final spec run and e2-1864 during pre-push, both after long waits on the shared heavy-job locks.
+
 ## [4.6.19] - 2026-12-05
 
 ### Fixed
