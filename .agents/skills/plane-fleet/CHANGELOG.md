@@ -4,6 +4,16 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.1.4] - 2026-12-05
+
+### Fixed
+
+- Antigravity lanes start in the repo. The runner passes the lane's repo as the first workspace
+  and the fleet folder second; agy makes the first one the shell's cwd. Before, a reviewer's git
+  ran in the toolkit repo and could not see the ticket's branch.
+- A read-only Antigravity lane may run `git -C <dir> <read subcommand>`; the guard checks it as
+  the same read from <dir>. Pushes, chained commands and flags that write stay denied.
+
 ## [4.1.3] - 2026-12-04
 
 ### Added

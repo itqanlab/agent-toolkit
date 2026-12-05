@@ -48,7 +48,10 @@ if (name === "run_command") {
   if (/[;&|<>`$\n]/.test(cmd)) deny(name, `One plain command per call in a read-only lane: no pipes, redirects, && or $(...). Got: ${cmd}`);
   // listed commands that can still write or run something else through a flag
   if (/(^|\s)(--pre(-glob)?|--output|--ext-diff|--web|--exec|--open-files-in-pager)(=|\s|$)/.test(cmd)) deny(name, `That flag writes or runs another program; this lane is read-only. Got: ${cmd}`);
-  const ok = (policy.allow_commands || []).some((p) => cmd === p || cmd.startsWith(p + " "));
+  // `git -C <dir> <read subcommand>` is the same read as running it from <dir> (2026-12-05: a
+  // reviewer whose shell started outside the repo could not read the diff).
+  const plain = cmd.replace(/^git\s+-C\s+("[^"]+"|'[^']+'|\S+)\s+/, "git ");
+  const ok = (policy.allow_commands || []).some((p) => plain === p || plain.startsWith(p + " "));
   if (!ok) deny(name, `Not on this lane's read-only command list (${(policy.allow_commands || []).join(", ")}). Got: ${cmd}`);
   say(null);
 }
