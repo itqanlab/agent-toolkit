@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.1.6] - 2026-12-05
+
+### Fixed
+
+- Every lane gets `FLEET_LANE_PID`, the lane runner's pid, alive for the whole lane. A lock holder
+  should name it. A Codex or Antigravity command runs in a fresh shell, so `$$` written into a
+  heavy-lock holder was dead at once and a stale check could free a lock the lane still held.
+  The standing brief says so.
+
 ## [4.1.5] - 2026-12-05
 
 ### Fixed

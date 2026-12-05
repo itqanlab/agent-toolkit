@@ -380,6 +380,10 @@ async function run(opts) {
   // the running count when it asks (2026-12-04: a tester's own `fleet resources --wait` counted
   // itself, said room 0 and stopped).
   env.FLEET_LANE = `${o.ticket}:${o.role}`;
+  // A lock holder needs a pid that lives as long as the lane. A Codex or Antigravity command runs
+  // in a fresh shell, so its $$ is dead the moment that command ends (2026-12-05: a holder said
+  // pid=97105, never alive, so a stale check would have freed a lock the lane still needed).
+  env.FLEET_LANE_PID = String(process.pid);
   // The lane starts with the slot's database in DATABASE_URL, so a command run without exporting it
   // hits the slot, not the repo default (2026-12-04: a rerun used the default URL and its teardown
   // tried to delete branches in the owner's shared local database; a foreign key stopped it).
