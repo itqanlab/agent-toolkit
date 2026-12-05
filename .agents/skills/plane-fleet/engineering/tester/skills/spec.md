@@ -129,6 +129,14 @@ git push -u origin <type>/<IDENTIFIER>-<n>-<slug>
   --report /tmp/spec-<n>.json      # unit-only planned files: --no-report "unit-only: N cases"
 ```
 
+A case that needs something the ticket's own migration creates (a table, a catalog key, a system
+tag, a role row) dies in the seed today, and the gate refuses it. Put a named expect on that object
+before the seed or query, for example `expect(await tableExists('customer_repeat_flags')).toBe(true)`
+or the key's catalog row, so the case fails on an assertion now and passes once the migration lands.
+Read an error envelope only after asserting it exists, and send the bearer token on every
+`page.request` call (the session token sits in localStorage, which `page.request` does not attach).
+(2026-12-05: HLMNA-1830 had five cases die in setup this way.)
+
 Then record the path list (`engineering/references/verdict-tags.md` §1): `fleet paths set <T> --path "file:line what" ...`
 for a rule over many places, found with grep, or `fleet paths none <T> --reason "..."`. The
 first engineer cannot start without one.
