@@ -4,6 +4,11 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.21] - 2026-12-05
+
+### Added
+- At the end of every lane, run-lane lists processes the lane left running: started during the lane, orphaned (their parent chain reaches pid 1), with a working directory inside the lane's folders. They go in `result.json` as `leftovers` and a line in stderr.log. Nothing is killed. Seen on 2026-12-05: the timed-out e1-1862 left its API server and nx serve holding slot D, and the next lane on that slot was refused.
+
 ## [4.6.20] - 2026-12-05
 
 ### Fixed
