@@ -59,7 +59,10 @@ The tester wrote the ticket as failing tests before you started (`SPEC:` comment
 - Run every regression spec the `SPEC:` table lists, and every existing spec that names what you
   changed (grep for the helper, route, permission key or field).
 - Before the last run, merge `origin/<base>` into your branch (the base of your PR: the trunk, or
-  the branch named in `STACKED ON:`). The tester gate refuses a branch behind its base.
+  the branch named in `STACKED ON:`). The tester gate refuses a branch behind its base, and
+  since 4.6.23 `fleet spec green` refuses one too. This holds for every round, a fix or prereview
+  round included: end with the merge, the spec run on the merge, `fleet spec green`, pre-push, push.
+  (2026-12-05: 1862 and 1864 each lost a round to a fix that pushed behind develop.)
 - Record the last run on the commit you push:
   ```bash
   { <the spec run command from the SPEC: comment>; echo "spec exit $? at $(git rev-parse HEAD)"; } > /tmp/<TICKET>-spec.log 2>&1

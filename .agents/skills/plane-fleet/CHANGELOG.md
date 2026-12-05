@@ -4,6 +4,11 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.23] - 2026-12-05
+
+### Fixed
+- `fleet spec green` now refuses a HEAD that is behind its base (the PR's base, or the trunk for a joint-check branch), the same check the tester gate makes. Before, a fix round could record green, push, and only find out at the tester gate a round later. build.md says every round, fix and prereview rounds included, ends with the merge, the spec run, spec green, pre-push and push. Seen on 2026-12-05: 1862 and 1864 each lost a round this way.
+
 ## [4.6.22] - 2026-12-05
 
 ### Added
