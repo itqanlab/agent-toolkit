@@ -47,19 +47,24 @@ and the specs whose assertions hit text or keys the diff changed (grep for them)
 run costs 15 to 20 minutes on one worker, and in the 2026-10-14 run testers ran it once or
 twice per ticket while the group PR ran it again: one of the main reasons sessions took 3 hours.
 
-**Browser (e2e) specs: keep adding them, and write them so the suite can be sharded.** The owner's
-decision (2026-10-01) is to keep growing e2e coverage and fix the speed with sharding, which only
-works if specs don't depend on each other. So an e2e spec you add:
+**Browser (e2e) specs: only for what the repo's test rules put in the browser, written so the
+suite can be sharded.** Read the rules first (the QA or test strategy doc the repo's CLAUDE.md
+names). A check of one component, one calculation or one permission belongs in a component, unit
+or server test; a browser spec costs seconds per test on every full run, and suites that took every
+check grew past two hours (one project, 2026-12-06). Respect the repo's suite time budget when it
+has one. So an e2e spec you add:
 - lives in the spec folder the repo uses (`test.e2e_spec_dir`). Don't add a new test project
   for one app: every project reruns the whole suite (an extra project once doubled it).
 - seeds its own rows with names unique to the spec (ticket id plus a random suffix), and never
   relies on rows another spec created, or on running in a particular order
-- switches locale or viewport inside the spec when it needs English or a small screen
+- switches locale or viewport inside the spec when the rules call for another language or a
+  small screen, and walks once otherwise: no loop over every locale or width
 - extends an existing spec file for the same screen before starting a new one. One file per
   screen keeps the suite easy to shard. The exception is a file in the ticket's spec record
   (`fleet spec show <T>`): those are locked, and an edit there refuses the next joint check until
-  a spec amend records it. Put joint-check cases in a new file named after the ticket and the
-  round, such as `<screen>-<T>-joint.spec.ts`. (2026-12-05: HLMNA-1829's joint-1 cases went into
-  the locked e2e spec.)
+  a spec amend records it. So add joint-check cases to the feature's file and record them with
+  `fleet spec amend <T> --files <file> --reason "<the case>"`. Never start a file named after the
+  ticket or the round (`<screen>-<T>-joint`, `-r2`, `-rework`): such files are never merged back
+  and the suite only grows. A repo may refuse those names in a guard.
 
 ---
