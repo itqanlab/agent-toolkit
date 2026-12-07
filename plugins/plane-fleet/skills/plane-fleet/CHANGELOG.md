@@ -7,7 +7,7 @@ What changed in `plane-fleet`, newest version first. To see if a newer version e
 ## [4.6.24] - 2026-12-07
 
 ### Changed
-- Testers size browser grids from the repo's test rules (the QA or test strategy doc its CLAUDE.md names) instead of every locale and width by default. A check of one component, one rule or one permission goes to the layer the rules name, not the browser. The case-list example grid is now one language at one width with a phone row (`case-list.md`, `spec.md`, `review-and-test.md`).
+- Testers write a ticket's tests at the layer of its change, from the repo's test rules (the QA or test strategy doc its CLAUDE.md names): rules in unit tests, money, stock, permissions and tenancy in server tests, one component in a component test. When the rules keep the browser for business journeys, a ticket adds no browser spec and edits a journey only when it changes that process. Browser grids come from the rules too, not every locale and width by default; the case-list example is one language at one width with a phone row (`case-list.md`, `spec.md`, `review-and-test.md`).
 - Joint-check cases go into the feature's spec file, recorded with `fleet spec amend`, never into a new file named after the ticket or the round. Measured on one project on 2026-12-06: 2,725 browser tests and 211 test-minutes, 43% of it a test repeated per language, 327 of 345 files citing a ticket, and about 10 new e2e files a day that were never merged back.
 
 ## [4.6.23] - 2026-12-05

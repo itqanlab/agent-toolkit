@@ -47,12 +47,15 @@ and the specs whose assertions hit text or keys the diff changed (grep for them)
 run costs 15 to 20 minutes on one worker, and in the 2026-10-14 run testers ran it once or
 twice per ticket while the group PR ran it again: one of the main reasons sessions took 3 hours.
 
-**Browser (e2e) specs: only for what the repo's test rules put in the browser, written so the
-suite can be sharded.** Read the rules first (the QA or test strategy doc the repo's CLAUDE.md
-names). A check of one component, one calculation or one permission belongs in a component, unit
-or server test; a browser spec costs seconds per test on every full run, and suites that took every
-check grew past two hours (one project, 2026-12-06). Respect the repo's suite time budget when it
-has one. So an e2e spec you add:
+**Browser (e2e) specs: only what the repo's test rules put in the browser.** Read the rules
+first (the QA or test strategy doc the repo's CLAUDE.md names). Write the ticket's tests at the
+layer of its change: a calculation or rule in a unit test, money, stock, permissions and tenancy
+in a server test, one component's behaviour in a component test. When the rules keep the browser
+for business journeys, add no browser spec for the ticket; edit a journey only when the ticket
+changes that business process, in that journey's file. A browser spec costs seconds per test on
+every full run, and a suite that took a browser spec per ticket grew past two hours (one project,
+2026-12-06, half of its files re-checking rules the server suite already tested). When the rules
+do call for a browser spec, it:
 - lives in the spec folder the repo uses (`test.e2e_spec_dir`). Don't add a new test project
   for one app: every project reruns the whole suite (an extra project once doubled it).
 - seeds its own rows with names unique to the spec (ticket id plus a random suffix), and never
