@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Requires Node 18 or newer. Run scripts/setup-deps.sh (or scripts/setup-deps.ps1 on Windows) to check for it and install it if missing. Needs network access to mcp.zernio.com and api.zernio.com. The plugin's .mcp.json registers the MCP server when the plugin is installed."
 metadata:
   author: itqanlab
-  version: 1.0.0
+  version: 1.1.0
   category: productivity
   short: "Use every Zernio workspace from one MCP server"
   starter: "show me every Zernio account that is connected"
@@ -64,6 +64,16 @@ The tools are Zernio's own: `accounts_list`, `posts_create`, `analytics_get_anal
 - **`accounts_list` with no `workspace`** lists every workspace and its accounts. Call it first. The account ids it returns are what the other tools need.
 - **Any call with an `account_id`** goes to the workspace that owns that account. You do not need to pass `workspace`. This also works inside `call_tool`, where the real arguments sit one level down.
 - **A call with neither** (for example `profiles_list`) needs `workspace`. Without it the hub stops and says so, instead of guessing.
+
+### API v2
+
+Zernio's v2 MCP server has other tool names (`list_accounts`, `send_message`, `call_operation`, ...). Run the same hub with `ZERNIO_API_VERSION=2` to front it, as its own entry so skills that call v1 names keep working:
+
+```bash
+claude mcp add -s user zernio-v2 -e ZERNIO_API_VERSION=2 -- node <path>/scripts/zernio-hub.mjs
+```
+
+It uses the same keys. `list_accounts` with no `workspace` lists every workspace, and a call with `accountId` (also inside `body` or `call_operation` arguments) goes to the workspace that owns it. API v1 stays supported until 7 March 2027.
 
 ## Things that are easy to get wrong
 
