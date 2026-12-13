@@ -4,6 +4,11 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.24] - 2026-12-13
+
+### Fixed
+- `fleet status` and every gate check waited 20 seconds on a Jest cache too big to measure in that time. The size was read with `du` and a 20 second limit, and a timeout was never remembered, so the next call paid it again. The walk now runs in the background, one at a time, and the caller gets the last known size at once. An oversized cache is now reported; before, it was the one case that stayed silent. Measured on one project: the status took 25 to 30 seconds, which the PM also waited after every context compaction (82 times in 9 days).
+
 ## [4.6.23] - 2026-12-05
 
 ### Fixed
