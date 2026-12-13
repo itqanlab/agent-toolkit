@@ -292,28 +292,60 @@ def _size_cache_path():
     return os.path.join(home, "tool-cache-sizes.json")
 
 
-def dir_bytes(path, ttl=600):
-    """du -sk with a 10 minute memo: a big cache is slow to walk and this runs on every gate check."""
-    memo_path = _size_cache_path()
+REFRESH_GIVE_UP_S = 1800  # a size walk older than this is dead; another may start
+
+
+def _read_memo():
     try:
-        memo = json.load(open(memo_path))
+        memo = json.load(open(_size_cache_path()))
+        return memo if isinstance(memo, dict) else {}
     except (OSError, ValueError):
-        memo = {}
-    hit = memo.get(path)
-    if hit and time.time() - hit["at"] < ttl:
-        return hit["bytes"]
-    r = run(["du", "-sk", path], timeout=20)
-    try:
-        size = int(r.split()[0]) * 1024
-    except (ValueError, IndexError):
-        return None
-    memo[path] = {"at": time.time(), "bytes": size}
+        return {}
+
+
+def _write_memo(path, entry):
+    memo_path = _size_cache_path()
+    memo = _read_memo()
+    memo[path] = {**(memo.get(path) or {}), **entry}
     try:
         os.makedirs(os.path.dirname(memo_path), exist_ok=True)
-        json.dump(memo, open(memo_path, "w"))
+        tmp = f"{memo_path}.{os.getpid()}.tmp"
+        with open(tmp, "w") as f:
+            json.dump(memo, f)
+        os.replace(tmp, memo_path)
     except OSError:
         pass
-    return size
+
+
+def refresh_size(path):
+    """The walk itself, run detached. No short timeout: a big cache is the one worth measuring."""
+    r = run(["du", "-sk", path], timeout=REFRESH_GIVE_UP_S)
+    try:
+        _write_memo(path, {"at": time.time(), "bytes": int(r.split()[0]) * 1024, "started": 0})
+    except (ValueError, IndexError):
+        _write_memo(path, {"started": 0, "at": time.time()})
+
+
+def _spawn_refresh(path):
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), "--refresh-size", path], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def dir_bytes(path, ttl=600, spawn=_spawn_refresh, now=None):
+    """The last measured size of a cache folder, or None before the first walk ends. Never waits.
+
+    It used to run `du` here with a 20 s timeout. A cache too big to walk in 20 s was never
+    memoized, so every gate check and every `fleet status` paid the 20 s again, and the oversized
+    cache was the one case never reported."""
+    now = time.time() if now is None else now
+    hit = _read_memo().get(path) or {}
+    if now - (hit.get("at") or 0) >= ttl and now - (hit.get("started") or 0) >= REFRESH_GIVE_UP_S:
+        _write_memo(path, {"started": now})
+        try:
+            spawn(path)
+        except OSError:
+            _write_memo(path, {"started": 0})
+    return hit.get("bytes")
 
 
 def attach_tool_caches(s, cfg):
@@ -599,7 +631,11 @@ def main(argv):
     ap.add_argument("--gate", choices=["heavy", "light"], help="exit 0 when a new session of this weight may start, 2 when not")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--hogs", action="store_true", help="name the machine's users outside the fleet and its orphans")
+    ap.add_argument("--refresh-size", metavar="DIR", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
+    if a.refresh_size:
+        refresh_size(a.refresh_size)
+        return 0
     if a.selftest:
         return selftest()
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -688,6 +724,21 @@ def selftest(check=None):
     check("res: an oversized cache does not close the gate", jb["level"], "ok")
     check("res: the limit is configurable", judge(big, {"tool_caches": {"jest_cache_max_gb": 40}})["warnings"], [])
     check("res: a small cache is quiet", judge(dict(mac_ok, tool_caches=[{"path": "/t/j", "bytes": GB}]), {})["warnings"], [])
+    home, old_home = tempfile.mkdtemp(), os.environ.get("PLANE_FLEET_HOME")
+    os.environ["PLANE_FLEET_HOME"] = home
+    try:
+        asked = []
+        check("res: an unmeasured cache does not wait", (dir_bytes("/c", spawn=asked.append, now=5000), asked), (None, ["/c"]))
+        check("res: one walk at a time", (dir_bytes("/c", spawn=asked.append, now=5100), len(asked)), (None, 1))
+        check("res: a dead walk is started again", (dir_bytes("/c", spawn=asked.append, now=5000 + REFRESH_GIVE_UP_S), len(asked)), (None, 2))
+        _write_memo("/c", {"at": 9000, "bytes": 26 * GB, "started": 0})
+        check("res: a fresh size is reused", (dir_bytes("/c", spawn=asked.append, now=9100), len(asked)), (26 * GB, 2))
+        check("res: an old size is shown while it is measured again", (dir_bytes("/c", spawn=asked.append, now=9700), len(asked)), (26 * GB, 3))
+        refresh_size(home)
+        check("res: the walk records a size", (_read_memo()[home]["bytes"] >= 0, _read_memo()[home]["started"]), (True, 0))
+    finally:
+        os.environ.pop("PLANE_FLEET_HOME") if old_home is None else os.environ.update(PLANE_FLEET_HOME=old_home)
+        shutil.rmtree(home, ignore_errors=True)
     # 2026-10-31: 8.1 of 9.2 GB swap used, RAM 58% free, pressure normal, nothing paging out
     stale = dict(mac_ok, load1=3.0, mem_avail=int(0.58 * 32 * GB), swap_used=int(8.1 * GB), swap_total=int(9.2 * GB),
                  pressure=0, swapout_bps=0.0)
