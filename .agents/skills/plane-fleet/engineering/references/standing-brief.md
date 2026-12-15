@@ -172,6 +172,14 @@ edits there even though another open PR also touches them:
   PM splits it if needed. A post-merge step for this ticket is exempt and always gets its own
   ticket. Before filing, search the board (list + grep, not search) for an existing ticket that
   already covers it, and comment there instead.
+- **Run the specs your change can break, before your last push.** A ticket's own checks do not
+  run the e2e suites, and when the group skips CI nobody runs them until release. Grep the e2e
+  folders (`ci.e2e_paths`, or every `*-e2e` app) for each user-facing string, translation key,
+  route, test id and API path you changed or removed, and add the specs of the module you touched.
+  Run only those, on your slot. A spec your intended change made stale gets fixed in its own
+  `test(...)` commit, never loosened. Report: specs found, run, passed, fixed. (2026-12-15, one
+  project: tickets merged without CI broke 21 server suites and five groups of client specs,
+  found only at release.)
 - **A ticket PR stays a draft.** Never `gh pr ready` it, and never add the e2e label
   (`ci.e2e_label`) to it, even when it adds or changes a browser spec. CI runs on the PM's group
   PR into the trunk, and the full e2e suite runs only on the release PR to production.

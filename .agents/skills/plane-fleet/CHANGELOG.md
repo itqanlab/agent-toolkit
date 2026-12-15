@@ -4,6 +4,11 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.25] - 2026-12-16
+
+### Added
+- The standing brief now has engineers run the e2e specs their change can break before the last push: grep the e2e folders for every changed string, translation key, route, test id and API path, run only those specs, fix stale ones in a `test(...)` commit, and report the counts. Seen on one project, 15 Dec: with CI skipped on ticket and group PRs, 21 server suites and five groups of client specs broke unseen and were all found at release.
+
 ## [4.6.24] - 2026-12-13
 
 ### Fixed
