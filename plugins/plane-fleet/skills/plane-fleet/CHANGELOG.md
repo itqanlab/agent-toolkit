@@ -4,6 +4,11 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.26] - 2026-12-16
+
+### Fixed
+- A lane whose runner was killed before it wrote its end (reboot, kill -9, closed terminal) stayed "running" forever, and `fleet status` listed it as `PROCESS GONE` on every call. Status now writes the lane's end as `died` the first time it sees the process gone, and lists it once under ended lanes. Seen on one project, 16 Dec: 13 such rows, some 71 hours old, had to be cleared by hand.
+
 ## [4.6.25] - 2026-12-16
 
 ### Added

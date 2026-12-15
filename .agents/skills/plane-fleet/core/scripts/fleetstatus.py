@@ -228,7 +228,22 @@ def lanes_view(state_home, repo, now=None):
                 alive = bool(l.get("pid"))
             except (OSError, ValueError):
                 pass
-            running.append(f"{who} · {ago(start, now)}" + ("" if alive else " · PROCESS GONE (dead lane)"))
+            if alive:
+                running.append(f"{who} · {ago(start, now)}")
+                continue
+            # The lane runner was killed (reboot, kill -9, a closed terminal) before it could write
+            # its end. Write it here, once, so the row stops showing as running on every status.
+            l.update(status="died", finishedAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
+                     error="process gone; marked died by fleet status")
+            try:
+                tmp = p + ".tmp"
+                with open(tmp, "w") as f:
+                    json.dump(l, f, indent=1)
+                os.replace(tmp, p)
+            except OSError:
+                running.append(f"{who} · {ago(start, now)} · PROCESS GONE (dead lane)")
+                continue
+            ended.append(f"{who} · died (process gone, marked now)")
         else:
             end = epoch(l.get("finishedAt"))
             if end and now - end <= RECENT_S:
