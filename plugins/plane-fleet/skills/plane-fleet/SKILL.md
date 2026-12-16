@@ -121,6 +121,7 @@ scripts/fleet resources --hogs             # who holds the machine outside the f
 scripts/fleet agent-end PROJ-12            # stop an ended agent's Nx daemons and watchers; --ended sweeps them all
 scripts/fleet stale --save                 # unsaved worktrees with no live agent: commit as is and push
 scripts/fleet group-precheck --cwd <group worktree>   # the project's isolation check before a group CI
+scripts/fleet deploy dev --sha <merge sha> --cwd <repo>   # trigger dev, wait for health to show the sha, url and health 200; exit 3 = blocked
 scripts/fleet lint-report <file|->         # bare numbers that should be PROJ-N or #N, before any report goes out
 scripts/fleet held sync --relations <file|->          # held tickets from Plane relations (workitem tree), exact
 ```

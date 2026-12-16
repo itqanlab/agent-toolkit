@@ -81,9 +81,18 @@ by key; lists and plain values replace.
     "platform": "github-actions",        // any PaaS or CI; the PM reads the note below
     "note": "dev auto-deploys on every push to develop; scripts/deploy.sh is break-glass only",
     "environments": [
-      { "name": "dev",  "branch": "develop", "url": "https://dev.example.com", "health": "https://api.dev.example.com/v1/health" },
+      { "name": "dev",  "branch": "develop", "url": "https://dev.example.com", "health": "https://api.dev.example.com/v1/health",
+        "trigger": "ssh deploy@app-server-1 ./deploy-dev.sh {sha}",   // OPTIONAL, `fleet deploy dev --sha <sha>`
+        "health_commit_field": "build.commit" },                       // OPTIONAL
       { "name": "prod", "branch": "main",    "url": "https://app.example.com", "health": "https://api.example.com/v1/health" }
     ]
+    // trigger: a shell command `fleet deploy` runs with bash in the repo; {sha} becomes the full
+    //   commit sha. It reads its own secrets (an ssh call to a script on the server, a CLI that is
+    //   already signed in). Never put a token in it. No trigger = the platform deploys on push and
+    //   `fleet deploy` only waits. The per-user override may hold an env's trigger: its
+    //   deploy.environments entries merge into the repo's by "name", not as a replaced list.
+    // health_commit_field: dotted path to the deployed commit in the health JSON. Default: tries
+    //   commit, version.commit, gitSha. Either side may be a short sha (prefix match, 7 or more).
   },
 
   "client": {                            // usually lives in the per-user override, not the repo
@@ -167,6 +176,8 @@ by key; lists and plain values replace.
     "group_precheck_cmd": "node tools/e2e/isolation-check.mjs --base <base> --changed <files>",
                                          // OPTIONAL, `fleet group-precheck` (merge-queue.md): the group's touched specs in
                                          // CI order on one shared database, before the group CI. <base> <files> <repo>
+    "deploy_blocked": ["prod"],          // OPTIONAL. Envs `fleet deploy` refuses (exit 3), for an owner rule such as
+                                         // "no prod deploy by the fleet". Default []
     "tool_caches": {                     // OPTIONAL. Keep tool caches off a small internal disk (fleetres.py, cache-sweep.py, run-lane.mjs)
       "tmpdir": "/Volumes/Big/proj-tmp", // TMPDIR for lanes and gates; keep it SHORT (55 chars max): Nx opens unix sockets under it
       "jest_cache_globs": [],            // default ["<tmpdir>/jest_*"]
