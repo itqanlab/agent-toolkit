@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.6.27] - 2026-12-16
+
+### Added
+- `fleet deploy <env> --sha <sha> [--cwd DIR] [--timeout 900] [--no-trigger] [--json]`. With CI skipped, a merge into the trunk deploys nothing by itself, and the PM ran the dev deploy, polled health for the merged commit and checked the web URL by hand after every merge. The command runs the env's `trigger`, polls `health` every 15 s until it reports the sha, then checks `url` and `health` return 200. One line per stage, then `DEPLOYED` or `FAILED`. Exit 0 deployed, 1 failed, 3 refused.
+- Config: `deploy.environments[].trigger` (a shell command, `{sha}` becomes the full sha; it reads its own secrets) and `health_commit_field` (default tries `commit`, `version.commit`, `gitSha`). The per-user override may hold an env's trigger; its environments merge by name.
+- `fleet.deploy_blocked`: envs the command refuses with exit 3, for an owner rule such as no prod deploy.
+- Secret-looking values in the trigger's output (token, secret, password, key, bearer) are masked; its exit code is printed.
+
 ## [4.6.26] - 2026-12-16
 
 ### Fixed
