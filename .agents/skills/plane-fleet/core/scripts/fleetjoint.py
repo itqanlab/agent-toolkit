@@ -46,7 +46,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROLES = ("tester", "reviewer")
 REREAD_AFTER = 2
 TAG_CLASS = {"path": "path list", "newpath": "places the path list missed", "case": "spec cases",
-             "ticket": "ticket rules", "diff": "added by the diff", "other": "other"}
+             "ticket": "ticket rules", "diff": "added by the diff", "demo": "differs from the approved demo",
+             "other": "other"}
 LOC_RE = re.compile(r"[\w@./-]+\.[A-Za-z]{1,6}:\d+")
 CLASS_RE = re.compile(r"^\s*\[([^\]]{1,60})\]\s*")
 ANGLES = {

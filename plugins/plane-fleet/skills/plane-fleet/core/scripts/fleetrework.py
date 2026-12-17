@@ -14,8 +14,9 @@
                                        lines it ends with, with its executor and model (once per head)
       Tags: diff (this diff added it), case:N (a spec or case-list case), ticket:"<sentence>"
       (a keep/never/only sentence of the ticket, quoted), path:N (item N of the path list),
-      newpath (a path the list does not have), other.
-      Blocking: any P1; a P2 tagged diff, case, ticket or path; a P2 tagged newpath in round 1
+      newpath (a path the list does not have), demo (a visible difference from the approved demo
+      that no ruling waives), other.
+      Blocking: any P1; a P2 tagged diff, case, ticket, path or demo; a P2 tagged newpath in round 1
       only. Everything else is a follow-up, written to followups-<project>.jsonl for the board.
       Exit 3 when something blocks, 0 when it passes.
 
@@ -48,7 +49,7 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FINDING_RE = re.compile(r'^\s*(P[0-3])\s+(diff|case:\s*\S+|ticket:\s*".+?"|path:\s*\d+|newpath|other)\s*:\s*(.+)$', re.I | re.S)
+FINDING_RE = re.compile(r'^\s*(P[0-3])\s+(diff|case:\s*\S+|ticket:\s*".+?"|path:\s*\d+|newpath|demo|other)\s*:\s*(.+)$', re.I | re.S)
 ROLES = ("reviewer", "tester")
 HARD_MAX = 3
 
@@ -117,7 +118,7 @@ def blocks(f, round_no, list_size):
         return True
     if f["sev"] != "P2":
         return False
-    if f["tag"] in ("diff", "case", "ticket"):
+    if f["tag"] in ("diff", "case", "ticket", "demo"):
         return True
     if f["tag"] == "path":
         n = int(re.sub(r"\D", "", f["ref"]) or 0)
@@ -376,7 +377,7 @@ def run_verdict(argv):
         (found if f else bad).append(f or t)
     if bad:
         ap.error("findings must read '<P1|P2|P3> <tag>: <text>', tag one of diff, case:N, ticket:\"<sentence>\", "
-                 "path:N, newpath, other. Not understood: " + " | ".join(bad))
+                 "path:N, newpath, demo, other. Not understood: " + " | ".join(bad))
     vpath = fc.state_file("verdict", project)
     vrows = rows(fc, "verdict", project, ticket)
     if not a.ruling and prereview_only(fc, cwd, project, ticket, a.role, a.head):
@@ -458,11 +459,14 @@ def run_selftest():
     check("parse case", parse_finding("P2 case:3: wrong reason")["tag"], "case")
     check("parse ticket", parse_finding('P2 ticket:"never shows cost": cost visible')["tag"], "ticket")
     check("parse path", parse_finding("P2 path:4: COD path")["tag"], "path")
+    check("parse demo", parse_finding("P2 demo: exchange-375 footer has one button, demo has two")["tag"], "demo")
     check("parse bad", parse_finding("P2 drops tenant"), None)
     f = parse_finding
     check("P3 never blocks", blocks(f("P3 diff: x"), 1, 0), False)
     check("P1 always blocks", blocks(f("P1 other: x"), 5, 0), True)
     check("P2 other is follow-up", blocks(f("P2 other: missing test"), 1, 0), False)
+    check("P2 demo blocks in any round", blocks(f("P2 demo: native radio where the demo has a chip"), 3, 0), True)
+    check("P3 demo is a follow-up", blocks(f("P3 demo: 2px gap"), 1, 0), False)
     check("P2 newpath blocks in round 1", blocks(f("P2 newpath: x"), 1, 0), True)
     check("P2 newpath is follow-up later", blocks(f("P2 newpath: x"), 2, 0), False)
     check("P2 listed path blocks", blocks(f("P2 path:2: x"), 3, 3), True)

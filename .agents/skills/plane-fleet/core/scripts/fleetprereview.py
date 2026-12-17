@@ -45,7 +45,7 @@ DEFAULT_EXECUTORS = [
     {"exe": "claude-ollama", "model": "mistral-large-4"},
     {"exe": "codex", "model": "gpt-6.1-sol", "effort": "high"},
 ]
-FINDING_LINE = re.compile(r'^\s*(?:[-*]\s*)?(?:FINDING:?\s*)?(P[0-3]\s+(?:diff|case:\s*\S+|ticket:\s*".+?"|path:\s*\d+|newpath|other)\s*:\s*.+)$', re.I)
+FINDING_LINE = re.compile(r'^\s*(?:[-*]\s*)?(?:FINDING:?\s*)?(P[0-3]\s+(?:diff|case:\s*\S+|ticket:\s*".+?"|path:\s*\d+|newpath|demo|other)\s*:\s*.+)$', re.I)
 CLEAN_RE = re.compile(r"^\s*(?:[-*]\s*)?CLEAN\b", re.M)
 
 

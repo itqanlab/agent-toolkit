@@ -165,6 +165,9 @@ modes that produce confident wrong answers:
    - **`cases: <n>/<m> pass`**, only when `fleet.trials.case_list` is on: each `CASE LIST:`
      number with pass or fail from a real run, and the command or step that showed it
      (`engineering/engineer/skills/build.md` §3b)
+   - **`demo: <n> pairs · <n> differences fixed · <n> waived`**, for a UI ticket built from an
+     approved demo: the `demo-compare/` pairs and the difference list
+     (`engineering/engineer/skills/build.md` §3f)
    - **`checklist: <numbers>`**: each `CHECKLIST:` item from your brief
      (`engineering/references/brief-checklist.md`) with what you found. Check them before you
      push, not after. An item you could not check is named as such.

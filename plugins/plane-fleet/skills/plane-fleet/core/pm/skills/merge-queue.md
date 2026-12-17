@@ -9,6 +9,11 @@ A PR is eligible when **all** hold: ticket `Approved`, label `qa-approved` prese
 its latest commit, trunk green (`core/pm/skills/stop-the-line.md` §1), and, for a schema PR, no other schema PR in
 the same train.
 
+**A UI ticket built from an approved demo** also needs: an image-capable check that compared
+every `demo-compare/` pair, and your own look at the pairs. Pieces split from one screen are
+checked together against the demo, on one branch in one slot, before any of them merges
+(`engineering/references/demo-acceptance.md` §5).
+
 **Schema PRs, one per train.** Schema tickets build in parallel (`core/pm/skills/pick.md` §2), so
 several schema PRs can be approved at once. Land the oldest first, in a train of its own. Before
 the next one merges, its branch is rebased onto the new trunk and its migration folder is

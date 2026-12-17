@@ -156,3 +156,6 @@ sessions with no reason. A run still going is shown and marked open, never kept.
   stage is where the next change should go, as long as it doesn't cost the other two goals.
 - `lost to sleep or login` is empty (`—`) when `fleet guard` did not run. That means not
   checked, not zero.
+- Rounds alone do not show whether UI work matched its demo. For runs with demo-built tickets,
+  report the `demo` findings found at the final check next to the rounds. The target is zero
+  (`engineering/references/demo-acceptance.md` §5).
