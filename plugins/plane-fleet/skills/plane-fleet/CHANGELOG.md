@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.7.0] - 2026-12-17
+
+### Added
+- The approved demo is the acceptance test for a UI ticket built from one. The rules live in one place, `engineering/references/demo-acceptance.md`, and each role points to its section. The planner names the demo file and case ids, each checked against the demo itself, writes "build to the demo" and never "move", and the demo is committed in the repo before the ticket starts (`write-ticket.md`, the work pack's new `Demo:` line). The engineer captures each case at the target widths before any code, maps every piece to the UI kit, and ships `demo-compare/<case>-demo.png` and `<case>-built.png` pairs with every difference fixed or waived by a ruling. The tester opens the running screen and compares it with the demo case itself, and the reviewer checks the template uses the pieces the case shows. The PM merges only after an image-capable check of the pairs and a look of its own, checks pieces split from one screen together before any merges, and reports `demo` findings at the final check next to the rounds.
+- A new finding tag, `demo`: a visible difference from the approved demo that no ruling waives. A P2 `demo` blocks. `fleet verdict`, `fleet prereview` and `fleet check merge` accept it. Brief checklist item 25 covers the same class.
+
+Why: seen on one project, 16 Dec. Eight drawer areas merged that did not match the owner-approved demos. The tickets were framed as moves of old screens, the demo was only a reference link, the final tester and the reviewer checked diffs and behaviour only, briefs for split tickets never named the demo, nobody put screenshots next to the demo, split pieces of one screen were checked alone, and the demo file was not in the repo.
+
 ## [4.6.26] - 2026-12-16
 
 ### Fixed

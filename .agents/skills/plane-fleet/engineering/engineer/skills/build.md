@@ -5,6 +5,15 @@
 
 ## 3) Implement
 
+### 3f. Demo first (a UI ticket built from an approved demo)
+
+The ticket or the work pack's `Demo:` line names a demo file and case ids. Before any code,
+capture each case at the target widths (1440 and 375 unless the ticket says otherwise) in the
+primary language, and map every section, control, label and footer item to a kit piece. The old
+screen's layout does not carry over; only its actions, permissions and test ids do. Proof is the
+`demo-compare/<case>-demo.png` and `<case>-built.png` pairs with a list of every visible
+difference marked fixed or waived by a ruling (`engineering/references/demo-acceptance.md` §2).
+
 ### 3a. Path map before code (trial: `fleet.trials.path_map`)
 
 Only when the trial is on in the project config, and the ticket changes a money, stock, state or
