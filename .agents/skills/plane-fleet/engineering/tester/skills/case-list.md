@@ -13,6 +13,10 @@ and the screen as it is on trunk.
 
 1. Write the table in `engineering/references/case-list.md` §2: the state table for a screen,
    one grid row per rule (every engine in `fleet.client_engines`), and the regression row.
+   Size the grid from the repo's test rules (the QA or test strategy doc its CLAUDE.md names):
+   the languages, widths and roles they say a browser walk covers, not every locale and width
+   by default. A check the rules put in a lower layer (one component, one rule, one permission)
+   is a case for that layer, marked as such, not a browser row.
 2. Post it as one ticket comment that starts with `CASE LIST:`.
 3. A gap in the ticket (a state with no expected result, two lines that disagree, a rule with
    no grid) goes at the end of the comment as a `question:` line, and in your report. Don't
@@ -20,4 +24,4 @@ and the screen as it is on trunk.
 4. More than about 25 cases: post it anyway and say `too wide` in the report.
 
 Report one line, then stop:
-`case list — PROJ-134 · 14 cases · grid: 3 widths × 2 languages × chromium · 2 questions · comment posted`
+`case list — PROJ-134 · 14 cases · grid: 1440 × ar × chromium, 390 phone row · 2 questions · comment posted`

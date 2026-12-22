@@ -58,6 +58,9 @@
 #   fleet prereview run|check|waive|show <TICKET> [--cwd DIR]   the reviewer's brief on another model before
 #                                       the joint check; the tester and reviewer wait for a clean one (fleetprereview.py)
 #   fleet group-precheck [--cwd DIR] [--base REF] [--dry-run]   fleet.group_precheck_cmd on a group branch
+#   fleet deploy <env> --sha SHA [--cwd DIR] [--timeout 900] [--no-trigger] [--json]
+#                                       trigger a deploy, wait for health to report the sha, check url and
+#                                       health; exit 1 failed, 3 refused by fleet.deploy_blocked (fleetdeploy.py)
 #   fleet lint-report <file|-> [--ident PROJ]   bare ticket or PR numbers in a report (PROJ-N and #N only)
 #   --- end ---
 #   fleet gates check --role R --ticket T [--cwd DIR] [--json]   the spawn gate the hook and every lane call;
@@ -88,6 +91,7 @@ case "${1:-}" in
   agent-end) shift; exec python3 "$here/fleetproc.py" "$@" ;;
   stale) shift; exec python3 "$here/fleetstale.py" "$@" ;;
   group-precheck) shift; exec python3 "$here/fleetprecheck.py" "$@" ;;
+  deploy) shift; exec python3 "$here/fleetdeploy.py" "$@" ;;
   prereview) shift; exec python3 "$here/fleetprereview.py" "$@" ;;
   lint-report) shift; exec python3 "$here/fleetlint.py" "$@" ;;
   # --- end ---

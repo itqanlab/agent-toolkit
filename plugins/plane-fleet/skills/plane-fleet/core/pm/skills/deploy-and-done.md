@@ -10,9 +10,19 @@ The engineer looked at it and the tester looked at it. What is left is making su
 
 1. **Deploy** per config (`deploy.environments` and its `note`). If dev auto-deploys on push,
    any manual script is break-glass only. Do not race the auto-deploy.
+
+   **One command does the deploy and its check:**
+   `core/scripts/fleet deploy <env> --sha <merge sha> --cwd <repo>`. It runs the env's `trigger`
+   (skipped when none is set, or with `--no-trigger` when the platform already deploys on push),
+   polls `health` every 15 s until it reports the merged commit, then checks `url` and `health`
+   return 200. It prints one line per stage and ends with `DEPLOYED` or `FAILED`. Exit 0 deployed,
+   1 failed, 3 refused because the env is in `fleet.deploy_blocked` (an owner rule: do not work
+   around it). With CI skipped this is the only thing that deploys a merge, so run it after every
+   merge into the trunk. Put its last line in the Done comment.
 2. **Confirm CI/CD, not the feature:**
    - trunk CI green on the merge commit (`gh run list --branch <trunk>`), including the deploy job
    - the health endpoint returns **200, not 502**, and reports the commit you merged
+     (`fleet deploy` checks both)
    - migrations applied (from the deploy log or the health payload)
 3. **All green** → each ticket in the train → `Done` (priority preserved), comment: merge commit,
    CI run, deployed commit.

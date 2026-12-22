@@ -155,8 +155,9 @@ def engineer_gate(cwd, text):
     reg = fc.load_registry(cwd)
     project = reg.get("_project")
     st = judge(fc, cfg, project, ticket, fc.load_rows(reg))
-    if st and "verdict yet" in st["why"] and behind_only(cwd, ticket):
-        return None  # a develop-merge round: the tester cannot check until develop is in (2026-12-05: HLMNA-1865)
+    if st and ("verdict yet" in st["why"] or "nothing blocking" in st["why"]) and behind_only(cwd, ticket):
+        return None  # a develop-merge round: the tester cannot check until develop is in (2026-12-05: HLMNA-1865),
+        # and a passed branch that conflicts with develop needs one merge round before it can land (2026-12-13: HLMNA-2048)
     return st
 
 

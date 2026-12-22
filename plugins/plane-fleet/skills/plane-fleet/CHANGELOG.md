@@ -4,6 +4,25 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.7.3] - 2026-12-23
+
+### Fixed
+- A branch that passed its check and then fell behind develop could not land: the engineer gate refused the merge round with "nothing blocking at head". It now lets one engineer in to merge develop when being behind is the only thing in the way (2026-12-13: HLMNA-2048).
+
+## [4.7.2] - 2026-12-23
+
+### Changed
+- Testers write a ticket's tests at the layer of its change, from the repo's test rules (the QA or test strategy doc its CLAUDE.md names): rules in unit tests, money, stock, permissions and tenancy in server tests, one component in a component test. When the rules keep the browser for business journeys, a ticket adds no browser spec and edits a journey only when it changes that process. Browser grids come from the rules too, not every locale and width by default; the case-list example is one language at one width with a phone row (`case-list.md`, `spec.md`, `review-and-test.md`).
+- Joint-check cases go into the feature's spec file, recorded with `fleet spec amend`, never into a new file named after the ticket or the round. The tester's card says the same. Measured on one project on 2026-12-06: 2,725 browser tests and 211 test-minutes, 43% of it a test repeated per language, 327 of 345 files citing a ticket, and about 10 new e2e files a day that were never merged back.
+
+## [4.7.1] - 2026-12-23
+
+### Added
+- `fleet deploy <env> --sha <sha> [--cwd DIR] [--timeout 900] [--no-trigger] [--json]`. With CI skipped, a merge into the trunk deploys nothing by itself, and the PM ran the dev deploy, polled health for the merged commit and checked the web URL by hand after every merge. The command runs the env's `trigger`, polls `health` every 15 s until it reports the sha, then checks `url` and `health` return 200. One line per stage, then `DEPLOYED` or `FAILED`. Exit 0 deployed, 1 failed, 3 refused.
+- Config: `deploy.environments[].trigger` (a shell command, `{sha}` becomes the full sha; it reads its own secrets) and `health_commit_field` (default tries `commit`, `version.commit`, `gitSha`). The per-user override may hold an env's trigger; its environments merge by name.
+- `fleet.deploy_blocked`: envs the command refuses with exit 3, for an owner rule such as no prod deploy.
+- Secret-looking values in the trigger's output (token, secret, password, key, bearer) are masked; its exit code is printed.
+
 ## [4.7.0] - 2026-12-17
 
 ### Added
