@@ -1,7 +1,7 @@
 {
   "name": "zernio-ops",
   "description": "Use every Zernio workspace from one MCP server. Post, schedule and read analytics across all your social accounts, with each call sent to the workspace that owns the account. Keys stay in one local file.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": {
     "name": "Itqan Lab",
     "url": "https://github.com/itqanlab"

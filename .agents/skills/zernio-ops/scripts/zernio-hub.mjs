@@ -13,8 +13,12 @@
 import { createInterface } from 'node:readline';
 import { keysFile, readyWorkspaces } from '../lib/workspaces.mjs';
 
-const UPSTREAM = 'https://mcp.zernio.com/mcp';
-const VERSION = '1.0.0';
+// ZERNIO_API_VERSION=2 fronts Zernio's v2 MCP server (API v2 tools: list_accounts, send_message,
+// call_operation, ...). Anything else keeps v1, whose tool names the existing skills call.
+const API = process.env.ZERNIO_API_VERSION === '2' ? 2 : 1;
+const UPSTREAM = API === 2 ? 'https://mcp.zernio.com/v2/mcp' : 'https://mcp.zernio.com/mcp';
+const LIST_ACCOUNTS = API === 2 ? 'list_accounts' : 'accounts_list';
+const VERSION = '1.1.0';
 
 const keys = readyWorkspaces();
 const WS = Object.keys(keys).sort();
@@ -65,16 +69,23 @@ const call = async (ws, name, args) => {
   return rpc(ws, 'tools/call', { name, arguments: args });
 };
 
-// account id -> workspace. Filled lazily from accounts_list on every workspace.
+// account id -> workspace. Filled lazily from the account list of every workspace.
 const owner = {};
 const labels = {};
 async function scanAccounts() {
   await Promise.all(
     WS.filter((w) => keys[w]).map(async (w) => {
       try {
-        const r = await call(w, 'accounts_list', {});
+        const r = await call(w, LIST_ACCOUNTS, {});
         labels[w] = r.content?.[0]?.text ?? '';
-        for (const m of labels[w].matchAll(/\(ID: ([A-Za-z0-9]+)\)/g)) owner[m[1]] = w;
+        if (API === 2) {
+          // v2 answers JSON: { data: [{ id, platform, username, ... }] }
+          const rows = JSON.parse(labels[w]).data ?? [];
+          for (const a of rows) owner[a.id] = w;
+          labels[w] = rows.map((a) => `- ${a.platform}: ${a.displayName ?? a.username} (ID: ${a.id})`).join('\n');
+        } else {
+          for (const m of labels[w].matchAll(/\(ID: ([A-Za-z0-9]+)\)/g)) owner[m[1]] = w;
+        }
       } catch (e) {
         labels[w] = `error: ${e.message}`;
       }
@@ -87,7 +98,12 @@ async function pickWorkspace(args) {
   // call_tool wraps the real arguments one level down
   const inner = args.arguments && typeof args.arguments === 'object' ? args.arguments : {};
   if (inner.workspace) return String(inner.workspace).toLowerCase();
-  const ids = [args.account_id, inner.account_id, ...(args.account_ids ?? []), ...(inner.account_ids ?? [])].filter(Boolean);
+  // v1 tools take account_id(s); v2 tools take accountId(s), sometimes inside body.
+  const body = inner.body && typeof inner.body === 'object' ? inner.body : args.body && typeof args.body === 'object' ? args.body : {};
+  const ids = [
+    args.account_id, inner.account_id, args.accountId, inner.accountId, body.accountId,
+    ...(args.account_ids ?? []), ...(inner.account_ids ?? []), ...(args.accountIds ?? []), ...(body.accountIds ?? []),
+  ].filter(Boolean);
   if (ids.length) {
     if (!owner[ids[0]]) await scanAccounts();
     if (owner[ids[0]]) return owner[ids[0]];
@@ -106,7 +122,7 @@ async function listTools() {
     type: 'string',
     enum: WS,
     description:
-      'Zernio workspace (each holds its own accounts). Optional: found from account_id when omitted. Call accounts_list with no workspace to see all of them.',
+      `Zernio workspace (each holds its own accounts). Optional: found from the account id when omitted. Call ${LIST_ACCOUNTS} with no workspace to see all of them.`,
   };
   toolsCache = tools.map((t) => ({
     ...t,
@@ -120,7 +136,7 @@ async function listTools() {
 
 async function handleCall({ name, arguments: raw = {} }) {
   const { workspace: _drop, ...args } = raw;
-  if (name === 'accounts_list' && !raw.workspace && !args.profile_id) {
+  if (name === LIST_ACCOUNTS && !raw.workspace && !args.profile_id && !args.profileId) {
     await scanAccounts();
     const text = WS.filter((w) => labels[w])
       .map((w) => `== workspace ${w} ==\n${labels[w]}`)
@@ -134,7 +150,7 @@ async function handleCall({ name, arguments: raw = {} }) {
       content: [
         {
           type: 'text',
-          text: `Cannot tell which Zernio workspace to use. Pass workspace (one of: ${WS.join(', ')}), or an account_id from accounts_list.`,
+          text: `Cannot tell which Zernio workspace to use. Pass workspace (one of: ${WS.join(', ')}), or an account id from ${LIST_ACCOUNTS}.`,
         },
       ],
     };
@@ -161,7 +177,7 @@ rl.on('line', async (line) => {
       reply(msg.id, {
         protocolVersion: msg.params?.protocolVersion ?? '2025-03-26',
         capabilities: { tools: {} },
-        serverInfo: { name: 'zernio', version: VERSION },
+        serverInfo: { name: API === 2 ? 'zernio-v2' : 'zernio', version: VERSION },
       });
     } else if (msg.method === 'ping') reply(msg.id, {});
     else if (msg.method === 'tools/list') reply(msg.id, { tools: await listTools() });
