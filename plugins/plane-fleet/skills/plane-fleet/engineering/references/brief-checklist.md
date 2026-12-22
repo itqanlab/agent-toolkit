@@ -19,8 +19,8 @@ of the brief, not marked N/A. A project can keep its own extra items in the per-
 folder and the PM adds those too.
 
 Item 21 sits in "Before writing code" but is numbered last, so the numbers already in briefs and
-handoffs stay the same. Items 22 to 24 are added at the end for the same reason. The sections are
-not in numeric order.
+handoffs stay the same. Items 22 to 24 are added at the end for the same reason, and item 25
+sits under "UI tickets". The sections are not in numeric order.
 
 (2026-11-04, one project: 9 of 16 tested tickets went to rework in one run. Every item here came
 back at least twice.)
@@ -56,6 +56,10 @@ back at least twice.)
    kit the change touches.
 9. **A change to what a screen shows makes old specs stale.** Grep every end-to-end spec for the
    text or figure you remove or move, and update those specs in the same PR.
+25. **A screen built from an approved demo matches the demo.** Every section, control, label,
+    chip, tab and footer item of each named case, at every target width, from the kit piece the
+    demo shows. The old screen's layout is not the target. A difference no ruling waives is a
+    blocking `P2 demo` (`engineering/references/demo-acceptance.md`).
 
 ## Money tickets
 

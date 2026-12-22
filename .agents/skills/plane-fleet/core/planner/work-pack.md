@@ -4,6 +4,7 @@ Ticket: {{TICKET}}
 Pack: full
 Tags: none
 Changes existing: {{yes or no}}
+Demo: {{none, or the demo file in the repo and its case ids}}
 Planner: {{agent or name}}, {{YYYY-MM-DD}}
 
 <!--
@@ -18,6 +19,9 @@ Header lines, each on its own line above the first section:
 - Tags: none, or any of money, report, migration. Each of them makes "Data check" required.
 - Changes existing: yes when the ticket changes a screen or endpoint that exists on the trunk
   today. Then "Flows that exist today" is required.
+- Demo: for a UI ticket built from an approved demo, the demo's path in the repo and the case ids,
+  each checked against the demo itself (`engineering/references/demo-acceptance.md` §1). Add a
+  class "every demo case at every target width" to the case list. Write "none" otherwise.
 
 Keep the section headings exactly as written. Other tools read them (`fleet pack check`,
 `fleet start`). Replace every {{...}} placeholder; the check fails while one is left.

@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Needs git, the GitHub CLI (gh) signed in, python3 and node 18 or newer, and a Plane MCP server named plane (see README.md). Optional: other coding CLIs for non-default executors. Network access to Plane and GitHub."
 metadata:
   author: itqanlab
-  version: 4.6.27
+  version: 4.7.1
   category: devops
   short: "Run a Plane board with sections of agent roles"
   starter: "fleet run: work the board until the queue is empty"
@@ -80,6 +80,7 @@ In the `engineering` section's references folder:
 - `ticket-rules.md` — when to file a ticket, and how big one may be
 - `brief-checklist.md`: defect classes that caused repeat rework; the planner turns the ones that apply into work pack classes
 - `verdict-tags.md`: tagged findings, the joint check and the Reread
+- `demo-acceptance.md`: a UI ticket built from an approved demo is accepted against that demo
 
 The work pack template is `core/planner/work-pack.md`; `fleet pack init <TICKET>` copies it.
 - `notify.md` — telling the client, with a screenshot

@@ -16,7 +16,8 @@ is `engineering/engineer/role.md`; open it only when this card does not answer a
    branch named under STACKED ON), real `node_modules` (`skills/worktree.md`).
 5. Build the whole outcome: schema, server, client and the tests that prove it. With a spec, make
    its tests green without editing them, then `fleet spec green <T> --log <file>`. With a path
-   list, every item is fixed in this round.
+   list, every item is fixed in this round. A UI ticket from an approved demo starts with the
+   demo, not the old screen, and ships `demo-compare/` pairs (`skills/build.md` §3f).
 6. Run the local gate (`quality.pre_push`). Start the app on your slot only, walk each
    criterion in the browser as the roles the ticket names, and take screenshots.
 7. Self-review with the focused review prompt from your brief until a pass is clean, at most two
