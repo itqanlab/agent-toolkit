@@ -4,6 +4,11 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [4.7.3] - 2026-12-23
+
+### Fixed
+- A branch that passed its check and then fell behind develop could not land: the engineer gate refused the merge round with "nothing blocking at head". It now lets one engineer in to merge develop when being behind is the only thing in the way (2026-12-13: HLMNA-2048).
+
 ## [4.7.2] - 2026-12-23
 
 ### Changed
