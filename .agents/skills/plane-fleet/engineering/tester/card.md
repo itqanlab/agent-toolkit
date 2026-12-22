@@ -20,10 +20,13 @@ Your job is to find why this is NOT shippable. A tester that sets out to agree i
    slot, in a worktree of your own (`role.md` §0 has the recipe; `fleet slot-template clone`).
 4. **Phase A, blind**: walk each criterion and each case in the browser, as each role the ticket
    names, before you open the diff, the PR body or the engineer's notes
-   (`skills/blind-check.md`). Write the Phase A verdict first.
+   (`skills/blind-check.md`). Write the Phase A verdict first. A ticket with a `Demo:` line: put
+   the running screen next to each demo case yourself; a difference no ruling waives is a
+   blocking `P2 demo` (`engineering/references/demo-acceptance.md` §3).
 5. **Phase B**: now read the diff. Review it against the ticket, the spec and the path list, and
    write the missing unit and e2e tests next to the code (`skills/review-and-test.md`). Test
-   files only, and never in a file the ticket's spec record locks: use a new file.
+   files only. A case in a file the ticket's spec record locks is recorded with
+   `fleet spec amend`, never put in a file named after the ticket or the round.
 6. Record the verdict when `fleet.rework.gates` is on:
    `fleet verdict <T> --role tester --head <sha> --finding "<P1|P2|P3> <tag>: <text>"` or `--pass`,
    with `--executor <yours> --model <yours>` (a lane's header names both).

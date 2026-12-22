@@ -22,7 +22,11 @@ There is no separate reviewer type per angle.
    - each spec case and each keep, never or only sentence of the ticket: `case:N`, `ticket:"..."`;
    - faults the diff adds: `diff`. Before you tag one `diff`, check base does not already have it
      (`git show origin/<base>:<file>`); already on base is `other`;
-   - a place the rule must hold that the list missed: `newpath`.
+   - a place the rule must hold that the list missed: `newpath`;
+   - for a ticket with a `Demo:` line, each named case: the template builds every section,
+     control and footer item from the kit piece the case shows. A native control, a hand-made
+     card or a missing heading where the demo shows a kit piece is `demo`
+     (`engineering/references/demo-acceptance.md` §4).
    Anything else is `other` or a P3. Stop hunting once every item above is checked.
 5. Then the work pack's `## Bug classes`, every class, in this one pass, including those marked
    "no" (check the "no" holds). For a class that applies, check every instance the diff touches,

@@ -1607,6 +1607,8 @@ def selftest():
         fleetstale.selftest(check)
         import fleetprecheck
         fleetprecheck.selftest(check)
+        import fleetdeploy
+        fleetdeploy.selftest(check)
         import fleetlint
         fleetlint.selftest(check)
         # 4.0 one spawn gate for the hook and every lane (ATK-67)

@@ -69,6 +69,14 @@ actually stored back from its API and check it there. Don't rely on what the app
 Why: 2026-10-16, a tester approved an error-filter ticket by calling `beforeSend` directly. On the real
 path, Angular's error handler had already unwrapped the error, so 4xx responses leaked anyway.
 
+### A UI ticket built from an approved demo: the demo is the criterion
+
+Each demo case the ticket or the work pack's `Demo:` line names is a criterion. Open the running
+screen in your slot yourself, at the case's widths and language, and compare it with the demo
+case. Do not judge from the engineer's `demo-compare/` pictures. Every visible difference no
+ruling waives is `P2 demo` and blocks. The examples and the stored-data exception are in
+`engineering/references/demo-acceptance.md` §3.
+
 ### "Not applicable" is a finding, never a quiet pass
 
 Before recording any criterion N/A, answer in writing: **did this change CREATE the need for

@@ -4,11 +4,42 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
-## [4.6.24] - 2026-12-07
+## [4.7.2] - 2026-12-23
 
 ### Changed
 - Testers write a ticket's tests at the layer of its change, from the repo's test rules (the QA or test strategy doc its CLAUDE.md names): rules in unit tests, money, stock, permissions and tenancy in server tests, one component in a component test. When the rules keep the browser for business journeys, a ticket adds no browser spec and edits a journey only when it changes that process. Browser grids come from the rules too, not every locale and width by default; the case-list example is one language at one width with a phone row (`case-list.md`, `spec.md`, `review-and-test.md`).
-- Joint-check cases go into the feature's spec file, recorded with `fleet spec amend`, never into a new file named after the ticket or the round. Measured on one project on 2026-12-06: 2,725 browser tests and 211 test-minutes, 43% of it a test repeated per language, 327 of 345 files citing a ticket, and about 10 new e2e files a day that were never merged back.
+- Joint-check cases go into the feature's spec file, recorded with `fleet spec amend`, never into a new file named after the ticket or the round. The tester's card says the same. Measured on one project on 2026-12-06: 2,725 browser tests and 211 test-minutes, 43% of it a test repeated per language, 327 of 345 files citing a ticket, and about 10 new e2e files a day that were never merged back.
+
+## [4.7.1] - 2026-12-23
+
+### Added
+- `fleet deploy <env> --sha <sha> [--cwd DIR] [--timeout 900] [--no-trigger] [--json]`. With CI skipped, a merge into the trunk deploys nothing by itself, and the PM ran the dev deploy, polled health for the merged commit and checked the web URL by hand after every merge. The command runs the env's `trigger`, polls `health` every 15 s until it reports the sha, then checks `url` and `health` return 200. One line per stage, then `DEPLOYED` or `FAILED`. Exit 0 deployed, 1 failed, 3 refused.
+- Config: `deploy.environments[].trigger` (a shell command, `{sha}` becomes the full sha; it reads its own secrets) and `health_commit_field` (default tries `commit`, `version.commit`, `gitSha`). The per-user override may hold an env's trigger; its environments merge by name.
+- `fleet.deploy_blocked`: envs the command refuses with exit 3, for an owner rule such as no prod deploy.
+- Secret-looking values in the trigger's output (token, secret, password, key, bearer) are masked; its exit code is printed.
+
+## [4.7.0] - 2026-12-17
+
+### Added
+- The approved demo is the acceptance test for a UI ticket built from one. The rules live in one place, `engineering/references/demo-acceptance.md`, and each role points to its section. The planner names the demo file and case ids, each checked against the demo itself, writes "build to the demo" and never "move", and the demo is committed in the repo before the ticket starts (`write-ticket.md`, the work pack's new `Demo:` line). The engineer captures each case at the target widths before any code, maps every piece to the UI kit, and ships `demo-compare/<case>-demo.png` and `<case>-built.png` pairs with every difference fixed or waived by a ruling. The tester opens the running screen and compares it with the demo case itself, and the reviewer checks the template uses the pieces the case shows. The PM merges only after an image-capable check of the pairs and a look of its own, checks pieces split from one screen together before any merges, and reports `demo` findings at the final check next to the rounds.
+- A new finding tag, `demo`: a visible difference from the approved demo that no ruling waives. A P2 `demo` blocks. `fleet verdict`, `fleet prereview` and `fleet check merge` accept it. Brief checklist item 25 covers the same class.
+
+Why: seen on one project, 16 Dec. Eight drawer areas merged that did not match the owner-approved demos. The tickets were framed as moves of old screens, the demo was only a reference link, the final tester and the reviewer checked diffs and behaviour only, briefs for split tickets never named the demo, nobody put screenshots next to the demo, split pieces of one screen were checked alone, and the demo file was not in the repo.
+
+## [4.6.26] - 2026-12-16
+
+### Fixed
+- A lane whose runner was killed before it wrote its end (reboot, kill -9, closed terminal) stayed "running" forever, and `fleet status` listed it as `PROCESS GONE` on every call. Status now writes the lane's end as `died` the first time it sees the process gone, and lists it once under ended lanes. Seen on one project, 16 Dec: 13 such rows, some 71 hours old, had to be cleared by hand.
+
+## [4.6.25] - 2026-12-16
+
+### Added
+- The standing brief now has engineers run the e2e specs their change can break before the last push: grep the e2e folders for every changed string, translation key, route, test id and API path, run only those specs, fix stale ones in a `test(...)` commit, and report the counts. Seen on one project, 15 Dec: with CI skipped on ticket and group PRs, 21 server suites and five groups of client specs broke unseen and were all found at release.
+
+## [4.6.24] - 2026-12-13
+
+### Fixed
+- `fleet status` and every gate check waited 20 seconds on a Jest cache too big to measure in that time. The size was read with `du` and a 20 second limit, and a timeout was never remembered, so the next call paid it again. The walk now runs in the background, one at a time, and the caller gets the last known size at once. An oversized cache is now reported; before, it was the one case that stayed silent. Measured on one project: the status took 25 to 30 seconds, which the PM also waited after every context compaction (82 times in 9 days).
 
 ## [4.6.23] - 2026-12-05
 

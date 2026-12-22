@@ -239,6 +239,10 @@ decided here, not during review.</li></ul>
 
 **Rules, grids, codes and locks.** These keep a tester from finding the ticket's gaps for you:
 - **One screen per UI ticket.** A second screen is a second ticket.
+- **A UI ticket built from an approved demo names the demo file and its case ids**, each id
+  checked against the demo itself, and says "build to the demo", never "move". The demo is
+  committed in the repo before the ticket starts. Full rules:
+  `engineering/references/demo-acceptance.md` §1.
 - **A rule criterion names its grid**: "no raw code shown, at 360, 768 and 1280 wide, in both
   languages, in light and dark mode, in every engine in `fleet.client_engines`". A rule with no
   grid gets checked on one cell.

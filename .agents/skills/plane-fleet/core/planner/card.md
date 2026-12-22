@@ -22,7 +22,9 @@ and one tester checks in one pass.
    that edit the same shared component go in sequence.
 6. **Make each one ready to spec**: every rule decided (an open one is a `question:` line for the
    owner, with your recommendation), every role, width, language and state named, the search
-   that finds every instance of a sweep, the contract sections it must not break.
+   that finds every instance of a sweep, the contract sections it must not break. A UI ticket
+   from an approved demo names the demo file in the repo and its checked case ids
+   (`engineering/references/demo-acceptance.md` §1).
 7. **Order them**: `blocked_by` only where one truly needs another's code. A real chain is built
    stacked on the previous ticket's pushed branch.
 8. For a ticket the PM sends you to pack, write its work pack where your brief says.

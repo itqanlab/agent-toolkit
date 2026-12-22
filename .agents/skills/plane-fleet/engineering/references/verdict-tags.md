@@ -39,6 +39,7 @@ Reviewer and tester write each finding as `<P1|P2|P3> <tag>: <text>`:
 | `ticket:"<sentence>"` | breaks a keep, never or only sentence of the ticket, quoted | P1, P2 |
 | `path:N` | item N of the path list is not done | P1, P2 |
 | `newpath` | a place the list missed | P1; P2 only in round 1, then it is added to the list |
+| `demo` | a visible difference from the approved demo case that no ruling waives (`demo-acceptance.md`) | P1, P2 |
 | `other` | anything else: a missing test, a nicer design, an old fault | P1 only |
 
 P3 never blocks. A missing test is `other` unless the ticket or the spec asks for it. A finding
