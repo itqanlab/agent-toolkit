@@ -5,7 +5,7 @@
 // notified when it exits. Never commits by itself. Never prints secrets.
 //
 // Usage:
-//   fleet <codex|opencode|antigravity|claude-ollama> --model <m> --role <role> --ticket <ID> --cwd <dir>
+//   fleet <claude|codex|opencode|antigravity|claude-ollama> --model <m> --role <role> --ticket <ID> --cwd <dir>
 //               --brief <file> --out <dir> [--sandbox restricted|full|read-only]
 //               [--timeout <sec>] [--effort <level>] [--dry-run]
 //               [--ignore-budget] [--ignore-resources]
@@ -30,7 +30,7 @@ import { homedir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
-import { realpathSync, symlinkSync } from "node:fs";
+import { readdirSync, realpathSync, symlinkSync } from "node:fs";
 
 const HOME = homedir();
 // Everything resolves from this file's real location: <fleet root>/core/scripts/run-lane.mjs.
@@ -336,6 +336,9 @@ function claudeCliArgv(o, exe, mcpPath) {
   const argv = ["-p", "--output-format", "stream-json", "--verbose", "--model", o.model,
     "--no-session-persistence", "--add-dir", FLEET_ROOT, ...prof.args, "--strict-mcp-config"];
   if (mcpPath) argv.push("--mcp-config", mcpPath);
+  // A lane has one brief and needs no skill list, no agent list and no long default prompt. Measured on one
+  // project: 63k tokens before the first word with everything on, 19k like this, CLAUDE.md still loaded.
+  if (exe.lane_agent) argv.push("--disable-slash-commands", "--agents", JSON.stringify({ "fleet-lane": exe.lane_agent }), "--agent", "fleet-lane");
   if (o.effort) argv.push("--effort", o.effort);
   return argv;
 }
@@ -360,7 +363,13 @@ function agyMcpMissing(exe) {
   try { have = JSON.parse(readFileSync(AGY_MCP, "utf8")).mcpServers || {}; } catch {}
   const missing = (exe.mcp_servers || []).filter((n) => !have[n]);
   let linked = false;
-  try { linked = realpathSync(AGY_PLUGIN) === realpathSync(GUARD_SRC); } catch {}
+  // The link may point at another checkout of the toolkit. What counts is that agy runs this same guard.
+  try {
+    const files = readdirSync(GUARD_SRC).sort();
+    linked = realpathSync(AGY_PLUGIN) === realpathSync(GUARD_SRC) ||
+      (readdirSync(AGY_PLUGIN).sort().join() === files.join() &&
+       files.every((f) => readFileSync(join(AGY_PLUGIN, f)).equals(readFileSync(join(GUARD_SRC, f)))));
+  } catch {}
   // every lane runs with --dangerously-skip-permissions, so a lane without its guard never starts
   let disabled = false;
   try { disabled = JSON.parse(readFileSync(join(HOME, ".gemini/config/config.json"), "utf8")).plugins?.["plane-fleet-lanes"]?.enabled === false; } catch {}
@@ -398,7 +407,6 @@ function makeScanner(onEvent) {
 async function run(opts) {
   const executor = opts.positional[0];
   for (const k of ["model", "role", "ticket", "cwd", "brief", "out"]) if (!opts[k]) usage(`missing --${k}`);
-  if (executor === "claude") usage("claude lanes are spawned with the Agent tool, not run-lane (`core/pm/skills/spawn.md` §3)");
   const cwd = resolve(expand(opts.cwd));
   if (!existsSync(cwd)) usage(`--cwd ${cwd} does not exist`);
   const brief = resolve(expand(opts.brief));
@@ -410,7 +418,9 @@ async function run(opts) {
   const exe = registry.executors?.[executor];
   if (!exe) usage(`unknown executor "${executor}" (have: ${Object.keys(registry.executors || {}).join(", ")})`);
   if (exe.kind !== executor && !["codex", "opencode", "claude-cli", "antigravity"].includes(exe.kind)) usage(`executor kind ${exe.kind} is not runnable here`);
-  const kind = exe.kind;
+  // 5.0: Claude runs as a lane too (claude -p on the user's own login), so a script can carry a ticket
+  // across vendors. The Agent tool still works for a PM that spawns by hand.
+  const kind = executor === "claude" ? "claude-cli" : exe.kind;
   if (opts.role === "pm") usage("the PM never runs as a lane");
   // An old role name (scan) runs as its 4.0 role (scanner) but keeps its own name in the log.
   const named = registry.roles?.[opts.role];
@@ -420,8 +430,15 @@ async function run(opts) {
   if (Array.isArray(role.executors) && !role.executors.includes(executor)) {
     usage(`${executor} cannot run the ${opts.role} role: ${role.sandbox_why || "not in roles." + opts.role + ".executors"} (allowed: ${role.executors.join(", ")})`);
   }
-  const model = opts.model;
-  const modelWarning = (exe.models || []).includes(model.replace(/^[^/]+\//, "")) ? null : `model "${model}" is not in the registry list for ${executor}; running it anyway`;
+  // 5.0: `--model strong` is a level, and a name the CLI no longer offers is swapped before the lane starts
+  // (fleetmodels.py). Lanes used to start on retired models and fail.
+  let model = opts.model, modelWarning = null;
+  {
+    const r = spawnSync("python3", [join(FLEET_ROOT, "core/scripts/fleetmodels.py"), "offered", executor, model], { cwd, encoding: "utf8", timeout: 20000 });
+    const now = (r.stdout || "").trim();
+    if (r.status === 0 && !now) usage(`${executor} offers no model for "${model}" now; see \`fleet models ${executor}\``);
+    if (now && now !== model) { modelWarning = `"${model}" is now ${now}`; model = now; }
+  }
   const sandbox = opts.sandbox || role.sandbox || "read-only";
   const refusal = freeModelRefusal(registry, executor, model, opts.role, sandbox);
   if (refusal) usage(refusal);
@@ -498,6 +515,8 @@ async function run(opts) {
   if (kind === "claude-cli") {
     // Point this child (and every subagent it spawns) at the provider. Its own key wins over the
     // claude.ai login; no alias may fall through to an Anthropic model id.
+    if (executor === "claude") env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";   // its own login, its own model names
+    else {
     if (!exe.base_url || !exe.auth_env) usage(`${executor} needs base_url and auth_env in the registry`);
     delete env.ANTHROPIC_API_KEY;
     env.ANTHROPIC_BASE_URL = exe.base_url;
@@ -505,6 +524,7 @@ async function run(opts) {
     for (const k of ["ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
       "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL"]) env[k] = model;
     env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
+    }
   }
   // Fleet hygiene for anything the lane runs (standing brief): no shared Nx daemon.
   env.NX_DAEMON = "false";
@@ -528,7 +548,7 @@ async function run(opts) {
       startFile: readFileSync(brief, "utf8").trimStart().startsWith("<!-- fleet start file"), brief,
       gate: { ok: gate.ok !== false, gate: gate.gate || null, message: gate.message || null },
       ...(laneMcp ? { mcpServers: (exe.mcp_servers || []).filter((n) => !laneMcp.missing.includes(n)), mcpMissing: laneMcp.missing } : {}),
-      ...(kind === "claude-cli" ? { providerKey: env.ANTHROPIC_AUTH_TOKEN ? "set" : "MISSING" } : {}),
+      ...(kind === "claude-cli" && executor !== "claude" ? { providerKey: env.ANTHROPIC_AUTH_TOKEN ? "set" : "MISSING" } : {}),
       ...(kind === "antigravity" ? { mcpMissing: agyMcpMissing(exe) } : {}) }, null, 2) + "\n");
     if (laneMcp) rmSync(laneMcp.path, { force: true });
     return 0;
@@ -538,6 +558,10 @@ async function run(opts) {
     const r = spawnSync(bin, ["--version"], { encoding: "utf8", env, timeout: 15000 });
     return r.status === 0 ? r.stdout.trim().split("\n").pop() : null;
   })();
+  // agy's own log, for the errors it never writes to its output. An older agy has no such option.
+  const agyLog = kind === "antigravity" && /--log-file/.test(spawnSync(bin, ["--help"], { encoding: "utf8", env, timeout: 15000 }).stdout || "")
+    ? join(out, "agy.log") : null;
+  if (agyLog) { rmSync(agyLog, { force: true }); argv.unshift("--log-file", agyLog); }
   const startedAt = new Date();
   const before = snapshot(cwd);
   const base = {
@@ -580,6 +604,9 @@ async function run(opts) {
         const probs = (JSON.parse((c.stdout || "").trim().split("\n").pop()).problems || []).filter((p) => /green record/.test(p));
         if (probs.length) result.specStale = probs;
       } catch { /* no spec on this ticket, or the check could not run */ }
+    }
+    if (result.status === "failed" && result.error && result.durationMs < 180000) {
+      spawnSync("python3", [join(FLEET_ROOT, "core/scripts/fleetmodels.py"), "failed", executor, model], { cwd, input: String(result.error), encoding: "utf8", timeout: 20000 });
     }
     writeFileSync(paths.result, JSON.stringify(result, null, 2) + "\n");
     writeLane({ status: result.status, finishedAt: result.finishedAt, durationMs: result.durationMs, usage: result.usage || null });
@@ -672,16 +699,18 @@ async function run(opts) {
   // Budget gate (fleetctl budget check): a held executor is not launched. The PM sleeps until
   // resumeAt on a background timer and re-runs, or picks again (selection skips held executors).
   if (!opts["ignore-budget"]) {
-    const b = fleetctl(["budget", "check", executor, "--json", "--cwd", cwd]);
+    const b = fleetctl(["budget", "check", executor, "--model", model, "--json", "--cwd", cwd]);
     let check = null; try { check = JSON.parse(b.out); } catch {}
-    if (check && check.state !== "ok") {
+    // `fleet flow` sorts the models itself and takes one the pacer only slows down last (FLEET_PACE_OK).
+    const paced = process.env.FLEET_PACE_OK === "1" && check?.state === "hold" && /^ahead of pace/.test(check.note || "");
+    if (!paced && (check && check.state !== "ok")) {
       finish({ status: "deferred", exitCode: 75, signal: null, lastMessage: "", budget: check,
                resumeAt: check.resume_at ? new Date(check.resume_at * 1000).toISOString() : null,
                error: `NOT STARTED: ${executor} is on budget ${check.state}${check.note ? " (" + check.note + ")" : ""}. Pick another executor or wait for resumeAt.` });
       return 75;
     }
   }
-  if (kind === "claude-cli" && !env.ANTHROPIC_AUTH_TOKEN) {
+  if (kind === "claude-cli" && executor !== "claude" && !env.ANTHROPIC_AUTH_TOKEN) {
     finish({ status: "unavailable", exitCode: 127, signal: null, lastMessage: "", error: `${exe.auth_env} not found in the environment or env_file` });
     return 127;
   }
@@ -701,6 +730,11 @@ async function run(opts) {
   fleetctl(["budget", "lane-start", executor, "--cwd", cwd]);
 
   const child = spawn(bin, argv, { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
+  // The agent runs in its own process group, so it outlives a crash of this script and keeps writing in the
+  // worktree next to the lane that replaces it (2026-12-23). Whatever ends this script ends the agent.
+  process.on("exit", () => {
+    if (child.exitCode === null && child.signalCode === null) { try { process.kill(-child.pid, "SIGKILL"); } catch {} }
+  });
   const errOut = createWriteStream(paths.stderr);
   let threadId = null; let sessionId = null; let tokenUsage = null; let cliResult = null; let agyResult = null;
   const textParts = new Map(); const order = [];
@@ -762,6 +796,27 @@ async function run(opts) {
   child.stdin.on("error", () => {});
   child.stdin.end(stdinText);
 
+  // agy can hit its quota and stay open: on 2026-12-23 a build ended on a 429 at 03:12, its last command was still
+  // waiting for input, and nothing said so for 48 minutes. The error is only in agy's own log, so read that log.
+  let quotaError = null; let quotaAt = 0; let logPos = 0; let logRest = "";
+  const QUOTA_GRACE_MS = Number(process.env.FLEET_AGY_QUOTA_GRACE_SEC || 60) * 1000;
+  const watchLog = agyLog ? setInterval(() => {
+    try {
+      const buf = readFileSync(agyLog);
+      const lines = (logRest + buf.subarray(logPos).toString("utf8")).split("\n");
+      logPos = buf.length; logRest = lines.pop();
+      const hit = lines.find((l) => /agent executor error:/.test(l) && /RESOURCE_?EXHAUSTED|HTTP 429|quota reached/i.test(l));
+      if (hit) { quotaAt = Date.now(); quotaError = hit.replace(/^.*?agent executor error:\s*/, "").slice(0, 400); }
+    } catch {}
+    if (!quotaAt) return;
+    if (lastOutputAt > quotaAt) { quotaAt = 0; quotaError = null; return; }      // it went on by itself
+    if (Date.now() - quotaAt >= QUOTA_GRACE_MS && child.exitCode === null && child.signalCode === null) {
+      clearInterval(watchLog);
+      errOut.write(`[run-lane] ended: ${quotaError}\n`);
+      killTree("SIGTERM"); setTimeout(() => killTree("SIGKILL"), 10000).unref();
+    }
+  }, Number(process.env.FLEET_AGY_LOG_POLL_SEC || 10) * 1000) : null;
+
   const killTree = (sig) => { try { process.kill(-child.pid, sig); } catch { try { child.kill(sig); } catch {} } };
   let reason = null;
   // agy writes its result event and sometimes never exits (2026-12-05, s-1865: "interrupted" at
@@ -797,6 +852,7 @@ async function run(opts) {
 
   const { code, signal } = await new Promise((res) => child.on("close", (code, signal) => res({ code, signal })));
   clearTimeout(timer);
+  clearInterval(watchLog);
   errOut.end();
   if (reason === "timeout" || reason === "aborted") killTree("SIGKILL"); // sweep stragglers in the group
   // A server the lane started in its own process group outlives the group kill and holds the
@@ -850,7 +906,13 @@ async function run(opts) {
     }).filter(Boolean).join("\n") : "";
     rateLimited = RATE_RE.test(errText) || RATE_RE.test(evText);
   } catch {}
-  if (rateLimited) fleetctl(["budget", "backoff", executor, "--reason", "rate limited in lane", "--cwd", cwd]);
+  rateLimited = rateLimited || quotaError !== null;
+  if (rateLimited) {
+    // "Resets in 24h0m33s": hold it for that long, not for the default half hour.
+    const m = /resets? in (?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?/i.exec(quotaError || agyResult?.error || "");
+    const mins = m ? Number(m[1] || 0) * 1440 + Number(m[2] || 0) * 60 + Number(m[3] || 0) + 1 : 0;
+    fleetctl(["budget", "backoff", executor, "--model", model, ...(mins > 1 ? ["--minutes", String(mins)] : []), "--reason", "rate limited in lane", "--cwd", cwd]);
+  }
   // The provider had no room for this model (not a quota: the executor is fine, the model is not).
   // The lane did no work; say so, so the PM respawns on another model instead of logging a failure.
   let capacity = false;
@@ -875,6 +937,7 @@ async function run(opts) {
     ...(agyResult && agyResult.status !== "SUCCESS" ? { agyStatus: agyResult.status, agyError: agyResult.error || null } : {}),
     ...(status !== "completed" ? { stderrTail, error: status === "failed" && !lastMessage ? "no final message from the executor" : undefined } : {}),
     // after the generic error, so it is not overwritten
+    ...(quotaError ? { error: `out of quota: ${quotaError}` } : {}),
     ...(capacity ? { error: `NOT DONE: ${model} was at capacity at the provider and the run stopped. It may have left ` +
                             `uncommitted work in its worktree: check it, then respawn on another model (\`fleet pick\`).` } : {}),
   });
@@ -919,14 +982,6 @@ if (["pick", "budget", "log", "stats", "report", "selftest", "apply", "seed", "c
     symlinkSync(GUARD_SRC, AGY_PLUGIN, "dir");
   }
   process.stdout.write(`lane guard: ${AGY_PLUGIN} -> ${GUARD_SRC}\n`);
-  process.exit(0);
-} else if (cmd === "models") {
-  const { registry } = loadRegistry(opts.cwd || process.cwd());
-  const which = opts.positional[1];
-  for (const [name, e] of Object.entries(registry?.executors || {})) {
-    if (which && which !== name) continue;
-    process.stdout.write(`${name} (default ${e.default_model}): ${(e.models || []).join(", ")}\n`);
-  }
   process.exit(0);
 } else {
   run(opts).then((c) => process.exit(c), (e) => { process.stderr.write(`run-lane: ${e?.stack || e}\n`); process.exit(1); });

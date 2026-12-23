@@ -9,7 +9,7 @@ and by the Claude usage-pacer hook. Standard library only. Never prints secrets.
                       the default executor and model for one spawn: owner pin > escalation > history
                       (executor-outcomes.jsonl: first pass, rounds, minutes, cost per role and kind)
                       > the configured champion; 1 in 5 an experiment. The PM decides.
-  fleetctl.py budget  [status|line|check EXE [--model M]|backoff EXE [--minutes M] [--reason TEXT]|lane-start EXE] [--json]
+  fleetctl.py budget  [status|line|check EXE [--model M]|backoff EXE [--model M] [--minutes M, 0 lifts it] [--reason TEXT]|lane-start EXE] [--json]
   fleetctl.py log     add --ticket T --role R --executor E --model M --outcome O [--kind K]
                       [--set k=v ...] [k=v ...] [--from-result <lane>/result.json] [--force]
                       verify_fail: --cause C [--defect D] [--in-list yes|no] [--severity s1|s2|s3] [--repeat yes|no]
@@ -23,7 +23,7 @@ and by the Claude usage-pacer hook. Standard library only. Never prints secrets.
   fleetctl.py retro   [--since ISO|--hours N] [--cwd DIR] [--json]   the fleet reviews itself (fleetretro.py)
   fleetctl.py review  [--cwd DIR] [--last N] [--md FILE] [--json]   every run measured the same way and kept (fleetreview.py)
   fleetctl.py rounds  [--ticket T] [--cwd DIR] [--json]   failed test rounds per ticket, the cap, one more allowed?
-  fleetctl.py rounds  allow <TICKET> --reason "<the owner's words>"   one more rework spawn past the cap
+  fleetctl.py rounds  allow <TICKET> --reason "<the PM's ruling>"   one more rework spawn past the cap
   fleetctl.py queue   add --ticket T --role engineer|tester --slot S --brief FILE | list [--all] | next [--pop]
                       (next: exit 3 when the machine gate admits no heavy session, 4 when empty)
   fleetctl.py questions add --ticket T [--pr N] --text "..." [--comments FILE|- [--force]] | list [--all]
@@ -137,7 +137,8 @@ def load_registry(cwd=None, project=None):
             sources.append(os.path.join(top, ".plane/config.json") + " fleet.executors")
     reg["_sources"] = sources
     reg["_project"] = project
-    return reg
+    import fleetmodels      # levels become models that are offered now, prices are the live ones
+    return fleetmodels.resolve_registry(reg, STATE_HOME)
 
 
 def P(reg, key):
@@ -311,6 +312,11 @@ def budget_check(reg, exe, now=None, model=None):
     if st.get("backoff_until", 0) > now:
         res.update(state="hold", resume_at=st["backoff_until"], note=f"backoff: {st.get('reason', 'rate limited')}")
         return res
+    # One pool out of quota says nothing about the others: Gemini runs on while the Claude and GPT pool waits.
+    held = (st.get("backoffs") or {}).get(pool_of(cfg, model) or "") or {}
+    if held.get("until", 0) > now:
+        res.update(state="hold", resume_at=held["until"], note=f"backoff: {held.get('reason', 'rate limited')}")
+        return res
     src = cfg.get("source")
     used = resets = None
     window = (cfg.get("window_minutes") or 0) * 60
@@ -391,10 +397,18 @@ def budget_record_lane_start(reg, exe, now=None):
     write_state(reg, exe, st)
 
 
-def budget_backoff(reg, exe, minutes=None, reason="rate limited", now=None):
+def budget_backoff(reg, exe, minutes=None, reason="rate limited", now=None, model=None):
+    """Hold an executor, or only the quota pool of `model` where it has pools. `minutes` 0 lifts the hold."""
     now = now or time.time()
-    minutes = minutes or budget_cfg(reg, exe).get("backoff_minutes", 30)
+    cfg = budget_cfg(reg, exe)
+    minutes = cfg.get("backoff_minutes", 30) if minutes is None else minutes
     st = read_state(reg, exe)
+    pool = pool_of(cfg, model)
+    if pool:
+        until = now + float(minutes) * 60
+        st.setdefault("backoffs", {})[pool] = {"until": until, "reason": reason}
+        write_state(reg, exe, st)
+        return until
     st["backoff_until"] = now + float(minutes) * 60
     st["reason"] = reason
     write_state(reg, exe, st)
@@ -1564,6 +1578,11 @@ def selftest():
         reg.setdefault("budget", {}).setdefault("executors", {})["antigravity"] = {"source": "antigravity-usage", "pools": pools}
         check("antigravity: a full pool stops its model", budget_check(reg, "antigravity", model="claude-opus-5-5")["state"], "stop")
         check("antigravity: other pools still run", budget_check(reg, "antigravity", model="gemini-3.8-flash")["state"], "ok")
+        budget_backoff(reg, "antigravity", 60, "quota", model="gemini-3.8-flash")
+        check("antigravity: a backoff holds its own pool", budget_check(reg, "antigravity", model="gemini-3.8-flash")["note"], "backoff: quota")
+        check("antigravity: and no other", budget_check(reg, "antigravity", model="claude-opus-5-5")["state"], "stop")
+        budget_backoff(reg, "antigravity", 0, model="gemini-3.8-flash")
+        check("antigravity: 0 minutes lifts it", budget_check(reg, "antigravity", model="gemini-3.8-flash")["state"], "ok")
         import fleetcost
         fleetcost.selftest(check)
         import fleetretro
@@ -1609,6 +1628,15 @@ def selftest():
         fleetprecheck.selftest(check)
         import fleetdeploy
         fleetdeploy.selftest(check)
+        for name in ("fleetmodels", "fleetflow", "fleetland", "fleetpm"):
+            __import__(name).selftest(check)
+        hook = os.path.join(HERE, "..", "..", "..", "..", "hooks", "pm-recompact.py")
+        if os.path.exists(hook):    # a linked install has no hooks folder
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("pm_recompact", hook)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            mod.selftest(check)
         import fleetlint
         fleetlint.selftest(check)
         # 4.0 one spawn gate for the hook and every lane (ATK-67)
@@ -1619,6 +1647,9 @@ def selftest():
         if os.path.exists(guard):
             g = subprocess.run([sys.executable, guard, "--selftest"], capture_output=True, text=True)
             check("unattended guard selftest", (g.returncode, [l for l in g.stdout.splitlines() if l.startswith("FAIL")]), (0, []))
+        sweep = subprocess.run([sys.executable, os.path.join(FLEET_ROOT, "engineering", "scripts", "cache-sweep.py"), "selftest"],
+                               capture_output=True, text=True)
+        check("cache sweep selftest", (sweep.returncode, [l for l in sweep.stdout.splitlines() if l.startswith("FAIL")]), (0, []))
         w = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fleetwatch.py"), "--selftest"],
                            capture_output=True, text=True, env={**os.environ, "PLANE_FLEET_HOME": tempfile.mkdtemp()})
         check("watch: fleetwatch selftest", (w.returncode, [l for l in w.stdout.splitlines() if l.startswith("FAIL")]), (0, []))
@@ -1905,10 +1936,10 @@ def consume_allowance(project, ticket, rounds):
 def rework_refusal(st):
     t = st["ticket"]
     return (f"rework cap: {t} has {st['rounds']} failed test rounds (cap {st['cap']}, fleet.test_rounds_max). Do not start "
-            f"another rework session. Write the rework ledger entry and put the options to the owner: merge what holds and file "
-            f"the rest as a follow-up ticket (the recommended one), narrow the ticket, or one more round. Never mark one more "
-            f"round as recommended. When the owner allows one more round, record it with: "
-            f"fleet rounds allow {t} --reason \"<the owner's words>\". Off switch, on the owner's word only: "
+            f"another line fix. The PM decides now, without waiting for the owner: merge what holds and file the rest as a "
+            f"follow-up ticket, or write the states and a closed list of cases and allow one more round with: "
+            f"fleet rounds allow {t} --reason \"<the ruling>\". Open money, stock, data or access faults are never a "
+            f"follow-up. Off switch, on the owner's word only: "
             f"touch {STATE_HOME}/rework-cap-off.")
 
 
@@ -1958,9 +1989,9 @@ def run_rounds(args, reg, ap):
     if args.action == "allow":
         ticket = (args.target or args.ticket or "").strip().upper()
         if not TICKET_RE.fullmatch(ticket):
-            ap.error("rounds allow needs a ticket id: fleet rounds allow <TICKET> --reason \"<the owner's words>\"")
+            ap.error("rounds allow needs a ticket id: fleet rounds allow <TICKET> --reason \"<the ruling>\"")
         if not (args.reason or "").strip():
-            ap.error("rounds allow needs --reason: the owner's words, as said")
+            ap.error("rounds allow needs --reason: the PM's ruling, or the owner's words")
         path = state_file("rounds-allow", project)
         rows = read_jsonl(path)
         n = failed_rounds(load_rows(reg), ticket, project)
@@ -1987,7 +2018,7 @@ def run_rounds(args, reg, ap):
         return 0
     for s in states:
         at = s["cap"] > 0 and s["rounds"] >= s["cap"]
-        more = "one more round allowed" if s["allowed"] else "AT CAP: one more round needs the owner (`fleet rounds allow`)"
+        more = "one more round allowed" if s["allowed"] else "AT CAP: one more round needs a PM ruling (`fleet rounds allow`)"
         print(f"{s['ticket']}: {s['rounds']} failed test round{'s' if s['rounds'] != 1 else ''}, cap "
               f"{s['cap'] if s['cap'] > 0 else 'off'} · {more}" + (f" · {s['unused']} unused allowance" if at and s["unused"] else ""))
     return 0
@@ -2333,7 +2364,7 @@ def main(argv=None, quiet=False):
     lg.add_argument("--override", help="one line: why the PM did not take the pick's default")
     rd = sub.add_parser("rounds", description="Failed test rounds per ticket against fleet.test_rounds_max; `allow` records the owner's go-ahead for one more.")
     rd.add_argument("action", nargs="?", help="allow, or a ticket id"); rd.add_argument("target", nargs="?", help="allow: the ticket")
-    rd.add_argument("--ticket"); rd.add_argument("--reason", help="allow: the owner's words"); rd.add_argument("--cwd")
+    rd.add_argument("--ticket"); rd.add_argument("--reason", help="allow: the ruling"); rd.add_argument("--cwd")
     rd.add_argument("--project"); rd.add_argument("--json", action="store_true")
     qu = sub.add_parser("queue", description="Spawns the machine gate refused, parked until it admits a heavy session.")
     qu.add_argument("action", choices=["add", "list", "next", "drop", "front"]); qu.add_argument("target", nargs="?", help="drop, front: the item id (s123)")
@@ -2393,6 +2424,10 @@ def main(argv=None, quiet=False):
     if args.cmd == "selftest":
         return selftest()
     reg = load_registry(getattr(args, "cwd", None) or os.getcwd(), getattr(args, "project", None))
+    if args.cmd in ("pick", "cost", "report", "review", "status"):
+        import fleetmodels
+        if fleetmodels.ensure(reg, STATE_HOME):
+            reg = load_registry(getattr(args, "cwd", None) or os.getcwd(), getattr(args, "project", None))
 
     if args.cmd == "pick":
         rng = random.Random(args.seed) if args.seed is not None else random
@@ -2409,8 +2444,8 @@ def main(argv=None, quiet=False):
             print(json.dumps(c) if args.json else f"{c['executor']}: {c['state']}" + (f" until {hhmm(c['resume_at'])}" if c["resume_at"] and c["state"] != "ok" else "") + (f" ({c['note']})" if c["note"] else ""))
             return 0 if c["state"] == "ok" else 3
         elif args.action == "backoff":
-            until = budget_backoff(reg, args.executor, args.minutes, args.reason)
-            print(f"{args.executor}: backoff until {hhmm(until)}")
+            until = budget_backoff(reg, args.executor, args.minutes, args.reason, model=args.model)
+            print(f"{args.executor}: " + ("backoff lifted" if args.minutes == 0 else f"backoff until {hhmm(until)}"))
         elif args.action == "lane-start":
             budget_record_lane_start(reg, args.executor)
         else:

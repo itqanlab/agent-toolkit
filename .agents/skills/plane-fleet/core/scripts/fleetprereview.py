@@ -38,12 +38,10 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 DEFAULT_EXECUTORS = [
-    {"exe": "antigravity", "model": "gemini-4-neon", "effort": "high"},
-    # Ollama before Codex: a prereview is read-only, Codex is the scarce engineer budget, and most
-    # engineers run on Codex, so another family reads their code (2026-12-05, Codex at 16% weekly).
-    {"exe": "claude-ollama", "model": "deepseek-v4-pro:0813"},
-    {"exe": "claude-ollama", "model": "mistral-large-4"},
-    {"exe": "codex", "model": "gpt-6.1-sol", "effort": "high"},
+    # A level, never a model version: fleetmodels.py turns it into what the CLI offers now.
+    {"exe": "antigravity", "level": "strong", "effort": "high"},
+    {"exe": "codex", "level": "strong", "effort": "high"},
+    {"exe": "claude", "level": "strong"},
 ]
 FINDING_LINE = re.compile(r'^\s*(?:[-*]\s*)?(?:FINDING:?\s*)?(P[0-3]\s+(?:diff|case:\s*\S+|ticket:\s*".+?"|path:\s*\d+|newpath|demo|other)\s*:\s*.+)$', re.I)
 CLEAN_RE = re.compile(r"^\s*(?:[-*]\s*)?CLEAN\b", re.M)
@@ -229,6 +227,18 @@ def live_chain(fc, cwd, chain, check=None):
         reg = fc.load_registry(cwd)
     except Exception:
         return chain, []
+    import fleetmodels
+    if fleetmodels.ensure(reg, fc.STATE_HOME):
+        reg = fc.load_registry(cwd)
+    notes, st, named = [], fleetmodels.load(fc.STATE_HOME), []
+    for ex in chain:
+        off = fc.disabled(reg, ex["exe"])
+        got = ex if off else fleetmodels.settle(reg, st, {**ex, "executor": ex["exe"]}, notes)
+        if got:
+            named.append({k: v for k, v in got.items() if k in ("exe", "model", "effort")} | ({"model": ex.get("model") or ex.get("level")} if off else {}))
+    chain = named
+    # The model that built the ticket reads its own code last (FLEET_OWNER_MODEL is set by `fleet flow`).
+    chain.sort(key=lambda ex: f"{ex['exe']}:{ex['model']}" == os.environ.get("FLEET_OWNER_MODEL"))
     check = check or (lambda e: fc.budget_check(reg, e))
     live, skipped = [], []
     for ex in chain:
@@ -506,12 +516,18 @@ def selftest():
     import fleetgates
     check("brief header carries its mode", fleetgates.mode_of(PRE_HEADER.format(ticket="T-1", branch="b", head="h", base="o")), "prereview")
     fc = fleetctl()
-    st = {"antigravity": "hold", "claude-ollama": "hold", "codex": "ok"}
-    live, skipped = live_chain(fc, os.getcwd(), DEFAULT_EXECUTORS, check=lambda e: {"state": st[e]})
-    check("chain: a held executor is skipped, not tried", ([e["exe"] for e in live], len(skipped)), (["codex"], 3))
-    st["claude-ollama"] = "ok"
-    live, _ = live_chain(fc, os.getcwd(), DEFAULT_EXECUTORS, check=lambda e: {"state": st[e]})
-    check("chain: Ollama comes before Codex", live[0]["exe"], "claude-ollama")
+    st = {"x1": "hold", "x2": "ok", "x3": "ok"}
+    three = [{"exe": e, "model": "m"} for e in st]
+    old_load, fc.load_registry = fc.load_registry, lambda *a, **k: {"executors": {}}
+    try:
+        live, skipped = live_chain(fc, os.getcwd(), three, check=lambda e: {"state": st[e]})
+        check("chain: a held executor is skipped, not tried", ([e["exe"] for e in live], len(skipped)), (["x2", "x3"], 1))
+        os.environ["FLEET_OWNER_MODEL"] = "x2:m"
+        live, _ = live_chain(fc, os.getcwd(), three, check=lambda e: {"state": st[e]})
+        check("chain: the model that built it reads it last", [e["exe"] for e in live], ["x3", "x2"])
+    finally:
+        os.environ.pop("FLEET_OWNER_MODEL", None)
+        fc.load_registry = old_load
     two = [{"kind": "run", "finished": True, "blocking": 1, "head": "aaa1111"},
            {"kind": "run", "finished": True, "blocking": 2, "head": "bbb2222"}]
     check("head ok: a class round after CLASS passes", head_ok(two, "ccc3333")[0], True)

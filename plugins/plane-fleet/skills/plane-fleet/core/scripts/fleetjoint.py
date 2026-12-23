@@ -472,6 +472,30 @@ def light_reviewer(fc, cfg, project, ticket, head, cwd, paths_of=diff_paths):
             "executor": runs[-1].get("executor"), "model": runs[-1].get("model")}
 
 
+def demo_gate(fc, cfg, project, ticket):
+    """5.0: a ticket that names an approved demo cannot pass without demo/built picture pairs. The rule was
+    text since 4.7.0: on one project, 18 tickets named a demo in five days and not one had a pair.
+    fleet.joint_check.demo_pairs false turns it off."""
+    if jcfg(cfg).get("demo_pairs") is False:
+        return []
+    import fleetflow
+    d = __import__("fleetpack").pack_dir(fc, project, ticket)
+    named = None
+    for n in ("ticket.md", "work-pack.md"):
+        try:
+            named = named or fleetflow.demo_of(open(os.path.join(d, n)).read())
+        except OSError:
+            continue
+    if not named:
+        return []
+    pairs, half = fleetflow.demo_pairs(d)
+    if pairs and not half:
+        return []
+    why = f"one side missing for {', '.join(half)}" if half else "there are none"
+    return [{"sev": "P2", "tag": "demo", "ref": "demo", "blocking": True, "found_by": ["gate"], "class": TAG_CLASS["demo"], "loc": None, "key": "demo pairs",
+             "text": f"the ticket names an approved demo ({named[:80]}) and needs <case>-demo.png and <case>-built.png pairs in {d}/demo-compare: {why}"}]
+
+
 def run_merge(fc, cfg, project, ticket, head, as_json, quiet=False, cwd=None, changed=tests_only_since):
     rows = [r for r in fc.read_jsonl(fc.state_file("verdict", project)) if r.get("ticket") == ticket]
     by_role = {}
@@ -493,7 +517,7 @@ def run_merge(fc, cfg, project, ticket, head, as_json, quiet=False, cwd=None, ch
         if not quiet:
             print(json.dumps({"ticket": ticket, "head": head, "result": None, "missing": missing}) if as_json else msg)
         return 4
-    findings = merge_findings(by_role)
+    findings = merge_findings(by_role) + demo_gate(fc, cfg, project, ticket)
     blocking = [f for f in findings if f["blocking"]]
     result = "REWORK" if blocking else "PASS"
     all_prior = joint_rows(fc, project, ticket)
@@ -640,6 +664,18 @@ def selftest(check):
             "ticket": t, "project": P, "role": role, "head": head, "blocking": list(blocking), "followups": list(follow)})
         cfg = {"fleet": {"joint_check": {"gates": True}}}
         check("joint: no verdicts yet is incomplete", run_merge(fc, cfg, P, T, "aaa1111", True, quiet=True), 4)
+        pd = __import__("fleetpack").pack_dir(fc, "st-demo", "JC-D")
+        os.makedirs(os.path.join(pd, "demo-compare"))
+        with open(os.path.join(pd, "ticket.md"), "w") as fh:
+            fh.write("Demo: docs/x-demo.html, case A2\n")
+        for role in ("tester", "reviewer"):
+            fc.add_jsonl(fc.state_file("verdict", "st-demo"), {"ticket": "JC-D", "role": role, "head": "ddd4444", "blocking": [], "followups": []})
+        go = lambda: run_merge(fc, cfg, "st-demo", "JC-D", "ddd4444", True, quiet=True)
+        first = go()
+        for side in ("demo", "built"):
+            open(os.path.join(pd, "demo-compare", f"A2-375-{side}.png"), "w").close()
+        check("joint: two passes do not pass a demo ticket without its pictures", (first, go()), (3, 0))
+        check("joint: no demo named, no demo gate", demo_gate(fc, cfg, P, T), [])
         ui = ["libs/client/shell/a.component.scss", "apps/client/src/app/shell/b.component.ts",
               "apps/client-e2e/src/shell/b.spec.ts", "apps/client/src/assets/i18n/ar/common.json"]
         check("light: client-only paths pass", light_ui(ui)[0], True)

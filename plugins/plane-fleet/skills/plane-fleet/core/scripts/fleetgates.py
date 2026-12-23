@@ -135,6 +135,10 @@ def check_spawn(role, ticket, cwd=None, via="cli", log=True, text=None):
     res = {"ok": True, "role": plain, "ticket": ticket, "gate": None, "message": None, "cap": None, "via": via}
     if not ticket or plain not in GATED + ("reviewer",):  # the reviewer: the prereview gate only
         return res
+    # 5.0: a one-owner ticket has no work pack, spec or prereview record, and `fleet flow` itself decides
+    # when each step may run. It names the ticket in FLEET_FLOW for its own lanes only.
+    if os.environ.get("FLEET_FLOW") == ticket:
+        return res
     # A group fix works on the group branch (a merge, a conflict, a migration order, a spec that
     # breaks only in the merge), not on one ticket's code. The ticket gates (rework rounds, spec
     # first, size) judge one ticket's branch, so they don't apply; the machine gate still does.
@@ -235,6 +239,12 @@ def selftest(check):
     check("gates: mode from a Mode line", mode_of("x\n- Mode: spec\ny"), "spec")
     check("gates: a group-fix engineer passes the ticket gates",
           check_spawn("engineer", "ZZ-1", text="- Mode: group\n", log=False)["ok"], True)
+    was = os.environ.get("FLEET_FLOW")
+    os.environ["FLEET_FLOW"] = "ZZ-1"
+    check("gates: a one-owner ticket is gated by its flow, not by the role chain", check_spawn("engineer", "ZZ-1", text="x", log=False)["ok"], True)
+    os.environ.pop("FLEET_FLOW")
+    if was:
+        os.environ["FLEET_FLOW"] = was
     check("gates: mode from --mode", mode_of("fleet start T --role tester --mode verify"), "verify")
     check("gates: card text is not a mode", mode_of("in spec mode, write failing tests"), None)
     import contextlib

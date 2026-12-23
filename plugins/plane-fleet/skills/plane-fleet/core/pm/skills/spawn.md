@@ -133,9 +133,9 @@ happens, record `"context_pressure": true` on its row and escalate that role.
 ### Executors — Claude, Codex, opencode or Antigravity, picked per spawn
 
 The table above is the **Claude** model choice. Who runs a role comes from the registry: `core/references/executors.md` (read it once per run) and
-`executors.json`. Owner defaults (2026-10-09): engineer → **codex `gpt-5.6-sol`**; an
+`executors.json`. Owner defaults (2026-10-09): engineer → **codex, level `strong`**; an
 escalation trigger above → claude `opus`; tester → claude `opus` (copy/i18n-only → `sonnet`); read-only
-scan → **opencode `kimi-k2.7-code`** (fallback claude `haiku`); ticket writer → claude `sonnet`.
+scan → **opencode, level `cheap`** (fallback claude `haiku`); ticket writer → claude `sonnet`.
 
 `L=core/scripts/fleet`. Details live in executors.md; the loop is:
 
@@ -159,13 +159,13 @@ scan → **opencode `kimi-k2.7-code`** (fallback claude `haiku`); ticket writer 
    until `resume_at`, then pick again. No registry, or the executor's binary is missing → Claude, as above.
    The owner pins a role with `pins.<role>.<kind>` in the user override or `.plane/config.json`
    `fleet.executors.pins` (`core/references/executors.md`).
-3. **Announce** its `pick_line`: `PROJ-134 → engineer/api · codex:gpt-5.6-sol · EXPERIMENT ·
+3. **Announce** its `pick_line`: `PROJ-134 → engineer/api · codex:<model> · EXPERIMENT ·
    … · slot A` (and the trigger, if one fired).
    **Spawn:** Claude via `Agent` as above. A lane executor (codex, opencode, claude-ollama, antigravity): the start
    file is the brief, the same file a Claude agent reads. **Bash `run_in_background: true`**:
    ```
    $L start PROJ-134 --role engineer --cwd <repo-root> --slot A --extra /tmp/PROJ-134-engineer/pm.md
-   $L codex --model gpt-5.6-sol --role engineer --ticket PROJ-134 --cwd <repo-root> \
+   $L codex --model strong --role engineer --ticket PROJ-134 --cwd <repo-root> \
      --brief <the start file path it printed> --out /tmp/PROJ-134-engineer/lane
    ```
    `run-lane` sees the start file and leaves out the "read the whole role file" lines; an
@@ -225,8 +225,8 @@ The old per-project file (`legacy_glob` in the executors registry) is still read
  "outcome":"pr_opened","verify_first_pass":null,"rework_count":0}
 ```
 
-`executor` is `claude` / `codex` / `opencode` / `claude-ollama` / `antigravity`; `model` is the exact id (`gpt-5.6-sol`,
-`kimi-k2.7-code`). For a Claude spawn pass `duration_ms` with `--set` (not `tokens`: it is the last call's size, and `$L cost --backfill` writes the real usage), and `--effort <level>` when the `Agent` call set one; a spawn logged
+`executor` is `claude` / `codex` / `opencode` / `claude-ollama` / `antigravity`; `model` is the exact id that ran
+(`fleet pick` prints it). For a Claude spawn pass `duration_ms` with `--set` (not `tokens`: it is the last call's size, and `$L cost --backfill` writes the real usage), and `--effort <level>` when the `Agent` call set one; a spawn logged
 without it is scored as the default effort. For a lane pass `--from-result <out>/result.json`.
 Rows written before 2026-10-09 have no `executor`: read them as `claude`. Compute the pass
 rates below per **(role, executor, model)**, and change an executor default only on the same

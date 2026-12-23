@@ -4,6 +4,41 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [5.0.0] - 2026-12-23
+
+### Breaking
+- The default way to work a ticket is one owner from start to finish, not the chain of planner, spec tester, engineer, pre-review, tester and reviewer. `core/pm/role.md` is new and short. Tickets already in the chain finish with `core/pm/chain.md` (the old role file), or move over with `fleet flow start <T> --branch <branch> --from check`.
+- `fleet pm` starts a small session of its own: only the PM's role, a short tool list and the Plane server. A PM that needs another MCP server or a skill gets it through `fleet.pm.args`.
+- `fleet.pm.autocompact` defaults to 200k (was 150k). Remove a 150k you set by hand.
+- No config, brief or doc names a model version. A candidate is an executor and a level (`{"executor": "codex", "level": "strong"}`), and the registry's `models`, `default_model` and price lists are gone. An entry that names a model still works while the CLI offers it; move it to a level.
+
+### Added
+- `fleet models`: asks each CLI what it offers this account now, reads public list prices and release dates (models.dev), and turns a level (`top`, `strong`, `light`, `cheap`) into a model when it is needed. A retired model is never picked; one whose lane failed because the model is not there is left out for a day; the list is asked again every 6 hours. `--model strong` works on a lane. Why: hand-written lists started pipelines on models that did not exist, more than once.
+- `fleet flow start|wait|show|decide|accept|stop|stats`: a script carries each ticket through attack, build, check, fix and passed. It picks the model per step, moves to the next one on a budget stop, a rate limit or a crash, waits when the machine or the slots are full, and survives a restart. Nobody checks work of their own model. It wakes the PM only for a real question, a second failed check, or three failed tries. Faults of other tickets that an owner or a checker sees never stop the ticket: the PM gets them as a list to file when it passes. A branch that an earlier worktree still holds is worked there, with whatever was not committed. An Antigravity session that hits its quota ends within a minute, and only that quota pool waits, for as long as the provider says. `fleet flow wait` reports a session that has sent nothing for 25 minutes. A lane script that crashes takes its agent down with it, and a crash is never reported as a budget wait. A start that the machine gate refuses is no longer logged as a running session (47 of them had shut the gate on an idle machine), and `fleet flow wait` reports a ticket that could not start for 10 minutes, for the machine or for budget, also when it is one half of a check that waits. A session that runs out of time with work done goes on once with the same model. The answer to a builder's question goes back to the builder, `fleet flow decide` also works on a queued ticket, and a restarted ticket keeps its earlier sessions and time. `fleet flow stop` takes several tickets, `fleet flow start <T> --first` goes ahead of the queue, and `fleet budget backoff EXE --minutes 0` lifts a hold. Why: on one project 36 tickets built by one owner took a median of 5 sessions and 2.5 h over 1,000 lines, 32 in the chain 11 sessions and 11.8 h. The tickets were not matched, so `fleet flow stats` keeps measuring.
+- The owner's list: a file with one ticket id per line. The dispatcher starts tickets in that order, after what blocks the others and work already begun. `fleet flow show` says how much of it has landed.
+- Faults that lanes find on the way are tagged `[now]` or `[later]`. Only `[now]` becomes a ticket. The rest is kept and shown by `fleet flow found`. The same line named by the builder and both checkers counts once. Why: 12 tickets handed over 54 such lines in one night, and each was to be filed.
+- `fleet flow stats` counts landed tickets per day.
+- `fleet flow accept`: small open findings become follow-ups and the ticket passes. Refused for a P1, a demo difference, and money, stock, data or access.
+- `fleet land <T>`: merges one passed ticket at exactly the checked commit, after merging the trunk in and running the gate. A conflict or a red gate goes back to the owner. When the trunk's full test run is red nothing lands but its repair. With `fleet.flow.land_on_known_red`, which only the owner switches on, a red run whose failures all have tickets (`fleet land known-red <RUN> --tickets ...`) does not hold the others; a newer red run does. Never into a production branch. On the same project 56% of a ticket's hours were spent waiting for a group merge.
+- `fleet pm serve`: with nobody there, a script waits and each event gets a fresh PM that answers and ends.
+- Claude runs as a lane like the other CLIs (`fleet claude --model ...`), on the user's own login. A lane starts at about 19k tokens instead of 63k.
+- Prices are read live, so a new model is priced the day it ships. Before this more than half of the spend was reported as zero.
+- Config: `fleet.flow`, `fleet.pm.model|args|serve_hours`, `fleet.joint_check.demo_pairs`.
+
+### Changed
+- A ticket that names an approved demo cannot pass a joint check without demo and built picture pairs. The rule was text since 4.7.0: 18 tickets named a demo in five days and none had a pair.
+- A check goes to another vendor than the builder when one has budget. When every configured checker is out, the strongest other model with budget takes it (`top` of the builder's own vendor, if that is all there is). The builder's own model still never checks its work. Why: three built tickets stood for two hours because the only vendor with budget had built them.
+- One more round after the cap is the PM's ruling, not a question to the owner. The fleet does not stop for it.
+
+### Fixed
+- `fleet land` runs a red gate or a refused push once more before it sends the ticket back, and `--again` lands a ticket whose send-back was not about its code. Why: a push hook ran out of time at load 36, four minutes after the same gate had passed, and a finished ticket went back to a model.
+- `fleet land` stops when the worktree holds commits that were never pushed and checked.
+- Builders push once and let the repo's hook run its checks, and nobody runs a whole test suite inside a session. Why: sessions ran the same gate twice per push, and 20 to 45 minutes of suite per ticket. The trunk's own run covers the rest. Leave `fleet.flow.gate_cmd` out when the push hook runs the same command.
+- The compaction hook told any session that mentioned the PM's files that it was the PM. It now acts only in a session started by `fleet pm`, or one that did a PM's work.
+- An Antigravity lane started from a second checkout of the toolkit was refused because its guard was linked to the first. The guard's content is compared now, not its path.
+- A lane's budget check reads the pool of the model it will run on, not the executor's first pool.
+- `fleet-sweep.sh --caches` left the Jest cache alone for as long as a hung Jest process existed. One that lost its parent and sat idle for six hours no longer counts as running. Two of them had kept a cache growing to 43 GB.
+
 ## [4.7.3] - 2026-12-23
 
 ### Fixed

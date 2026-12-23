@@ -7,6 +7,10 @@ moment a PR opens, a tester checks it blind in the browser against the ticket, t
 code and adds tests. The PM merges approved PRs in groups, confirms CI and the deploy, moves
 tickets to Done and tells the client. Nobody waits for anybody.
 
+Since 5.0 the default is **one owner per ticket**: one agent plans, builds, tests and reviews a ticket, two
+others check it on other models, and a script carries it between the steps (`fleet flow`, `fleet land`). The
+separate engineer and tester roles below stay for work started by hand and for tickets from 4.x.
+
 ## Sections and roles
 
 | Section | Role | File | Ends at |

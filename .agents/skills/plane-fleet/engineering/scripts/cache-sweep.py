@@ -68,13 +68,60 @@ def du_bytes(path):
         return 0
 
 
+def hung(pid, ps):
+    """A Jest whose parent is gone and that has used almost no processor for hours. It never ends by itself, and
+    counting it as running kept every sweep away from the cache (two such processes, 45 hours, 43 GB)."""
+    ppid, etime, cpu = ps.get(pid, ("0", "0:00", "9:00"))
+    seen = {pid}
+    while ppid in ps and ppid not in ("0", "1") and ppid not in seen and "jest" in ps_cmd.get(ppid, ""):
+        seen.add(ppid)
+        ppid = ps[ppid][0]
+    return ppid == "1" and seconds(etime) > 6 * 3600 and seconds(cpu) < seconds(etime) / 100
+
+
+ps_cmd = {}
+
+
+def seconds(t):
+    """ps time ([[dd-]hh:]mm:ss[.cc]) in seconds."""
+    days, _, rest = t.rpartition("-")
+    n = 0.0
+    for part in rest.split(":"):
+        n = n * 60 + float(part)
+    return n + int(days or 0) * 86400
+
+
 def jest_running():
     r = subprocess.run(["pgrep", "-f", r"node.*[/ ]jest( |$)|jest-worker|jest/bin/jest"], capture_output=True, text=True)
     me = str(os.getpid())
-    return [p for p in r.stdout.split() if p != me]
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,etime=,time=,command="], capture_output=True, text=True).stdout
+    ps = {}
+    for line in out.splitlines():
+        f = line.split(None, 4)
+        if len(f) == 5:
+            ps[f[0]], ps_cmd[f[0]] = (f[1], f[2], f[3]), f[4]
+    return [p for p in r.stdout.split() if p != me and not hung(p, ps)]
+
+
+def selftest():
+    bad = []
+    def check(name, got, want):
+        print(("ok   " if got == want else "FAIL ") + name + ("" if got == want else f": {got!r}"))
+        if got != want:
+            bad.append(name)
+    check("sweep: ps times are read", [seconds(t) for t in ("01-21:47:16", "03:05", "0:03.81")], [164836.0, 185.0, 3.81])
+    ps_cmd.update({"5": "node jest", "6": "node jest", "7": "zsh"})
+    check("sweep: an orphan Jest idle for hours does not hold the cache", hung("5", {"5": ("1", "07:00:00", "0:01.00")}), True)
+    check("sweep: nor does its child", hung("6", {"5": ("1", "07:00:00", "0:01.00"), "6": ("5", "07:00:00", "0:01.00")}), True)
+    check("sweep: a long run that works does", hung("5", {"5": ("1", "07:00:00", "30:00.00")}), False)
+    check("sweep: so does a new one", hung("5", {"5": ("1", "05:00", "0:01.00")}), False)
+    check("sweep: and one that a live shell started", hung("5", {"5": ("7", "07:00:00", "0:01.00"), "7": ("9", "08:00:00", "0:01.00")}), False)
+    return 1 if bad else 0
 
 
 def main():
+    if sys.argv[1:] == ["selftest"]:
+        return selftest()
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", required=True)
     ap.add_argument("--apply", action="store_true", help="delete; without it this is a dry run")

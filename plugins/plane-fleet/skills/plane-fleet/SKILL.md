@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Needs git, the GitHub CLI (gh) signed in, python3 and node 18 or newer, and a Plane MCP server named plane (see README.md). Optional: other coding CLIs for non-default executors. Network access to Plane and GitHub."
 metadata:
   author: itqanlab
-  version: 4.7.3
+  version: 5.0.0
   category: devops
   short: "Run a Plane board with sections of agent roles"
   starter: "fleet run: work the board until the queue is empty"
@@ -13,11 +13,15 @@ metadata:
 
 # plane-fleet
 
-Teams of agent roles that work a Plane board the way small teams do, one section per kind of
-work. Nobody waits for anybody: an engineer opens a PR and moves on, a tester picks up any open
-PR at once, the PM lands what is approved and green.
+Teams of agent roles that work a Plane board, one section per kind of work.
 
-With the 4.0 gates on (`fleet.plan_first.gates`, `fleet.joint_check.gates`), one ticket runs:
+**One owner per ticket (5.0, the default).** `fleet flow start <T>` gives a ticket to one agent that
+plans, builds, tests and reviews it. A second model attacks a risky plan first. A tester and a
+reviewer on other models check the pushed commit. A script carries the ticket between the steps and
+moves to another model when one is out of budget. The PM orders the queue, rules on questions, and
+merges each passed ticket with `fleet land <T>`.
+
+**The role chain (4.x)** stays for tickets that started in it (`core/pm/chain.md`). With the 4.0 gates on (`fleet.plan_first.gates`, `fleet.joint_check.gates`), one ticket runs:
 planner work pack → spec tester → engineer (pushes a branch, no PR) → joint check (tester and
 reviewer separately, one merged report) → draft PR → group. Two failed joint checks send the
 ticket to Reread: the planner rereads the area as a class, then one round against the full list.
@@ -92,7 +96,14 @@ The work pack template is `core/planner/work-pack.md`; `fleet pack init <TICKET>
 ```bash
 scripts/fleet config --cwd <repo>          # the project config, merged
 scripts/fleet status                       # machine gate, budget, slots, lanes, held work, open PRs, trunk CI
-scripts/fleet pm                           # start the PM with the auto-compact limit set (--resume <id> to continue one)
+scripts/fleet flow start PROJ-12 PROJ-14    # one owner per ticket: queue them, the script carries each to passed
+scripts/fleet flow wait                    # block until a ticket needs the PM or has passed; costs nothing meanwhile
+scripts/fleet flow decide PROJ-12 --text "..."   # the PM's ruling; the ticket goes on
+scripts/fleet flow stats                   # sessions, hours and rounds per landed ticket
+scripts/fleet land PROJ-12                 # merge one passed ticket into the trunk; never into production
+scripts/fleet models                       # what each CLI offers this account now, and which model each level means today
+scripts/fleet pm                           # start the PM small, with Plane only (--resume <id> to continue one)
+scripts/fleet pm serve                     # nobody there: a script waits, a fresh PM answers each event
 scripts/fleet spec check PROJ-12            # tests first: may a tester start on this ticket's build? exit 3 = no
 scripts/fleet pack lines PROJ-12            # one 'Ticket lines' row per sentence of the saved ticket.md
 scripts/fleet pack check PROJ-12            # the planner's work pack has every required section; exit 3 = no
