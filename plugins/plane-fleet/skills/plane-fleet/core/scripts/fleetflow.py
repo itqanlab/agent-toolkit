@@ -67,6 +67,7 @@ Its last words:
 
 """
 REFUSED_MIN = int(os.environ.get("FLEET_FLOW_REFUSED_MIN") or 10)     # a start refused for this long is told to the PM once
+WAITS = ("held", "refused")     # what a running step can wait for: budget, or room to start
 HELD_MAX = 2 * 3600     # seconds with no model to run on before the PM hears of it
 
 
@@ -468,6 +469,20 @@ class Run:
             keep = head + sorted(keep[len(head):], key=lambda x: self.family(x["executor"], x["model"]) == unlike)
         return keep
 
+    def spare(self, role, avoid, known):
+        """The strongest model of each executor the role may use, for when no configured one has budget.
+        Never one in `avoid`: a check stays with a model that did not build the ticket."""
+        import fleetmodels
+        fl, out = self.fl, []
+        allowed = ((fl.reg.get("roles") or {}).get(role) or {}).get("executors")
+        for exe, e in (fl.reg.get("executors") or {}).items():
+            if e.get("disabled") or (allowed and exe not in allowed):
+                continue
+            for m in fleetmodels.ranked(fl.reg, fleetmodels.load(fl.fc.STATE_HOME), exe, "top")[:1]:
+                if f"{exe}:{m}" not in avoid and f"{exe}:{m}" not in known:
+                    out.append({"executor": exe, "model": m, "effort": None})
+        return out
+
     def can_run(self, left, unlike=None, rather_not=()):
         """(models with budget now, best first; every model's state). "pace" is the pacer asking to slow down: such a
         model is a later choice, not a reason to stand still. For a second opinion another vendor slowed down still
@@ -478,9 +493,10 @@ class Run:
         return sorted(can, key=lambda x: (key(x) in rather_not, unlike is not None and self.family(x["executor"], x["model"]) == unlike,
                                           states[key(x)] == "pace")), states
 
-    def lane(self, step, role, brief, cwd, avoid=(), sandbox=None, accept=None, unlike=None, rather_not=()):
+    def lane(self, step, role, brief, cwd, avoid=(), sandbox=None, accept=None, unlike=None, rather_not=(), or_top=False):
         """Run one lane to a usable answer. A held budget, a rate limit or a crash moves to the next model;
-        a full machine waits. `accept(message)` says what is wrong with an answer, or None."""
+        a full machine waits. `accept(message)` says what is wrong with an answer, or None. `or_top`: with every
+        configured model out of budget, the strongest other one takes it."""
         n = len([x for x in os.listdir(os.path.join(self.pack, "flow")) if x.startswith(step)]) if os.path.isdir(os.path.join(self.pack, "flow")) else 0
         avoid, tried, broke, held_since, went_on = set(avoid), [], [], None, False
         while True:
@@ -488,6 +504,9 @@ class Run:
             if not left or len(tried) >= TRIES:
                 raise NeedsPM("lane", f"no model finished the {step} step. Tried: {'; '.join(tried) or 'none is enabled for ' + role}", self.st["step"])
             can, states = self.can_run(left, unlike, rather_not)
+            if not can and or_top:
+                can, more = self.can_run(self.spare(role, avoid, states), unlike)
+                states.update(more)
             if not can:
                 if broke:       # waiting cannot repair a crash, and calling it a budget problem hides it
                     raise NeedsPM("crash", f"the {step} step failed, not for quota, and every other model is out of budget. Tried: {'; '.join(tried)}",
@@ -736,12 +755,23 @@ class Run:
                 v, found, _ = parse_check(m)
                 return "no VERDICT line in the answer" if not v else "REWORK without a finding" if v == "REWORK" and not found else None
             c, msg, out = self.lane(f"check-{role}", role, fill("check.md", **args), wt, avoid=avoid, accept=ok, unlike=self.family(*owner.split(":", 1)),
-                                    rather_not={other} if other else ())
+                                    rather_not={other} if other else (), or_top=True)
             result.update(model=name_of(c), executor=c["executor"], model_id=c["model"], msg=msg, out=out)
         except NeedsPM as e:
             result.update(error=e.text, reason=e.reason)
         finally:
             self.fl.drop_slot(slot)
+
+    def waits_of(self, reports):
+        """Copy what the running halves wait for into the ticket's state, when it changed."""
+        seen = [self.fl.fc.read_json(rp + ".wait", {}) or {} for rp in reports]
+        new = {k: next((x[k] for x in seen if x.get(k)), None) for k in WAITS}
+        if any(self.st.get(k) != new[k] for k in WAITS):
+            for k in WAITS:
+                self.st.pop(k, None)
+                if new[k]:
+                    self.st[k] = new[k]
+            self.fl.save(self.st)
 
     def check(self):
         self.fetch()
@@ -759,16 +789,23 @@ class Run:
         kids = {}
         for role in ("reviewer", "tester"):
             rp = os.path.join(self.pack, f".half-{role}.json")
-            if os.path.exists(rp):
-                os.remove(rp)
+            for old in (rp, rp + ".wait"):
+                if os.path.exists(old):
+                    os.remove(old)
             pid = os.fork()
             if pid == 0:
                 res, code = {}, 1
                 try:
                     self.st["lanes"] = []
-                    # a half never writes the ticket's own state: two would overwrite each other
-                    self.fl.save = lambda st, event=None, **d: event and self.fl.fc.add_jsonl(
-                        self.fl.log_path, {"ts": now(), "project": self.fl.project, "ticket": self.t, "event": event, **d})
+                    # a half never writes the ticket's own state: two would overwrite each other. It leaves what it waits for
+                    # in a file, and the parent puts that in the state, where `flow show` and `flow wait` look.
+                    def half_save(st, event=None, **d):
+                        with open(f"{rp}.wait.new", "w") as f:
+                            json.dump({k: st[k] for k in WAITS if st.get(k)}, f)
+                        os.replace(f"{rp}.wait.new", f"{rp}.wait")
+                        if event:
+                            self.fl.fc.add_jsonl(self.fl.log_path, {"ts": now(), "project": self.fl.project, "ticket": self.t, "event": event, **d})
+                    self.fl.save = half_save
                     self.half(role, head, owner, reviewer if role == "tester" else None, res)
                     res["lanes"] = self.st["lanes"]
                     code = 0
@@ -779,10 +816,16 @@ class Run:
                         json.dump(res, f)
                     os._exit(code)
             kids[role] = (pid, rp)
-        halves = {}
-        for role, (pid, rp) in kids.items():
-            os.waitpid(pid, 0)
-            halves[role] = self.fl.fc.read_json(rp, {"error": "the check process died"})
+        halves, nap = {}, 0.05
+        while len(halves) < len(kids):
+            for role, (pid, rp) in kids.items():
+                if role not in halves and os.waitpid(pid, os.WNOHANG)[0]:
+                    halves[role] = self.fl.fc.read_json(rp, {"error": "the check process died"})
+            self.waits_of([rp for role, (_, rp) in kids.items() if role not in halves])
+            if len(halves) < len(kids):
+                pause(nap)
+                nap = min(nap * 1.5, 5)
+        for role in kids:
             self.st.setdefault("lanes", []).extend(halves[role].get("lanes") or [])
         for role, r in halves.items():
             if r.get("error"):
@@ -1316,7 +1359,7 @@ def selftest(check):
         g("push", "-q", "origin", "HEAD:main", cwd=repo)
         c = lambda e, m: {"executor": e, "model": m}
         fc.load_registry = lambda cwd=None, project=None: {
-            "_project": "app", "log": {"path": os.path.join(home, "log.jsonl")}, "executors": {"x": {}, "y": {}, "z": {}, "off": {"disabled": True}}, "roles": {},
+            "_project": "app", "log": {"path": os.path.join(home, "log.jsonl")}, "executors": {"x": {"level_aliases": {"top": "big"}}, "y": {}, "z": {}, "off": {"disabled": True}}, "roles": {},
             "candidates": {"engineer": {"*": [c("off", "0"), c("x", "1"), c("y", "1")]}, "planner": {"*": [c("x", "1"), c("y", "1")]},
                            "reviewer": {"*": [c("x", "1"), c("y", "1"), c("z", "1")]}, "tester": {"*": [c("x", "1"), c("y", "1"), c("z", "1")]}}}
         good = "MUST:\n1. a.ts:1 lock it\nASK: none"
@@ -1407,13 +1450,22 @@ def selftest(check):
         fl, st = case("AB-12", {"build": [{"commit": 1}], **both}, held=["x", "y=pace", "z=hold"])
         check("flow: a pace hold is a later choice, not a stop: the builder never checks itself, and a rate limit is a stop",
               (st["step"], st["waiting"]["reason"], [l[1] for l in lanes() if l[0] == "build"]), ("needs_pm", "budget", ["y:1"]))
+        waited = [os.path.join(fl.pack("AB-12"), f".half-{x}.json") for x in ("reviewer", "tester")]
+        check("flow: each half of a check leaves what it waits for", [list(fc.read_json(p + ".wait", {})) for p in waited], [["held"], ["held"]])
         r = Run(fl, "AB-12")
+        r.waits_of(waited)
+        seen = fl.load("AB-12").get("held", {}).get("step")
+        r.waits_of([])
+        check("flow: and the ticket's state shows it while the half runs", (seen, "held" in fl.load("AB-12")), ("check-reviewer", False))
         r.budget, r.family = (lambda x: {"w": "stop", "z": "pace"}.get(x["executor"], "ok")), (lambda e, m: e)
         four = [{"executor": e, "model": "1"} for e in "wxyz"]
         order = lambda **kw: [c["executor"] for c in r.can_run(four, **kw)[0]]
         check("flow: the tester takes another model than the reviewer really got, and the same one only when nothing else runs",
               (order(unlike="x"), order(unlike="x", rather_not={"y:1"}), [c["executor"] for c in r.can_run(four[2:3], rather_not={"y:1"})[0]]),
               (["y", "z", "x"], ["z", "x", "y"], ["y"]))
+        fl, st = case("AB-20", {"build": [{"commit": 1}], **both}, held=["y", "z"])
+        check("flow: with only the builder's vendor left, its strongest other model checks, never the builder's own",
+              (st["step"], sorted({l[1] for l in lanes() if l[0].startswith("check")})), ("passed", ["x:big"]))
         fl, st = case("AB-8", {"build": [{"rc": 1, "error": "boom"}]})
         check("flow: when no model can, the PM hears why", (st["step"], st["waiting"]["reason"], "boom" in st["waiting"]["text"]), ("needs_pm", "lane", True))
 
@@ -1491,7 +1543,7 @@ def selftest(check):
         check("flow: a crash with no other model to run is not called a budget wait", (st["step"], st["waiting"]["reason"]), ("needs_pm", "crash"))
         fl, st = case("AB-11", {}, "too short")
         check("flow: a thin ticket is not built", (st["step"], st["waiting"]["reason"]), ("needs_pm", "ticket"))
-        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 19 ticket(s), 0 landed")
+        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 20 ticket(s), 0 landed")
     finally:
         fc.STATE_HOME, fc.load_registry, FLEET, old_home, time.sleep = keep
         time.time = real_time
