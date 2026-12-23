@@ -148,7 +148,7 @@ def pr_text(fl, st):
             return head.lstrip("# ").strip(), body.strip() or head.strip()
     except OSError:
         pass
-    first = open(os.path.join(pack, "ticket.md")).readline().lstrip("# ").strip()
+    first = ff.Run(fl, st["ticket"]).saved_ticket().partition("\n")[0].lstrip("# ").strip()
     name = first.split(":", 1)[1].strip() if ":" in first else first
     return f"feat: {name} ({st['ticket']})", name
 
@@ -475,6 +475,14 @@ def selftest(check):
         st["head"] = "0" * 40
         fl.save(st)
         check("land: new commits after the check do not land", (go("LD-6")[0], "Check it again" in go("LD-6")[1]), (3, True))
+        fl = ticket("LD-13", "m.txt", "m\n")
+        os.remove(os.path.join(fl.pack("LD-13"), "ticket.md"))
+        ff.FLEET = os.path.join(d, "fleet")
+        with open(ff.FLEET, "w") as f:
+            f.write("#!/bin/sh\necho '{\"name\": \"a name\", \"text\": \"\"}'\n")
+        os.chmod(ff.FLEET, 0o755)
+        check("land: the pull request is named after the ticket when its saved text is gone", pr_text(fl, fl.load("LD-13")), ("feat: a name (LD-13)", "a name"))
+        ff.FLEET = "true"
         cfg["fleet"]["flow"]["land_on_known_red"] = True
         put(".plane/config.json", json.dumps(cfg))
         ticket("LD-8", "h.txt", "h\n")

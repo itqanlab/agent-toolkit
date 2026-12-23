@@ -343,7 +343,8 @@ class Run:
         print(f"{time.strftime('%H:%M')} {self.t} {text}", flush=True)
 
     # ---- inputs
-    def ticket_text(self):
+    def saved_ticket(self):
+        """The ticket's text next to the pack. Read from Plane again when the file is gone: the PM deletes it when the ticket changed."""
         p = os.path.join(self.pack, "ticket.md")
         if not os.path.exists(p):
             code, out, err = sh([FLEET, "plane", "workitem", json.dumps({"action": "body", "workitem_identifier": self.t, "chars": 0})], timeout=90)
@@ -353,14 +354,23 @@ class Run:
                     d = json.loads(d["result"])
                 text = f"# {self.t}: {d['name']}\n\n{d.get('text') or ''}\n"
             except (ValueError, KeyError, TypeError, AttributeError):
-                raise NeedsPM("ticket", f"could not read {self.t} from Plane ({(err or out)[-200:]}). Save the ticket as {p}", "attack")
+                raise NeedsPM("ticket", f"could not read {self.t} from Plane ({(err or out)[-200:]}). Save the ticket as {p}", self.reread())
             os.makedirs(self.pack, exist_ok=True)
-            with open(p, "w") as f:
+            with open(f"{p}.{os.getpid()}", "w") as f:      # both halves of a check may get here at once
                 f.write(text)
-        text = open(p).read()
+            os.replace(f"{p}.{os.getpid()}", p)
+        with open(p) as f:
+            return f.read()
+
+    def reread(self):
+        """Where a ticket goes on once its text is there: a finished branch is not planned and built again."""
+        return self.st["step"] if self.st["step"] in ("check", "fix") else "attack"
+
+    def ticket_text(self):
+        text = self.saved_ticket()
         if len(re.sub(r"\s+", " ", text)) < 200:
             raise NeedsPM("ticket", f"the ticket is too short to build from. Write the rule, where it applies, two examples and "
-                                    f"what must not happen in {p}", "attack")
+                                    f"what must not happen in {os.path.join(self.pack, 'ticket.md')}", self.reread())
         return text
 
     def notes(self):
@@ -381,7 +391,7 @@ class Run:
         return "".join(f"\nRead `{f}` before you touch {', '.join(g)}." for f, g in by.items() if f) + ("\n" if by else "")
 
     def demo(self):
-        return demo_of(open(os.path.join(self.pack, "ticket.md")).read())
+        return demo_of(self.saved_ticket())
 
     def demo_block(self):
         d = self.demo()
@@ -802,6 +812,7 @@ class Run:
             self.fl.save(self.st)
 
     def check(self):
+        self.ticket_text()
         self.fetch()
         head = self.git("rev-parse", f"{self.fl.remote}/{self.st['branch']}")
         if not head:
@@ -1372,6 +1383,8 @@ if a[:2] == ["budget", "check"]:
     f = os.path.join(home, "held-" + a[2])
     w = (open(f).read() or "stop") if os.path.exists(f) else "ok"
     print(json.dumps({"state": "hold", "note": "ahead of pace (35% allowed now)"} if w == "pace" else {"state": w})); sys.exit(0)
+if a[:2] == ["plane", "workitem"] and json.loads(a[2])["action"] == "body" and os.path.exists(os.path.join(home, "plane-body.json")):
+    print(open(os.path.join(home, "plane-body.json")).read()); sys.exit(0)
 if a[0] in ("slot", "log", "plane", "slot-template"):
     open(os.path.join(home, "calls.txt"), "a").write(" ".join(a) + "\n"); sys.exit(0)
 out, cwd, role, brief = opt("--out"), opt("--cwd"), opt("--role"), open(opt("--brief")).read()
@@ -1634,6 +1647,19 @@ def selftest(check):
         check("flow: a crash with no other model to run is not called a budget wait", (st["step"], st["waiting"]["reason"]), ("needs_pm", "crash"))
         fl, st = case("AB-11", {}, "too short")
         check("flow: a thin ticket is not built", (st["step"], st["waiting"]["reason"]), ("needs_pm", "ticket"))
+        fl, st = case("AB-40", {"build": [{"commit": 1}], **both})
+        saved, first = os.path.join(fl.pack("AB-40"), "ticket.md"), st["step"]
+        os.remove(saved)
+        fl.save({**st, "step": "queued", "enter": "check"})
+        ran, st = len(lanes()), again(fl, "AB-40")
+        check("flow: a check without the ticket's text asks for it, and goes on as a check",
+              (first, st["step"], st["waiting"]["reason"], st["waiting"]["resume"], len(lanes()) - ran), ("passed", "needs_pm", "ticket", "check", 0))
+        with open(os.path.join(home, "plane-body.json"), "w") as f:
+            json.dump({"name": "a name", "text": "Changed after the question. " + body}, f)
+        fl.save({**st, "step": "queued", "enter": "check"})
+        st = again(fl, "AB-40")
+        check("flow: a check reads a ticket that changed in Plane again", (st["step"], "Changed after" in open(saved).read()), ("passed", True))
+        os.remove(os.path.join(home, "plane-body.json"))
         run = Run(fl, "AB-1")
         run.st["found"] = []
         run.found(section("HEAD: x\nFOUND:\n- [now] libs/a/pay.ts:40 a sale is paid twice\n- [later] libs/a/pay.ts:300 long name\n"
@@ -1657,7 +1683,7 @@ def selftest(check):
         seen = list_line(fl, [{"ticket": "AB-53", "step": "landed"}, {"ticket": "AB-51", "step": "build"}, {"ticket": "AB-50", "step": "queued"}])
         check("flow: and one line says where it stands", ("1 of 3 landed" in seen, "1 in work" in seen, "not queued: AB-99" in seen, seen.endswith("beside the list: AB-50")), (True,) * 4)
         os.remove(lp)
-        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 20 ticket(s), 0 landed")
+        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 21 ticket(s), 0 landed")
     finally:
         fc.STATE_HOME, fc.load_registry, FLEET, old_home, time.sleep = keep
         time.time = real_time

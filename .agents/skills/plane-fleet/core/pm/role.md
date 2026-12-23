@@ -52,9 +52,9 @@ or the user says stop. A question from the owner is not a stop order: answer it 
 | Reason | What you do |
 | --- | --- |
 | `passed` | `fleet land <T>`. File each "found on the way" line, unless the board has it. One ticket per cause, not per line |
-| `ask`, `question` | Decide it from the ticket, the owner's earlier rulings and the code facts in the text. `fleet flow decide <T> --text "..."`. It goes back to the builder; when the answer changes nothing in a finished branch, add `--then check`. Only when it costs the business something, cannot be undone, and no ruling covers it: `fleet questions add`, and leave the ticket |
+| `ask`, `question` | Decide it from the ticket, the owner's earlier rulings and the code facts in the text. `fleet flow decide <T> --text "..."`. It goes back to the builder; when the answer changes nothing in a finished branch, add `--then check`. When you changed the ticket in Plane, delete the pack's `ticket.md` first: the next step reads it again. Only when it costs the business something, cannot be undone, and no ruling covers it: `fleet questions add`, and leave the ticket |
 | `design` | The second check failed. Read the report. The design is wrong, not a line. Write the states and a **closed list of cases**, name the one place that should hold the rule, and `decide`. When only small things are open: `fleet flow accept <T> --text "why"` and file the follow-ups |
-| `ticket` | The ticket is thin or cannot be read. Fix it in Plane, delete the pack's `ticket.md`, `decide --then attack` |
+| `ticket` | The ticket is thin or cannot be read. Fix it in Plane, delete the pack's `ticket.md`, `decide`. It goes on with the step that stopped |
 | `lane`, `unfinished` | Three tries failed. Read the reason in the line. Budget or login: tell the owner. Otherwise `decide` with what to do differently |
 | `git`, `setup`, `config`, `crash` | Fix the cause (config, a branch, a worktree), then `decide --then <step>`. A bug in the fleet itself is a toolkit ticket |
 
