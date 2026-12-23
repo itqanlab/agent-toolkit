@@ -180,7 +180,8 @@ def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print):
     if behind != "0":
         ff.sh(["git", "merge", "-q", "--ff-only", f"{fl.remote}/{st['branch']}"], cwd=wt)
         # --no-ff: a machine whose git config says merge.ff=only would refuse the merge
-        code, out, err = ff.sh(["git", "merge", "--no-ff", "--no-edit", "-m", f"chore: merge {fl.trunk} ({t})", trunk], cwd=wt, timeout=600)
+        # Git's own wording: commit-msg checkers let a merge pass, while a made-up "chore: ..." breaks a project's rules.
+        code, out, err = ff.sh(["git", "merge", "--no-ff", "--no-edit", "-m", f"Merge {fl.trunk} into {st['branch']}", trunk], cwd=wt, timeout=600)
         if code:
             files = run.git("diff", "--name-only", "--diff-filter=U", cwd=wt) or ""
             ff.sh(["git", "merge", "--abort"], cwd=wt)
@@ -363,8 +364,14 @@ def selftest(check):
             check("land: a known red run needs the owner's switch", "accepted", "refused")
         except Stop as e:
             check("land: a known red run needs the owner's switch", "owner's choice" in str(e), True)
+        hook = os.path.join(repo, ".git", "hooks", "commit-msg")
+        os.makedirs(os.path.dirname(hook), exist_ok=True)
+        with open(hook, "w") as f:
+            f.write('#!/bin/sh\nhead -1 "$1" | grep -qE "^(Merge .+ into |[a-z]+\\([a-z]+\\): )"\n')
+        os.chmod(hook, 0o755)
         r = go("LD-2", fixes_trunk=True)
-        check("land: except what repairs it, after the trunk is merged in", r[0], 0)
+        os.remove(hook)
+        check("land: except what repairs it, after the trunk is merged in, past a strict commit-msg hook", r[0], 0)
         trunk("success")
         check("land: the next one on the same file lands", go("LD-3")[0], 0)
         code, why = go("LD-4")
