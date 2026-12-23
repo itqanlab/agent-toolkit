@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [5.0.3] - 2026-12-23
+
+### Added
+- `fleet.flow.build_cmd`: `fleet land` runs it before every merge, also when nothing had to be merged in. Name the production build that the deploy makes. Why: with CI skipped nothing built the client before the merge, one style file was 943 bytes over its limit, and the dev environment stayed on the commit before.
+- `deploy.environments[].status`: a command that `fleet deploy` asks while it waits. When the platform says the build failed, the wait ends and the reason is printed. Why: that build had failed after 3 minutes, and the landing waited 15 and could not say why.
+
+### Changed
+- After a failed deploy `fleet land` refuses the next ticket until the environment serves the merged commit. `--fixes-trunk` lands the repair. Before, the message said so and nothing held it.
+
 ## [5.0.2] - 2026-12-23
 
 ### Changed
