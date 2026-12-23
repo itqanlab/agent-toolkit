@@ -19,4 +19,5 @@ HEAD: <sha you pushed>
 FIXED: one line per finding: the cause, how many places, the test
 REFUTED: one line each, or none
 TESTS: what ran, with counts
-QUESTION: only what the business must decide, with your recommendation, or none
+FOUND: faults you saw that are not this ticket's, one line each with file:line and what a user would notice, or none. They become tickets of their own
+QUESTION: only what the business must decide before THIS ticket can be right, with your recommendation, or none. A question stops the ticket, so anything about later work goes under FOUND
