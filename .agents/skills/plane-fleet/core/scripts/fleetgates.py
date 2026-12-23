@@ -362,6 +362,29 @@ def selftest_roles(check, d, repo, env):
                           "--out", os.path.join(d, "lane-bad"), "--dry-run"], capture_output=True, text=True, env=env)
     check("lane board: an executor the role does not list is refused", (bad.returncode, "cannot run the board role" in bad.stderr),
           (2, True))
+    # a lane's effort: --effort, else the level's own from the registry, else the CLI's default
+    override = os.path.join(d, "executors.json")
+    kept = open(override).read() if os.path.exists(override) else None
+    alias = reg["executors"]["claude"]["level_aliases"]
+    with open(override, "w") as fh:
+        json.dump({"executors": {"claude": {"level_effort": {"strong": "medium"}}}}, fh)
+
+    def effort(model, *more):
+        r = subprocess.run(["node", os.path.join(HERE, "run-lane.mjs"), "claude", "--model", model, "--role", "scanner", "--ticket", "GT-2",
+                            "--cwd", repo, "--brief", os.path.join(d, "start-scanner.md"), "--out", os.path.join(d, "lane-effort"),
+                            "--dry-run", *more], capture_output=True, text=True, env=env)
+        try:
+            argv = json.loads(r.stdout)["argv"]
+        except (ValueError, KeyError):
+            return r.stderr[-200:]
+        return argv[argv.index("--effort") + 1] if "--effort" in argv else None
+    check("lane effort: the level's own, by model and by level name", (effort(alias["strong"]), effort("strong")), ("medium", "medium"))
+    check("lane effort: --effort wins", effort(alias["strong"], "--effort", "high"), "high")
+    check("lane effort: a level without one keeps the CLI's default", effort(alias["light"]), None)
+    if kept is None:
+        os.remove(override)
+    else:
+        open(override, "w").write(kept)
 
 
 if __name__ == "__main__":
