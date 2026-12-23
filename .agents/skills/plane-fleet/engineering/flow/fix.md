@@ -19,5 +19,5 @@ HEAD: <sha you pushed>
 FIXED: one line per finding: the cause, how many places, the test
 REFUTED: one line each, or none
 TESTS: what ran, with counts
-FOUND: faults you saw that are not this ticket's, one line each with file:line and what a user would notice, or none. They become tickets of their own
+FOUND: faults you saw that are not this ticket's, one line each with file:line and what a user would notice, or none. Start each line with [now] when it harms a customer, money, stock or somebody's data today, or stops staff from working; with [later] for everything else. Only [now] becomes a ticket
 QUESTION: only what the business must decide before THIS ticket can be right, with your recommendation, or none. A question stops the ticket, so anything about later work goes under FOUND

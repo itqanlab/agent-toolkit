@@ -17,5 +17,5 @@ Final message, only this:
 VERDICT: PASS or REWORK
 FINDING: P1|P2|P3 <tag>: [<cause in 2 to 5 words>] <file:line> <what goes wrong, how to see it, what is right>   (one line per fault, or no line)
   <tag> is one of: diff (added by this change), ticket:"<the sentence it breaks>", demo (differs from the approved demo), newpath (a place the change missed)
-OLDER: one line each, or none
+OLDER: one line each with file:line, or none. Start each line with [now] when it harms a customer, money, stock or somebody's data today, or stops staff from working; with [later] for everything else. Only [now] becomes a ticket
 CHECKED: what you ran, with counts; roles, languages, widths; what you could not check

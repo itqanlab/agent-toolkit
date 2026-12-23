@@ -31,6 +31,11 @@ or the user says stop. A question from the owner is not a stop order: answer it 
 
 ## Picking
 
+- **The owner's list decides.** `~/.config/plane-fleet/flow/<project>-list.md` (or `fleet.flow.list_file`): one ticket id at the start of
+  a line, most important first. The dispatcher follows it by itself: what blocks the others (`--first`), then work already
+  begun, then the list from the top, then everything else. Change the order only when the owner says so, and say it in your report.
+- **What the fleet files does not jump the queue.** It gets `high` at most. `urgent` is the owner's word, or production
+  broken now. `--first` is for what stops the others from landing.
 - First what blocks others, then rework, then the oldest. A red trunk comes before everything.
 - **Two tickets that change the same files do not run at the same time.** Queue the second when the first has landed.
   One ticket with a schema change at a time.
@@ -46,7 +51,7 @@ or the user says stop. A question from the owner is not a stop order: answer it 
 
 | Reason | What you do |
 | --- | --- |
-| `passed` | `fleet land <T>`. File each "found on the way" line as its own ticket, unless the board has it |
+| `passed` | `fleet land <T>`. File each "found on the way" line, unless the board has it. One ticket per cause, not per line |
 | `ask`, `question` | Decide it from the ticket, the owner's earlier rulings and the code facts in the text. `fleet flow decide <T> --text "..."`. It goes back to the builder; when the answer changes nothing in a finished branch, add `--then check`. Only when it costs the business something, cannot be undone, and no ruling covers it: `fleet questions add`, and leave the ticket |
 | `design` | The second check failed. Read the report. The design is wrong, not a line. Write the states and a **closed list of cases**, name the one place that should hold the rule, and `decide`. When only small things are open: `fleet flow accept <T> --text "why"` and file the follow-ups |
 | `ticket` | The ticket is thin or cannot be read. Fix it in Plane, delete the pack's `ticket.md`, `decide --then attack` |
@@ -76,6 +81,9 @@ or the user says stop. A question from the owner is not a stop order: answer it 
 When the queue is empty, or once a day: `fleet flow stats` and `fleet review`. Then one short note:
 what cost the most time, and the fault that came back most. **A fault seen three times becomes code**: a lint rule, a
 shared component, a check in the build. File that ticket. Do not add a sentence to a brief instead.
+
+Once a week `fleet flow found` shows what lanes kept for later, by folder. File at most five tickets from it, each for one
+cause or one screen, and give the owner the list. The rest stays in the log.
 
 ## Your own session
 

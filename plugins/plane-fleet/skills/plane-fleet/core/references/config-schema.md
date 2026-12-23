@@ -255,6 +255,7 @@ by key; lists and plain values replace.
       "worktree_dir": ".claude/worktrees",
       "setup": "pnpm install --frozen-lockfile",   // run once in each new worktree
       "notes_file": "~/.config/plane-fleet/flow/app.md",   // project rules added to every brief; keep it short
+      "list_file": "~/.config/plane-fleet/flow/<project>-list.md",   // the owner's order, one ticket id per line. This is the default place
       "attack": "auto",                  // auto: a second model attacks the plan of a risky ticket; yes, no
       "risk_rx": "payment|migration",    // which ticket text is risky; the default covers money, stock, data, access
       "branch": "feat/{ticket}",

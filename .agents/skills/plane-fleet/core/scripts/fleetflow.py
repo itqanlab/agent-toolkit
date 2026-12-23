@@ -13,6 +13,7 @@
                                         P1 and for money, stock, data, access or a demo difference
   fleet flow stop <T> [--text "why"]    stop a ticket and its lanes; its branch and worktree stay
   fleet flow stats [--since ISO]        sessions, agent time, rounds and time to merge per ticket
+  fleet flow found                      the faults that lanes kept for later, by folder: no tickets, one look a week
   fleet flow run <T> | serve            what the dispatcher runs; not for the PM
 
 Steps of one ticket:
@@ -36,6 +37,7 @@ Config, all optional: fleet.flow {parallel, worktree_dir, setup, notes_file, ris
 Standard library only.
 """
 import argparse
+import calendar
 import glob
 import json
 import os
@@ -147,9 +149,28 @@ def section(text, name):
     return "" if re.match(r"(?i)^[-*\s]*(none|no\b|n/a|nothing)", body) or not body else body
 
 
+LATER_RX = re.compile(r"(?i)^[\s*`-]*\[later\]\W{0,2}\s*")     # in brackets: `LATER:` would read as the report's next heading
+
+
 def to_file(st):
-    """The faults found on the way, as lines for the PM: each one is a ticket to file, or already on the board."""
-    return "".join(f"\n  found on the way, file it unless the board has it: {f}" for f in st.get("found") or [])
+    """The faults found on the way, as lines for the PM. Only what hurts somebody today becomes a ticket. Twelve
+    tickets handed over 54 such lines on 2026-12-23, half of them with "a user notices nothing": filing them all
+    grows the board faster than any fleet can empty it. A line without a tag counts as today's."""
+    lines = st.get("found") or []
+    now_ = [f for f in lines if not LATER_RX.match(f)]
+    late = len(lines) - len(now_)
+    return "".join(f"\n  found on the way, file it unless the board has it: {f}" for f in now_) + \
+        (f"\n  {late} more for later, no ticket now: `fleet flow found` has them" if late else "")
+
+
+def place_of(line):
+    """(file name, line number) a found line points at, or None."""
+    m = re.search(r"([\w.-]+\.[A-Za-z]{1,5})`?:(\d+)", line)
+    return (m.group(1), int(m.group(2))) if m else None
+
+
+def same_place(a, b):
+    return bool(a and b and a[0] == b[0] and abs(a[1] - b[1]) <= 30)
 
 
 def parse_check(text):
@@ -699,7 +720,14 @@ class Run:
         have = self.st.setdefault("found", [])
         for line in (text or "").splitlines():
             line = re.sub(r"^\s*(?:[-*]|\d+[.)])\s*", "", line).strip()
-            if line and line not in have:
+            line = re.sub(r"(?i)^\[?(now|later)\]\W{0,2}\s*", lambda m: f"[{m.group(1).lower()}] ", line)    # section() eats a first "["
+            at = place_of(line)
+            twin = next((h for h in have if h == line[:400] or same_place(at, place_of(h))), None)
+            if twin and (LATER_RX.match(line) or not LATER_RX.match(twin)):
+                continue            # the builder and both checkers name the same line: once is enough
+            if twin:
+                have.remove(twin)   # what one of them calls today's fault is today's fault
+            if line:
                 have.append(line[:400])
                 self.fl.fc.add_jsonl(self.fl.fc.state_file("followups", self.fl.project),
                                      {"ts": now(), "project": self.fl.project, "ticket": self.t, "found": line[:400]})
@@ -929,6 +957,58 @@ def running(fl, states):
     return [s for s in states if s.get("pid") and alive(s["pid"])]
 
 
+def owner_list(fl):
+    """The owner's order: the ticket ids that start a line of the list file, top first."""
+    p = os.path.expanduser(fl.f.get("list_file") or os.path.join(fl.fc.STATE_HOME, "flow", f"{fl.project}-list.md"))
+    try:
+        with open(p) as f:
+            ids = [m.group(1).upper() for m in (re.match(r"\s*(?:[-*]|\d+[.)])?\s*(?:\[.\]\s*)?([A-Za-z][A-Za-z0-9]*-\d+)\b", x) for x in f) if m]
+    except OSError:
+        return []
+    return list(dict.fromkeys(ids))
+
+
+def next_up(queue, listed):
+    """The queue in the order it starts: what blocks the others (`--first`), work already begun, the owner's list from
+    the top, then everything else. Without a list: as it was queued."""
+    if not listed:
+        return queue
+    at = {t: i for i, t in enumerate(listed)}
+    return sorted(queue, key=lambda s: (0 if s.get("first") else 1 if s.get("lanes") else 2 if s["ticket"] in at else 3,
+                                        at.get(s["ticket"], 0), s.get("order") or 0))
+
+
+def list_line(fl, states):
+    """Where the owner's list stands, or None without one."""
+    listed = owner_list(fl)
+    if not listed:
+        return None
+    step = {s["ticket"]: s["step"] for s in states}
+    is_in = lambda *w: [t for t in listed if step.get(t) in w]
+    todo = [t for t in listed if step.get(t) in (None, "stopped")]
+    beside = [s["ticket"] for s in states if s["ticket"] not in listed and s["step"] not in ("landed", "stopped")]
+    return (f"the owner's list: {len(is_in('landed'))} of {len(listed)} landed · {len(is_in('passed'))} passed · "
+            f"{len(is_in(*OPEN_STEPS[1:]))} in work · {len(is_in('queued'))} queued · {len(is_in('needs_pm'))} need the PM"
+            + (f" · not queued: {', '.join(todo[:12])}{' ...' if len(todo) > 12 else ''}" if todo else "")
+            + (f" · beside the list: {', '.join(beside)}" if beside else ""))
+
+
+def found_report(fl):
+    """The faults kept for later, by folder, the most seen first."""
+    by = {}
+    for x in fl.fc.read_jsonl(fl.fc.state_file("followups", fl.project)):
+        if x.get("found") and LATER_RX.match(x["found"]):
+            m = re.search(r"((?:[\w.-]+/){1,3})", x["found"])
+            by.setdefault(m.group(1).rstrip("/") if m else "(no path)", []).append(x)
+    if not by:
+        return "nothing is kept for later"
+    out = []
+    for k, v in sorted(by.items(), key=lambda kv: -len(kv[1])):
+        out.append(f"{k}: {len(v)} from {len({x['ticket'] for x in v})} ticket(s)")
+        out += [f"  {x['ts'][:10]} {x['ticket']} {LATER_RX.sub('', x['found'])}" for x in v]
+    return "\n".join(out)
+
+
 def serve(fl):
     """Start queued tickets in order while there is room. Ends when nothing is queued or running."""
     name = f"flow-serve-{fl.project}"
@@ -947,7 +1027,7 @@ def serve(fl):
                     s.update(enter=s["step"], step="queued")
                     s.pop("pid", None)
                     fl.save(s, "requeued", text="its runner had died")
-            queue = [s for s in fl.all() if s["step"] == "queued" and s["ticket"] not in live]
+            queue = next_up([s for s in fl.all() if s["step"] == "queued" and s["ticket"] not in live], owner_list(fl))
             if not queue and not live:
                 return 0
             for s in queue[:max(0, parallel(fl) - len(live))]:
@@ -981,6 +1061,8 @@ def start(fl, tickets, a):
             st.update({k: old[k] for k in ("added", "started", "lanes", "found") if old.get(k)})
         if a.base:
             st["base"] = a.base
+        if a.first:
+            st["first"] = True
         if a.attack:
             st["attack"] = a.attack
         if a.enter:
@@ -1013,7 +1095,6 @@ def quiet_lanes(pack):
 
 def refused_long(fl, s):
     """No session could start for REFUSED_MIN, for the machine or for budget, and the PM has not heard of this wait yet."""
-    import calendar
     r = s.get("refused") or s.get("held")
     if not r or time.time() - calendar.timegm(time.strptime(r["since"][:19], "%Y-%m-%dT%H:%M:%S")) < REFUSED_MIN * 60:
         return False
@@ -1067,7 +1148,7 @@ def wait(fl, timeout):
                          "when a model that this role may use has budget, stop the ticket and start it again with --from."))
             return 0
         if not [s for s in states if s["step"] in OPEN_STEPS]:
-            print("nothing is queued or running")
+            print("nothing is queued or running" + (f"\n{list_line(fl, states)}" if owner_list(fl) else ""))
             return 4
         ensure_serving(fl)
         if time.time() >= end:
@@ -1176,6 +1257,11 @@ def stats(fl, since=None):
                    f"{f(median([sum(x.get('minutes') or 0 for x in s.get('lanes') or []) / 60 for s in done]), ' h')} agent time · "
                    f"{f(median([hours(s['started'], s['landed']) for s in done if s.get('started') and s.get('landed')]), ' h')} start to merge")
         r = [s.get("round", 0) for s in done]
+        days = {}
+        for s in done:
+            d = time.strftime("%m-%d", time.localtime(calendar.timegm(time.strptime(s["landed"][:19], "%Y-%m-%dT%H:%M:%S")))) if s.get("landed") else "?"
+            days[d] = days.get(d, 0) + 1
+        out.append("  landed per day: " + " · ".join(f"{d} {n}" for d, n in sorted(days.items())[-7:]))
         out.append(f"  failed checks: none on {r.count(0)}, one on {r.count(1)}, more on {len([x for x in r if x > 1])}")
     pm = [r for r in fl.fc.read_jsonl(fl.log_path) if r.get("event") == "needs_pm" and (not since or r.get("ts", "") >= since)]
     if pm:
@@ -1188,7 +1274,7 @@ def stats(fl, since=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="fleet flow")
-    ap.add_argument("action", choices=["start", "wait", "show", "decide", "accept", "stop", "stats", "run", "serve", "selftest"])
+    ap.add_argument("action", choices=["start", "wait", "show", "decide", "accept", "stop", "stats", "found", "run", "serve", "selftest"])
     ap.add_argument("tickets", nargs="*")
     ap.add_argument("--cwd")
     ap.add_argument("--first", action="store_true", help="start: ahead of everything that is queued")
@@ -1242,10 +1328,15 @@ def main(argv=None):
     if a.action == "stats":
         print(stats(fl, a.since))
         return 0
+    if a.action == "found":
+        print(found_report(fl))
+        return 0
     states = [s for s in (fl.all() if not tickets else [fl.load(t) for t in tickets]) if s]
     if a.json:
         print(json.dumps(states, indent=2, ensure_ascii=False))
         return 0
+    if not tickets and list_line(fl, states):
+        print(list_line(fl, states))
     if not states:
         print("no ticket is in the flow")
         return 0
@@ -1543,6 +1634,29 @@ def selftest(check):
         check("flow: a crash with no other model to run is not called a budget wait", (st["step"], st["waiting"]["reason"]), ("needs_pm", "crash"))
         fl, st = case("AB-11", {}, "too short")
         check("flow: a thin ticket is not built", (st["step"], st["waiting"]["reason"]), ("needs_pm", "ticket"))
+        run = Run(fl, "AB-1")
+        run.st["found"] = []
+        run.found(section("HEAD: x\nFOUND:\n- [now] libs/a/pay.ts:40 a sale is paid twice\n- [later] libs/a/pay.ts:300 long name\n"
+                          "- [LATER] `libs/b/list.ts:7`: slow\n- no tag, libs/c/x.ts:1 broken\nQUESTION: none", "FOUND"))
+        run.found("- [later] pay.ts:52 the same sale, seen by the reviewer\n- [now] libs/b/list.ts:9 the list shows another shop")
+        check("flow: a found line comes in once, and today's fault beats later", run.st["found"],
+              ["[now] libs/a/pay.ts:40 a sale is paid twice", "[later] libs/a/pay.ts:300 long name", "no tag, libs/c/x.ts:1 broken",
+               "[now] libs/b/list.ts:9 the list shows another shop"])
+        check("flow: only today's faults are handed over to file", (to_file(run.st).count("file it unless"), "1 more for later" in to_file(run.st)), (3, True))
+        check("flow: the others are kept by folder", found_report(fl).splitlines()[0], "libs/a: 1 from 1 ticket(s)")
+        q = [{"ticket": t, "order": i, **kw} for i, (t, kw) in enumerate([("AB-50", {}), ("AB-51", {}), ("AB-52", {"lanes": [1]}), ("AB-53", {}),
+                                                                          ("AB-54", {"first": True})])]
+        lp = os.path.join(fc.STATE_HOME, "flow", "app-list.md")
+        check("flow: without a list the queue keeps its order", [x["ticket"] for x in next_up(q, owner_list(fl))], [x["ticket"] for x in q])
+        os.makedirs(os.path.dirname(lp), exist_ok=True)
+        with open(lp, "w") as f:
+            f.write("# My order\nAB-99 is only named in a text line? No: it starts the line, so it counts\nnot AB-98\n1. AB-53 exports\n- [ ] ab-51\n- AB-53 again\n")
+        check("flow: the owner's list is read from the line starts, once each", owner_list(fl), ["AB-99", "AB-53", "AB-51"])
+        check("flow: blockers, then work already begun, then the owner's list, then the rest",
+              [x["ticket"] for x in next_up(q, owner_list(fl))], ["AB-54", "AB-52", "AB-53", "AB-51", "AB-50"])
+        seen = list_line(fl, [{"ticket": "AB-53", "step": "landed"}, {"ticket": "AB-51", "step": "build"}, {"ticket": "AB-50", "step": "queued"}])
+        check("flow: and one line says where it stands", ("1 of 3 landed" in seen, "1 in work" in seen, "not queued: AB-99" in seen, seen.endswith("beside the list: AB-50")), (True,) * 4)
+        os.remove(lp)
         check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 20 ticket(s), 0 landed")
     finally:
         fc.STATE_HOME, fc.load_registry, FLEET, old_home, time.sleep = keep
