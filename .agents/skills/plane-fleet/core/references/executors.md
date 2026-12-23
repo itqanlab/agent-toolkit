@@ -88,28 +88,34 @@ installed:
 | scan / `*` | claude `haiku` | — |
 | ticket-writer / `*` | claude `sonnet` | — |
 
+**No model versions, anywhere (5.0).** A config names an executor and a level: `top`, `strong`, `light` or `cheap`.
+`fleet models` asks each CLI what it offers this account now, reads public prices, and turns the level into a
+model at the moment it is needed (`core/scripts/fleetmodels.py`). A model that is retired, or that failed because
+it is not there, is never picked. `--model strong` works on a lane too. A written model name still works while
+the CLI offers it.
+
 **Opting in to Codex or opencode** is a user-override edit, for example:
 
 ```json
 { "candidates": {
-    "engineer": { "*": [ {"executor":"codex","model":"gpt-5.6-sol"}, {"executor":"claude","model":"sonnet"} ] },
-    "scan":     { "*": [ {"executor":"opencode","model":"kimi-k2.7-code"}, {"executor":"claude","model":"haiku"} ] } } }
+    "engineer": { "*": [ {"executor":"codex","level":"strong"}, {"executor":"claude","level":"strong"} ] },
+    "scan":     { "*": [ {"executor":"opencode","level":"cheap"}, {"executor":"claude","level":"cheap"} ] } } }
 ```
 
 **Opting in to Antigravity** (Google AI Pro plan, the `agy` CLI): run `fleet antigravity-setup`
 once (see "Antigravity" below), then name it in a candidates list the same way, for example
-`{"executor":"antigravity","model":"gemini-3.8-flash","effort":"low"}` for `scan`.
+`{"executor":"antigravity","level":"light","effort":"low"}` for `scan`.
 
 **Effort is part of a candidate.** A candidate may carry `"effort"`, and then it is its own
-entry everywhere: `codex:gpt-5.6-sol@low` and `codex:gpt-5.6-sol@high` are scored, explored and
+entry everywhere: `codex:<model>@low` and `codex:<model>@high` are scored, explored and
 promoted separately. `pick` returns the effort; pass it to the lane with `--effort`, or to a
 Claude spawn as the `Agent` call's `effort`. A candidate without `"effort"` runs at the
 executor's default and keeps the plain `executor:model` key, so older rows still count for it.
-To compare efforts, list the same model twice with different efforts:
+To compare efforts, list the same level twice with different efforts:
 
 ```json
-"tests-only": [ {"executor":"codex","model":"gpt-5.6-sol","effort":"medium"},
-                {"executor":"codex","model":"gpt-5.6-sol","effort":"low"} ]
+"tests-only": [ {"executor":"codex","level":"strong","effort":"medium"},
+                {"executor":"codex","level":"strong","effort":"low"} ]
 ```
 
 **opencode serves three providers.** A bare model id uses the executor's `provider`
@@ -117,9 +123,9 @@ To compare efforts, list the same model twice with different efforts:
 
 | provider | models | cost |
 |---|---|---|
-| `ollama-cloud` | `kimi-k2.7-code`, `glm-5.3`, `deepseek-v4-pro:0813`, … (`models` in the registry) | Ollama Cloud plan, shared with `claude-ollama` |
+| `ollama-cloud` | what `opencode models ollama-cloud` lists | Ollama Cloud plan, shared with `claude-ollama` |
 | `opencode` | discovered daily: `fleet free-models` | free, no key; free tiers may keep prompts |
-| `zai-coding-plan` | `zai-coding-plan/glm-5.3`, … | Z.ai GLM coding plan (`opencode auth login`) |
+| `zai-coding-plan` | what `opencode models zai-coding-plan` lists | Z.ai GLM coding plan (`opencode auth login`) |
 
 **Free models are discovered, not listed.** New ones appear almost daily, some only for a short
 trial before a release, and others go away (2 of the 6 listed on 2026-10-22 were gone three days
@@ -151,7 +157,7 @@ the fewest logged runs for that role and kind. The pick line says `EXPERIMENT`. 
 experiment for: an urgent or trunk-red fix (`--urgent`), a kind with `allow_explore: false`, a
 second attempt after Rework (`--attempt 1`), or an escalation. When the engineer is an
 experiment, its tester stays proven (champion, or n ≥ 5 at ≥ 70%) and, where one exists, from
-another model family than the engineer (`--pair-with codex:gpt-5.6-sol --pair-experiment`).
+another model family than the engineer (`--pair-with codex:<model> --pair-experiment`).
 
 ## How the PM picks
 
@@ -244,7 +250,7 @@ Gates:
   every list and every fallback. A provider being out never stops work by itself.
 
 One line for preflight and status updates: `fleet budget` →
-`Claude 58% (5h) · Codex 9% (wk) · Ollama ok (2 lanes) · Claude Code/Ollama ok (2 lanes) · Antigravity gemini 1% · gemini-4-argon 0% · claude/gpt 6%`.
+`Claude 58% (5h) · Codex 9% (wk) · Ollama ok (2 lanes) · Claude Code/Ollama ok (2 lanes) · Antigravity gemini 1% · claude/gpt 6%`.
 Antigravity shows the highest window per pool. `fleet budget check antigravity --model <m> --json`
 judges one model's pool; `pick` does the same for each Antigravity candidate.
 
@@ -256,7 +262,7 @@ Codex, opencode or claude-ollama: write the per-spawn brief to a file, then star
 `run_in_background: true`** so you are told when it exits:
 
 ```bash
-core/scripts/fleet codex --model gpt-5.6-sol \
+core/scripts/fleet codex --model strong \
   --role engineer --ticket PROJ-134 --cwd /path/to/repo \
   --brief /tmp/PROJ-134-engineer/brief.md --out /tmp/PROJ-134-engineer/lane
 ```
@@ -324,7 +330,7 @@ read-only `ls` in the smoke test. Only give opencode read-only roles until that 
   `~/.claude.json` into a 0600 `mcp.json` in the out dir and deleted when the lane ends.
   `--add-dir` gives it the fleet folder. Read-only is a tool list, not plan mode: tested
   2026-10-16, plan mode blocks MCP calls even with an allow rule. `--effort` passes through.
-  Smoke tested 2026-10-16 on kimi-k2.7-code and glm-5.3: Bash, Plane reads, a denied Write in
+  Smoke tested 2026-10-16 on two open models: Bash, Plane reads, a denied Write in
   read-only, and an edit + test run + commit in full mode. No commit trailer is added.
 - antigravity: see "Antigravity" below.
 - All: `NX_DAEMON=false` in the child environment.
@@ -376,7 +382,7 @@ branch, a passing test and a commit, and its `open https://example.com` was deni
 **How a lane runs:** `agy --input-format stream-json --output-format stream-json --model <m>
 [--effort <e>] --disable-slash-commands --add-dir <fleet root> --dangerously-skip-permissions`.
 The prompt goes on stdin as one `{"event":"user","message":{"content":...}}` line; `-p` does not
-read stdin. The base model id plus `--effort` works (`gemini-3.8-flash --effort high`); `agy
+read stdin. The base model id plus `--effort` works (`--model <id> --effort high`); `agy
 models` lists the same models per effort. `result.json` gets `sessionId` (the agy conversation
 id) and usage with cache reads folded into input.
 
@@ -384,10 +390,10 @@ id) and usage with cache reads folded into input.
 
 | model | pool | one lane cost |
 |---|---|---|
-| `gemini-3.8-flash` (low), read-only scan | Gemini | at most 0.35% of 5h, 0.1% of weekly |
-| `gemini-4-argon` (low), read-only scan | Argon, its own weekly limit | 0.6% of weekly |
-| `gemini-4-argon` (low), edit + test + commit | Argon | 0.6% of weekly |
-| `claude-sonnet-5-5` (low), edit + test + commit | Claude and GPT | 6% of 5h, 3% of weekly |
+| a light Gemini (low), read-only scan | Gemini | at most 0.35% of 5h, 0.1% of weekly |
+| a model with its own weekly limit (low), read-only scan | its own | 0.6% of weekly |
+| the same (low), edit + test + commit | its own | 0.6% of weekly |
+| a Claude model (low), edit + test + commit | Claude and GPT | 6% of 5h, 3% of weekly |
 
 The Claude pool drains fast: about 30 tiny lanes a week, and real engineer lanes are many times
 larger. Flash and Argon are where the Pro plan has room. The pacer stops each pool on its own,

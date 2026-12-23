@@ -23,7 +23,7 @@ and by the Claude usage-pacer hook. Standard library only. Never prints secrets.
   fleetctl.py retro   [--since ISO|--hours N] [--cwd DIR] [--json]   the fleet reviews itself (fleetretro.py)
   fleetctl.py review  [--cwd DIR] [--last N] [--md FILE] [--json]   every run measured the same way and kept (fleetreview.py)
   fleetctl.py rounds  [--ticket T] [--cwd DIR] [--json]   failed test rounds per ticket, the cap, one more allowed?
-  fleetctl.py rounds  allow <TICKET> --reason "<the owner's words>"   one more rework spawn past the cap
+  fleetctl.py rounds  allow <TICKET> --reason "<the PM's ruling>"   one more rework spawn past the cap
   fleetctl.py queue   add --ticket T --role engineer|tester --slot S --brief FILE | list [--all] | next [--pop]
                       (next: exit 3 when the machine gate admits no heavy session, 4 when empty)
   fleetctl.py questions add --ticket T [--pr N] --text "..." [--comments FILE|- [--force]] | list [--all]
@@ -137,7 +137,8 @@ def load_registry(cwd=None, project=None):
             sources.append(os.path.join(top, ".plane/config.json") + " fleet.executors")
     reg["_sources"] = sources
     reg["_project"] = project
-    return reg
+    import fleetmodels      # levels become models that are offered now, prices are the live ones
+    return fleetmodels.resolve_registry(reg, STATE_HOME)
 
 
 def P(reg, key):
@@ -1609,6 +1610,15 @@ def selftest():
         fleetprecheck.selftest(check)
         import fleetdeploy
         fleetdeploy.selftest(check)
+        for name in ("fleetmodels", "fleetflow", "fleetland", "fleetpm"):
+            __import__(name).selftest(check)
+        hook = os.path.join(HERE, "..", "..", "..", "..", "hooks", "pm-recompact.py")
+        if os.path.exists(hook):    # a linked install has no hooks folder
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("pm_recompact", hook)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            mod.selftest(check)
         import fleetlint
         fleetlint.selftest(check)
         # 4.0 one spawn gate for the hook and every lane (ATK-67)
@@ -1619,6 +1629,9 @@ def selftest():
         if os.path.exists(guard):
             g = subprocess.run([sys.executable, guard, "--selftest"], capture_output=True, text=True)
             check("unattended guard selftest", (g.returncode, [l for l in g.stdout.splitlines() if l.startswith("FAIL")]), (0, []))
+        sweep = subprocess.run([sys.executable, os.path.join(FLEET_ROOT, "engineering", "scripts", "cache-sweep.py"), "selftest"],
+                               capture_output=True, text=True)
+        check("cache sweep selftest", (sweep.returncode, [l for l in sweep.stdout.splitlines() if l.startswith("FAIL")]), (0, []))
         w = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fleetwatch.py"), "--selftest"],
                            capture_output=True, text=True, env={**os.environ, "PLANE_FLEET_HOME": tempfile.mkdtemp()})
         check("watch: fleetwatch selftest", (w.returncode, [l for l in w.stdout.splitlines() if l.startswith("FAIL")]), (0, []))
@@ -1905,10 +1918,10 @@ def consume_allowance(project, ticket, rounds):
 def rework_refusal(st):
     t = st["ticket"]
     return (f"rework cap: {t} has {st['rounds']} failed test rounds (cap {st['cap']}, fleet.test_rounds_max). Do not start "
-            f"another rework session. Write the rework ledger entry and put the options to the owner: merge what holds and file "
-            f"the rest as a follow-up ticket (the recommended one), narrow the ticket, or one more round. Never mark one more "
-            f"round as recommended. When the owner allows one more round, record it with: "
-            f"fleet rounds allow {t} --reason \"<the owner's words>\". Off switch, on the owner's word only: "
+            f"another line fix. The PM decides now, without waiting for the owner: merge what holds and file the rest as a "
+            f"follow-up ticket, or write the states and a closed list of cases and allow one more round with: "
+            f"fleet rounds allow {t} --reason \"<the ruling>\". Open money, stock, data or access faults are never a "
+            f"follow-up. Off switch, on the owner's word only: "
             f"touch {STATE_HOME}/rework-cap-off.")
 
 
@@ -1958,9 +1971,9 @@ def run_rounds(args, reg, ap):
     if args.action == "allow":
         ticket = (args.target or args.ticket or "").strip().upper()
         if not TICKET_RE.fullmatch(ticket):
-            ap.error("rounds allow needs a ticket id: fleet rounds allow <TICKET> --reason \"<the owner's words>\"")
+            ap.error("rounds allow needs a ticket id: fleet rounds allow <TICKET> --reason \"<the ruling>\"")
         if not (args.reason or "").strip():
-            ap.error("rounds allow needs --reason: the owner's words, as said")
+            ap.error("rounds allow needs --reason: the PM's ruling, or the owner's words")
         path = state_file("rounds-allow", project)
         rows = read_jsonl(path)
         n = failed_rounds(load_rows(reg), ticket, project)
@@ -1987,7 +2000,7 @@ def run_rounds(args, reg, ap):
         return 0
     for s in states:
         at = s["cap"] > 0 and s["rounds"] >= s["cap"]
-        more = "one more round allowed" if s["allowed"] else "AT CAP: one more round needs the owner (`fleet rounds allow`)"
+        more = "one more round allowed" if s["allowed"] else "AT CAP: one more round needs a PM ruling (`fleet rounds allow`)"
         print(f"{s['ticket']}: {s['rounds']} failed test round{'s' if s['rounds'] != 1 else ''}, cap "
               f"{s['cap'] if s['cap'] > 0 else 'off'} · {more}" + (f" · {s['unused']} unused allowance" if at and s["unused"] else ""))
     return 0
@@ -2333,7 +2346,7 @@ def main(argv=None, quiet=False):
     lg.add_argument("--override", help="one line: why the PM did not take the pick's default")
     rd = sub.add_parser("rounds", description="Failed test rounds per ticket against fleet.test_rounds_max; `allow` records the owner's go-ahead for one more.")
     rd.add_argument("action", nargs="?", help="allow, or a ticket id"); rd.add_argument("target", nargs="?", help="allow: the ticket")
-    rd.add_argument("--ticket"); rd.add_argument("--reason", help="allow: the owner's words"); rd.add_argument("--cwd")
+    rd.add_argument("--ticket"); rd.add_argument("--reason", help="allow: the ruling"); rd.add_argument("--cwd")
     rd.add_argument("--project"); rd.add_argument("--json", action="store_true")
     qu = sub.add_parser("queue", description="Spawns the machine gate refused, parked until it admits a heavy session.")
     qu.add_argument("action", choices=["add", "list", "next", "drop", "front"]); qu.add_argument("target", nargs="?", help="drop, front: the item id (s123)")
@@ -2393,6 +2406,10 @@ def main(argv=None, quiet=False):
     if args.cmd == "selftest":
         return selftest()
     reg = load_registry(getattr(args, "cwd", None) or os.getcwd(), getattr(args, "project", None))
+    if args.cmd in ("pick", "cost", "report", "review", "status"):
+        import fleetmodels
+        if fleetmodels.ensure(reg, STATE_HOME):
+            reg = load_registry(getattr(args, "cwd", None) or os.getcwd(), getattr(args, "project", None))
 
     if args.cmd == "pick":
         rng = random.Random(args.seed) if args.seed is not None else random
