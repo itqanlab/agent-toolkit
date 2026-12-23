@@ -59,7 +59,7 @@ or the user says stop. A question from the owner is not a stop order: answer it 
 
 - `fleet land <T>`: merges the trunk in when needed, runs the gate, opens and merges the pull request at the checked
   commit, deploys to the dev environment when the config says so. Each ticket lands alone, as soon as it passes.
-- Exit 4: it went back to its owner by itself. Exit 3: read the line. It says what to do.
+- Exit 4: it went back to its owner by itself. When the log shows a full machine or the network and not its code: `fleet flow stop <T>`, then `fleet land <T> --again`. Exit 3: read the line. It says what to do.
 - Red trunk: nothing lands but the ticket that repairs it (`--fixes-trunk`). Queue that one first. Where the owner set `fleet.flow.land_on_known_red`: read the red run, file every failure that has no ticket, then `fleet land known-red <RUN> --tickets ...`. Passed tickets land until a newer run is red.
 - Production is the owner's word, every time. `core/pm/skills/deploy-and-done.md` has the release steps.
 - Set `Done` in Plane when the change is deployed where the project says it counts, and tell the client only then.

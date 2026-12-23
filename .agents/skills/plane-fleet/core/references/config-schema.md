@@ -259,7 +259,7 @@ by key; lists and plain values replace.
       "risk_rx": "payment|migration",    // which ticket text is risky; the default covers money, stock, data, access
       "branch": "feat/{ticket}",
       "plane": true,                     // false: do not move the ticket on the board
-      "gate_cmd": "pnpm quality:pre-push",       // `fleet land`: run after the trunk is merged in
+      "gate_cmd": "pnpm quality:pre-push",       // `fleet land`: run after the trunk is merged in. Leave it out when the push hook runs the same
       "trunk_workflow": "nightly-full.yml",      // `fleet land`: when its last run on the trunk failed, nothing lands
                                          // but the ticket that repairs it. Point it at the full daily test run
       "trunk_event": "schedule",         // count only runs started this way; a push run that skipped the suites proves nothing

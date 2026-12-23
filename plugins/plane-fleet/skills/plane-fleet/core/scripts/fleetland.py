@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fleet land: merge ONE passed ticket of the one-owner flow into the trunk.
 
-  fleet land <T> [--fixes-trunk] [--deploy ENV] [--dry-run] [--cwd DIR]
+  fleet land <T> [--fixes-trunk] [--again] [--deploy ENV] [--dry-run] [--cwd DIR]
   fleet land known-red <RUN> --tickets A-1,A-2 [--cwd DIR]
 
 One at a time per project (a lock), in this order, and it stops at the first thing that is not right:
@@ -9,11 +9,16 @@ One at a time per project (a lock), in this order, and it stops at the first thi
   2. the trunk is healthy: the last finished run of fleet.flow.trunk_workflow on it did not fail.
      --fixes-trunk lands the ticket that repairs it. With fleet.flow.land_on_known_red (the owner's switch) a red
      run whose every failure has a ticket, recorded with `known-red`, does not hold the others. A newer red run does
-  3. behind the trunk: merge it in, run fleet.flow.gate_cmd, push (the repo's own hooks run). A conflict or a
-     red gate goes back to the ticket's owner with the log, and the check runs again on the fix
+  3. behind the trunk: merge it in, run fleet.flow.gate_cmd, push (the repo's own hooks run). Leave gate_cmd out
+     when the push hook runs the same checks. A red gate or push runs once more before anyone is called: on a busy
+     machine tests run out of time. A conflict, or red twice, goes back to the ticket's owner with the log, and the
+     check runs again on the fix
   4. open the pull request from <pack>/pr.md, or use the open one, and merge it at exactly that commit
   5. with --deploy or fleet.flow.deploy_env: `fleet deploy <env> --sha <merge>`
   6. remove the ticket's worktrees that hold nothing unsaved
+
+--again: this ticket was sent back by a landing whose cause was not in its code (a full machine, the network) and
+nobody has worked on it since. It lands from the commit that passed, without a new check.
 
 Exit 0 landed, 3 not landed (the reason is printed), 4 sent back to its owner.
 It never merges into a production branch: when the trunk is one, a person merges.
@@ -32,6 +37,7 @@ sys.path.insert(0, HERE)
 import fleetflow as ff  # noqa: E402
 
 GH = "gh"
+RETRY_WAIT = 60        # seconds before a red gate or push runs once more
 
 
 class Stop(Exception):
@@ -103,6 +109,35 @@ def send_back(fl, st, title, detail):
     raise Stop(f"{st['ticket']}: {title}. Sent back to its owner ({p}); it is checked again after the fix", 4)
 
 
+def twice(fl, st, what, step, say):
+    """(ok, output) of step(). Red once is not a fault yet: five browser tests ran out of time in a push hook at load
+    36, four minutes after the same gate had passed, and the ticket went back to a model for nothing (2026-12-23)."""
+    ok, out = step()
+    if ok:
+        return ok, out
+    say(f"{st['ticket']}: {what} failed, once more in {RETRY_WAIT} s")
+    ff.pause(RETRY_WAIT)
+    first = out
+    ok, out = step()
+    if ok:
+        fl.save(st, "flaky_gate", text=what, tail=first[-1500:])
+    return ok, out
+
+
+def take_again(fl, st):
+    """Undo a send-back of this command, when the ticket is still as it passed."""
+    rep = os.path.basename(st.get("report") or "")
+    if st["step"] not in ("queued", "stopped") or st.get("enter") != "fix" or rep != f"land-{st['head'][:7]}.md":
+        raise Stop(f"{st['ticket']}: --again is for a ticket that a landing sent back and nobody has worked on since "
+                   f"(step {st['step']}, report {rep or 'none'})")
+    if st.get("pid") and ff.alive(st["pid"]):
+        raise Stop(f"{st['ticket']}: its runner has started. Stop it first: fleet flow stop {st['ticket']}")
+    for k in ("enter", "report", "pid"):
+        st.pop(k, None)
+    st["step"] = "passed"
+    fl.save(st, "land_again")
+
+
 def pr_text(fl, st):
     pack = fl.pack(st["ticket"])
     try:
@@ -151,8 +186,10 @@ def merge_pr(fl, st, sha):
     return n, (d.get("mergeCommit") or {}).get("oid")
 
 
-def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print):
+def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print, again=False):
     st = fl.load(t)
+    if st and again and st["step"] != "passed":
+        take_again(fl, st)
     if not st or st["step"] != "passed":
         raise Stop(f"{t}: it has not passed its check (step {st['step'] if st else 'not in the flow'})")
     if fl.trunk in prod_branches(fl.cfg):
@@ -171,6 +208,8 @@ def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print):
                    f"fleet flow decide {t} --text \"new commits\" --then check")
     if run.git("status", "--porcelain", "--untracked-files=no", cwd=wt):
         raise Stop(f"{t}: {wt} has uncommitted changes")
+    if ff.sh(["git", "merge-base", "--is-ancestor", "HEAD", remote], cwd=wt)[0]:
+        raise Stop(f"{t}: {wt} has commits that nobody checked. Push them and check again, or drop them")
     trunk = f"{fl.remote}/{fl.trunk}"
     behind = run.git("rev-list", "--count", f"{remote}..{trunk}") or "0"
     if dry:
@@ -192,16 +231,23 @@ def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print):
         if gate:
             log = os.path.join(fl.pack(t), "land-gate.log")
             say(f"{t}: {fl.trunk} merged in, running the gate ({log})")
-            with open(log, "w") as f:
-                rc = subprocess.run(["bash", "-lc", gate], cwd=wt, stdout=f, stderr=subprocess.STDOUT).returncode
-            if rc:
+
+            def run_gate():
+                with open(log, "w") as f:
+                    rc = subprocess.run(["bash", "-lc", gate], cwd=wt, stdout=f, stderr=subprocess.STDOUT).returncode
+                return rc == 0, "".join(open(log, errors="replace").readlines()[-60:])
+            ok, tail = twice(fl, st, "the gate", run_gate, say)
+            if not ok:
                 ff.sh(["git", "reset", "-q", "--keep", remote], cwd=wt)     # our own merge commit, never pushed
-                tail = "".join(open(log, errors="replace").readlines()[-60:])
                 send_back(fl, st, f"the gate fails once {fl.trunk} is merged in", f"Merge `{trunk}`, then make `{gate}` pass. Log: {log}\n\n```\n{tail}\n```")
-        code, out, err = ff.sh(["git", "push", "-q", fl.remote, f"HEAD:{st['branch']}"], cwd=wt, timeout=3600)
-        if code:
+
+        def push():
+            code, out, err = ff.sh(["git", "push", "-q", fl.remote, f"HEAD:{st['branch']}"], cwd=wt, timeout=3600)
+            return code == 0, (out + chr(10) + err)[-4000:]
+        ok, tail = twice(fl, st, "the push", push, say)
+        if not ok:
             ff.sh(["git", "reset", "-q", "--keep", remote], cwd=wt)
-            send_back(fl, st, f"the push hook fails once {fl.trunk} is merged in", f"```\n{(out + chr(10) + err)[-4000:]}\n```")
+            send_back(fl, st, f"the push hook fails once {fl.trunk} is merged in", f"```\n{tail}\n```")
         sha = run.git("rev-parse", "HEAD", cwd=wt)
         st["head"] = sha
         fl.save(st, "trunk_merged", head=sha)
@@ -232,6 +278,7 @@ def main(argv=None):
     ap.add_argument("run", nargs="?", help="known-red: the run's id")
     ap.add_argument("--tickets", help="known-red: the tickets that cover its failures")
     ap.add_argument("--fixes-trunk", action="store_true")
+    ap.add_argument("--again", action="store_true", help="a landing sent it back for a cause outside its code: land the checked commit")
     ap.add_argument("--deploy")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--cwd")
@@ -251,7 +298,7 @@ def main(argv=None):
         print("another ticket is landing now; run this again when it is done", file=sys.stderr)
         return 3
     try:
-        return land(fl, a.ticket.strip().upper(), a.fixes_trunk, a.deploy, a.dry_run)
+        return land(fl, a.ticket.strip().upper(), a.fixes_trunk, a.deploy, a.dry_run, again=a.again)
     except (Stop, ff.NeedsPM) as e:
         print(str(e), file=sys.stderr)
         return getattr(e, "code", 3)
@@ -293,11 +340,12 @@ elif a[:2] == ["pr", "view"]: print(json.dumps({"state": "MERGED", "mergeCommit"
 def selftest(check):
     import shutil
     import tempfile
-    global GH
+    global GH, RETRY_WAIT
     fc = ff.fleetctl()
     d = tempfile.mkdtemp(prefix="fleetland-")
-    keep = (fc.STATE_HOME, fc.load_registry, ff.FLEET, GH, ff.ensure_serving)
+    keep = (fc.STATE_HOME, fc.load_registry, ff.FLEET, GH, ff.ensure_serving, RETRY_WAIT)
     try:
+        RETRY_WAIT = 0
         os.environ["LAND_TEST"] = d
         fc.STATE_HOME = os.path.join(d, "home")
         os.makedirs(fc.STATE_HOME)
@@ -381,6 +429,37 @@ def selftest(check):
         code, why = go("LD-5")
         check("land: a red gate goes back too", (code, ff.Flow(repo).load("LD-5")["enter"]), (4, "fix"))
         check("land: what did not pass does not land", go("LD-4")[0], 3)
+        flaky = os.path.join(repo, ".git", "hooks", "pre-push")
+        mark = os.path.join(d, "pushed-once")
+
+        def red(times):         # a push hook that fails this many times, then lets everything through
+            open(mark, "w").write(str(times))
+            with open(flaky, "w") as f:
+                f.write(f'#!/bin/sh\nn=$(cat {mark})\n[ "$n" -gt 0 ] || exit 0\necho $((n - 1)) > {mark}\necho timed out >&2\nexit 1\n')
+            os.chmod(flaky, 0o755)
+        ticket("LD-10", "j.txt", "j\n")
+        ticket("LD-11", "k.txt", "k\n")
+        ticket("LD-12", "l.txt", "l\n")
+        check("land: (the trunk moves on)", go("LD-12")[0], 0)
+        red(1)
+        check("land: a push that is red once lands on the second try, and the log says so",
+              (go("LD-10")[0], [r["event"] for r in fc.read_jsonl(ff.Flow(repo).log_path) if r["ticket"] == "LD-10"].count("flaky_gate")), (0, 1))
+        red(2)
+        code, why = go("LD-11")
+        check("land: red twice goes back to its owner", (code, "push hook" in why, ff.Flow(repo).load("LD-11")["step"]), (4, True, "queued"))
+        check("land: and does not land by itself", go("LD-11")[0], 3)
+        fl = ff.Flow(repo)
+        st = fl.load("LD-11")
+        fl.save({**st, "step": "fix"})
+        check("land: --again is refused once somebody works on it", go("LD-11", again=True)[0], 3)
+        fl.save({**st, "step": "stopped"})
+        wt = os.path.join(repo, ".claude/worktrees/LD-11")
+        g("commit", "-q", "--allow-empty", "-m", "a fix nobody checked", cwd=wt)
+        check("land: --again takes no commit that nobody checked", (go("LD-11", again=True)[0], "nobody checked" in go("LD-11")[1]), (3, True))
+        g("reset", "-q", "--hard", "HEAD~1", cwd=wt)
+        fl.save({**st, "step": "stopped"})
+        check("land: --again lands the commit that passed", (go("LD-11", again=True)[0], ff.Flow(repo).load("LD-11")["step"]), (0, "landed"))
+        os.remove(flaky)
         fl = ticket("LD-6", "f.txt", "f\n")
         st = fl.load("LD-6")
         st["head"] = "0" * 40
@@ -412,7 +491,7 @@ def selftest(check):
             code = (e.code, "production" in str(e))
         check("land: never into a production branch", code, (3, True))
     finally:
-        fc.STATE_HOME, fc.load_registry, ff.FLEET, GH, ff.ensure_serving = keep
+        fc.STATE_HOME, fc.load_registry, ff.FLEET, GH, ff.ensure_serving, RETRY_WAIT = keep
         os.environ.pop("LAND_TEST", None)
         shutil.rmtree(d, ignore_errors=True)
 

@@ -28,6 +28,9 @@ What changed in `plane-fleet`, newest version first. To see if a newer version e
 - One more round after the cap is the PM's ruling, not a question to the owner. The fleet does not stop for it.
 
 ### Fixed
+- `fleet land` runs a red gate or a refused push once more before it sends the ticket back, and `--again` lands a ticket whose send-back was not about its code. Why: a push hook ran out of time at load 36, four minutes after the same gate had passed, and a finished ticket went back to a model.
+- `fleet land` stops when the worktree holds commits that were never pushed and checked.
+- Builders push once and let the repo's hook run its checks, and nobody runs a whole test suite inside a session. Why: sessions ran the same gate twice per push, and 20 to 45 minutes of suite per ticket. The trunk's own run covers the rest. Leave `fleet.flow.gate_cmd` out when the push hook runs the same command.
 - The compaction hook told any session that mentioned the PM's files that it was the PM. It now acts only in a session started by `fleet pm`, or one that did a PM's work.
 - An Antigravity lane started from a second checkout of the toolkit was refused because its guard was linked to the first. The guard's content is compared now, not its path.
 - A lane's budget check reads the pool of the model it will run on, not the executor's first pool.
