@@ -4,6 +4,18 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [5.0.1] - 2026-12-23
+
+### Added
+- `fleet land`: when the gate or the push hook fails, the message names the files in its output that came in with the trunk and are not in the ticket's diff, with the commit that changed each one last. Why: a ticket went back to its owner for two lines of the ticket that had landed before it.
+
+### Changed
+- A tester that needs a busy machine loads at most a quarter of the cores, for a few minutes, and each load process has its own time limit. Why: one test ran 12 of them, load went to 260 on 12 cores and no other session could start.
+
+### Fixed
+- A check, a fix and a landing read the ticket from Plane again when its saved text is gone, and a step that stopped goes on as that step. Why: the PM deletes the text when the ticket changed, only the first steps wrote it back, and a finished branch died in its check.
+- `fleet land` runs the gate and the push hook without the Nx daemon. Why: one stayed for 38 minutes at 70% of a core after the landing was done.
+
 ## [5.0.0] - 2026-12-23
 
 ### Breaking

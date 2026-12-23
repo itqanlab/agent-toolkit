@@ -109,6 +109,26 @@ def send_back(fl, st, title, detail):
     raise Stop(f"{st['ticket']}: {title}. Sent back to its owner ({p}); it is checked again after the fix", 4)
 
 
+def came_in(run, head, trunk, output):
+    """One line per file that the failing output names, that came in with the trunk and that this ticket never changed. Often
+    the fault of a ticket that landed before: one went back to its owner for two lines of the ticket before it (2026-12-23). It
+    can still be this ticket's to repair, when the two changes do not fit together, so the reader decides."""
+    named = set(re.findall(r"[\w@.-]+(?:/[\w@.-]+)*\.\w+", output))
+    files = lambda span: set((run.git("diff", "--name-only", span) or "").splitlines())
+    hits = sorted(named & (files(f"{head}...{trunk}") - files(f"{trunk}...{head}")))[:5]
+    return [f"{f} (last changed by: {run.git('log', '-1', '--first-parent', '--format=%s', trunk, '--', f) or '?'})" for f in hits]
+
+
+def blame(run, fl, head, trunk, output):
+    """(for the title, for the report): what came_in found, or two empty strings."""
+    hits = came_in(run, head, trunk, output)
+    if not hits:
+        return "", ""
+    return (f". The output names what came in from {fl.trunk}, not from this ticket: {'; '.join(hits)}",
+            f"These files came in from `{trunk}` and are not in this ticket's diff:\n" + "".join(f"- {h}\n" for h in hits) +
+            "Find out first whose fault it is. Repair it here only when a ruling says so or the two changes do not fit together.\n\n")
+
+
 def twice(fl, st, what, step, say):
     """(ok, output) of step(). Red once is not a fault yet: five browser tests ran out of time in a push hook at load
     36, four minutes after the same gate had passed, and the ticket went back to a model for nothing (2026-12-23)."""
@@ -148,7 +168,7 @@ def pr_text(fl, st):
             return head.lstrip("# ").strip(), body.strip() or head.strip()
     except OSError:
         pass
-    first = open(os.path.join(pack, "ticket.md")).readline().lstrip("# ").strip()
+    first = ff.Run(fl, st["ticket"]).saved_ticket().partition("\n")[0].lstrip("# ").strip()
     name = first.split(":", 1)[1].strip() if ":" in first else first
     return f"feat: {name} ({st['ticket']})", name
 
@@ -201,6 +221,8 @@ def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print, again=Fals
     red = None if fixes_trunk else trunk_red(fl)
     if red:
         raise Stop(f"{t}: {red}")
+    # like every fleet session: a gate or a push hook that calls Nx would leave its daemon running after the worktree is gone
+    os.environ.setdefault("NX_DAEMON", "false")
     run = ff.Run(fl, t)
     run.fetch()
     wt = run.worktree(t, run.base(), st["branch"])
@@ -241,7 +263,9 @@ def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print, again=Fals
             ok, tail = twice(fl, st, "the gate", run_gate, say)
             if not ok:
                 ff.sh(["git", "reset", "-q", "--keep", remote], cwd=wt)     # our own merge commit, never pushed
-                send_back(fl, st, f"the gate fails once {fl.trunk} is merged in", f"Merge `{trunk}`, then make `{gate}` pass. Log: {log}\n\n```\n{tail}\n```")
+                short, long = blame(run, fl, remote, trunk, tail)
+                send_back(fl, st, f"the gate fails once {fl.trunk} is merged in{short}",
+                          f"{long}Merge `{trunk}`, then make `{gate}` pass. Log: {log}\n\n```\n{tail}\n```")
 
         def push():
             code, out, err = ff.sh(["git", "push", "-q", fl.remote, f"HEAD:{st['branch']}"], cwd=wt, timeout=3600)
@@ -249,7 +273,8 @@ def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print, again=Fals
         ok, tail = twice(fl, st, "the push", push, say)
         if not ok:
             ff.sh(["git", "reset", "-q", "--keep", remote], cwd=wt)
-            send_back(fl, st, f"the push hook fails once {fl.trunk} is merged in", f"```\n{tail}\n```")
+            short, long = blame(run, fl, remote, trunk, tail)
+            send_back(fl, st, f"the push hook fails once {fl.trunk} is merged in{short}", f"{long}```\n{tail}\n```")
         sha = run.git("rev-parse", "HEAD", cwd=wt)
         st["head"] = sha
         fl.save(st, "trunk_merged", head=sha)
@@ -351,6 +376,7 @@ def selftest(check):
     try:
         RETRY_WAIT = 0
         os.environ["LAND_TEST"] = d
+        os.environ.pop("NX_DAEMON", None)
         fc.STATE_HOME = os.path.join(d, "home")
         os.makedirs(fc.STATE_HOME)
         fc.load_registry = lambda cwd=None, project=None: {"_project": "app"}
@@ -439,7 +465,7 @@ def selftest(check):
         def red(times):         # a push hook that fails this many times, then lets everything through
             open(mark, "w").write(str(times))
             with open(flaky, "w") as f:
-                f.write(f'#!/bin/sh\nn=$(cat {mark})\n[ "$n" -gt 0 ] || exit 0\necho $((n - 1)) > {mark}\necho timed out >&2\nexit 1\n')
+                f.write(f'#!/bin/sh\necho "$NX_DAEMON" > {mark}-daemon\nn=$(cat {mark})\n[ "$n" -gt 0 ] || exit 0\necho $((n - 1)) > {mark}\necho "timed out: l.txt:3 and k.txt:1" >&2\nexit 1\n')
             os.chmod(flaky, 0o755)
         ticket("LD-10", "j.txt", "j\n")
         ticket("LD-11", "k.txt", "k\n")
@@ -448,9 +474,12 @@ def selftest(check):
         red(1)
         check("land: a push that is red once lands on the second try, and the log says so",
               (go("LD-10")[0], [r["event"] for r in fc.read_jsonl(ff.Flow(repo).log_path) if r["ticket"] == "LD-10"].count("flaky_gate")), (0, 1))
+        check("land: a push hook starts no Nx daemon", open(f"{mark}-daemon").read().strip(), "false")
         red(2)
         code, why = go("LD-11")
         check("land: red twice goes back to its owner", (code, "push hook" in why, ff.Flow(repo).load("LD-11")["step"]), (4, True, "queued"))
+        check("land: and names the file that came in from the trunk, not the ticket's own",
+              ("l.txt (last changed by: pr)" in why, "k.txt (last" in why, "Find out first" in open(ff.Flow(repo).load("LD-11")["report"]).read()), (True, False, True))
         check("land: and does not land by itself", go("LD-11")[0], 3)
         fl = ff.Flow(repo)
         st = fl.load("LD-11")
@@ -475,6 +504,14 @@ def selftest(check):
         st["head"] = "0" * 40
         fl.save(st)
         check("land: new commits after the check do not land", (go("LD-6")[0], "Check it again" in go("LD-6")[1]), (3, True))
+        fl = ticket("LD-13", "m.txt", "m\n")
+        os.remove(os.path.join(fl.pack("LD-13"), "ticket.md"))
+        ff.FLEET = os.path.join(d, "fleet")
+        with open(ff.FLEET, "w") as f:
+            f.write("#!/bin/sh\necho '{\"name\": \"a name\", \"text\": \"\"}'\n")
+        os.chmod(ff.FLEET, 0o755)
+        check("land: the pull request is named after the ticket when its saved text is gone", pr_text(fl, fl.load("LD-13")), ("feat: a name (LD-13)", "a name"))
+        ff.FLEET = "true"
         cfg["fleet"]["flow"]["land_on_known_red"] = True
         put(".plane/config.json", json.dumps(cfg))
         ticket("LD-8", "h.txt", "h\n")
