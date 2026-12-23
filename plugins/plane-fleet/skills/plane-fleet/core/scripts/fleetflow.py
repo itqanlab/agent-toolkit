@@ -36,6 +36,7 @@ Config, all optional: fleet.flow {parallel, worktree_dir, setup, notes_file, ris
 Standard library only.
 """
 import argparse
+import glob
 import json
 import os
 import re
@@ -56,6 +57,7 @@ SERIOUS_RX = (r"money|payment|refund|invoice|ledger|payroll|price|amount|total|s
 OPEN_STEPS = ("queued", "attack", "build", "check", "fix")
 WAIT_STEPS = ("needs_pm", "passed")
 TRIES = 3
+QUIET_MIN = int(os.environ.get("FLEET_FLOW_QUIET_MIN") or 25)   # minutes without an event before somebody should look
 HELD_MAX = 2 * 3600     # seconds with no model to run on before the PM hears of it
 
 
@@ -880,13 +882,34 @@ def start(fl, tickets, a):
     return 0
 
 
-def line(s):
+def quiet_lanes(pack):
+    """[(folder, minutes)] of a ticket's live sessions that have sent no event for QUIET_MIN. Most are one long
+    command. Some are a session that will never end, and only somebody who looks can tell."""
+    out = []
+    for d in sorted(glob.glob(os.path.join(pack, "flow", "*"))):
+        if os.path.exists(os.path.join(d, "result.json")) or not os.path.exists(os.path.join(d, "started.json")):
+            continue
+        try:
+            with open(os.path.join(d, "started.json")) as f:
+                pid = json.load(f).get("pid")
+            seen = max(os.path.getmtime(p) for p in (os.path.join(d, "started.json"), os.path.join(d, "events.jsonl")) if os.path.exists(p))
+        except (OSError, ValueError):
+            continue
+        mins = int((time.time() - seen) / 60)
+        if mins >= QUIET_MIN and pid and alive(pid):
+            out.append((d, mins))
+    return out
+
+
+def line(s, fl=None):
     lanes = s.get("lanes") or []
     mins = sum(x.get("minutes") or 0 for x in lanes)
     w = s.get("waiting") or {}
     tail = f" · {w.get('reason')}: {w.get('text')}" if s["step"] in WAIT_STEPS and w else ""
     if s.get("held") and s["step"] in OPEN_STEPS:
         tail += f" · WAITING FOR BUDGET since {s['held']['since'][11:16]}Z: {', '.join(s['held']['models'])}"
+    if fl and s["step"] in OPEN_STEPS:
+        tail += "".join(f" · QUIET for {m} min: {os.path.basename(d)}" for d, m in quiet_lanes(fl.pack(s["ticket"])))
     return (f"{s['ticket']} · {s['step']} · round {s.get('round', 0)} · {len(lanes)} session(s), {mins:.0f} min"
             + (f" · owner {name_of(s['owner'])}" if s.get("owner") else "") + tail)
 
@@ -901,6 +924,13 @@ def wait(fl, timeout):
                 print(line(s))
                 s["waiting"]["told"] = True
                 fl.save(s)
+            return 0
+        quiet = [(s, d) for s in states if s["step"] in OPEN_STEPS for d, _ in quiet_lanes(fl.pack(s["ticket"])) if not os.path.exists(os.path.join(d, "quiet-told"))]
+        if quiet:       # once per session; the mark is a file, because the runner owns the state
+            for s, d in quiet:
+                open(os.path.join(d, "quiet-told"), "w").close()
+                print(f"{line(s, fl)}\n  Look at {d}: the last events and the processes. A long command is fine. If it hangs: "
+                      f"fleet flow stop {s['ticket']}, then start it again with --from.")
             return 0
         if not [s for s in states if s["step"] in OPEN_STEPS]:
             print("nothing is queued or running")
@@ -1037,7 +1067,9 @@ def main(argv=None):
     for t in tickets:
         if not fl.fc.TICKET_RE.fullmatch(t):
             ap.error(f"{t} is not a ticket id")
-    if a.action in ("decide", "accept", "stop", "run") and len(tickets) != 1:
+    if a.action == "stop" and not tickets:
+        ap.error("flow stop needs at least one ticket")
+    if a.action in ("decide", "accept", "run") and len(tickets) != 1:
         ap.error(f"flow {a.action} takes one ticket")
     if a.action in ("decide", "accept") and not (a.text or "").strip():
         ap.error(f"flow {a.action} needs --text")
@@ -1058,7 +1090,7 @@ def main(argv=None):
     if a.action == "accept":
         return accept(fl, tickets[0], a.text)
     if a.action == "stop":
-        return stop(fl, tickets[0], a.text)
+        return max([stop(fl, t, a.text) for t in tickets])
     if a.action == "stats":
         print(stats(fl, a.since))
         return 0
@@ -1070,7 +1102,7 @@ def main(argv=None):
         print("no ticket is in the flow")
         return 0
     for s in states if tickets else [s for s in states if s["step"] not in ("landed", "stopped")]:
-        print(line(s))
+        print(line(s, fl))
         if tickets:
             for x in s.get("lanes") or []:
                 print(f"  {x['at'][5:16]} {x['step']:<15} {x['model']:<34} {x['minutes']:>6} min {'' if x['ok'] else 'FAILED '}{x['out']}")
@@ -1291,6 +1323,16 @@ def selftest(check):
         check("flow: a branch that an earlier worktree holds is worked there, unsaved work included",
               (st["step"], g("ls-tree", "--name-only", "origin/feat/AB-13", "unsaved.txt", cwd=repo), os.path.isdir(os.path.join(repo, ".claude", "worktrees", "AB-13"))),
               ("passed", "unsaved.txt", False))
+        d = os.path.join(fl.pack("AB-13"), "flow", "build-9")
+        os.makedirs(d)
+        with open(os.path.join(d, "started.json"), "w") as f:
+            json.dump({"pid": os.getpid()}, f)
+        check("flow: a session that just started is not quiet", quiet_lanes(fl.pack("AB-13")), [])
+        os.utime(os.path.join(d, "started.json"), (time.time() - 3600,) * 2)
+        check("flow: a live session with no event for an hour is reported", [(os.path.basename(x), m) for x, m in quiet_lanes(fl.pack("AB-13"))], [("build-9", 60)])
+        with open(os.path.join(d, "result.json"), "w") as f:
+            f.write("{}")
+        check("flow: a finished session is not", quiet_lanes(fl.pack("AB-13")), [])
         fl, st = case("AB-11", {}, "too short")
         check("flow: a thin ticket is not built", (st["step"], st["waiting"]["reason"]), ("needs_pm", "ticket"))
         check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 13 ticket(s), 0 landed")

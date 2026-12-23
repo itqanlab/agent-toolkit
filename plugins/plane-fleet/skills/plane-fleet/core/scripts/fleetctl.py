@@ -9,7 +9,7 @@ and by the Claude usage-pacer hook. Standard library only. Never prints secrets.
                       the default executor and model for one spawn: owner pin > escalation > history
                       (executor-outcomes.jsonl: first pass, rounds, minutes, cost per role and kind)
                       > the configured champion; 1 in 5 an experiment. The PM decides.
-  fleetctl.py budget  [status|line|check EXE [--model M]|backoff EXE [--minutes M] [--reason TEXT]|lane-start EXE] [--json]
+  fleetctl.py budget  [status|line|check EXE [--model M]|backoff EXE [--model M] [--minutes M, 0 lifts it] [--reason TEXT]|lane-start EXE] [--json]
   fleetctl.py log     add --ticket T --role R --executor E --model M --outcome O [--kind K]
                       [--set k=v ...] [k=v ...] [--from-result <lane>/result.json] [--force]
                       verify_fail: --cause C [--defect D] [--in-list yes|no] [--severity s1|s2|s3] [--repeat yes|no]
@@ -312,6 +312,11 @@ def budget_check(reg, exe, now=None, model=None):
     if st.get("backoff_until", 0) > now:
         res.update(state="hold", resume_at=st["backoff_until"], note=f"backoff: {st.get('reason', 'rate limited')}")
         return res
+    # One pool out of quota says nothing about the others: Gemini runs on while the Claude and GPT pool waits.
+    held = (st.get("backoffs") or {}).get(pool_of(cfg, model) or "") or {}
+    if held.get("until", 0) > now:
+        res.update(state="hold", resume_at=held["until"], note=f"backoff: {held.get('reason', 'rate limited')}")
+        return res
     src = cfg.get("source")
     used = resets = None
     window = (cfg.get("window_minutes") or 0) * 60
@@ -392,10 +397,18 @@ def budget_record_lane_start(reg, exe, now=None):
     write_state(reg, exe, st)
 
 
-def budget_backoff(reg, exe, minutes=None, reason="rate limited", now=None):
+def budget_backoff(reg, exe, minutes=None, reason="rate limited", now=None, model=None):
+    """Hold an executor, or only the quota pool of `model` where it has pools. `minutes` 0 lifts the hold."""
     now = now or time.time()
-    minutes = minutes or budget_cfg(reg, exe).get("backoff_minutes", 30)
+    cfg = budget_cfg(reg, exe)
+    minutes = cfg.get("backoff_minutes", 30) if minutes is None else minutes
     st = read_state(reg, exe)
+    pool = pool_of(cfg, model)
+    if pool:
+        until = now + float(minutes) * 60
+        st.setdefault("backoffs", {})[pool] = {"until": until, "reason": reason}
+        write_state(reg, exe, st)
+        return until
     st["backoff_until"] = now + float(minutes) * 60
     st["reason"] = reason
     write_state(reg, exe, st)
@@ -1565,6 +1578,11 @@ def selftest():
         reg.setdefault("budget", {}).setdefault("executors", {})["antigravity"] = {"source": "antigravity-usage", "pools": pools}
         check("antigravity: a full pool stops its model", budget_check(reg, "antigravity", model="claude-opus-5-5")["state"], "stop")
         check("antigravity: other pools still run", budget_check(reg, "antigravity", model="gemini-3.8-flash")["state"], "ok")
+        budget_backoff(reg, "antigravity", 60, "quota", model="gemini-3.8-flash")
+        check("antigravity: a backoff holds its own pool", budget_check(reg, "antigravity", model="gemini-3.8-flash")["note"], "backoff: quota")
+        check("antigravity: and no other", budget_check(reg, "antigravity", model="claude-opus-5-5")["state"], "stop")
+        budget_backoff(reg, "antigravity", 0, model="gemini-3.8-flash")
+        check("antigravity: 0 minutes lifts it", budget_check(reg, "antigravity", model="gemini-3.8-flash")["state"], "ok")
         import fleetcost
         fleetcost.selftest(check)
         import fleetretro
@@ -2426,8 +2444,8 @@ def main(argv=None, quiet=False):
             print(json.dumps(c) if args.json else f"{c['executor']}: {c['state']}" + (f" until {hhmm(c['resume_at'])}" if c["resume_at"] and c["state"] != "ok" else "") + (f" ({c['note']})" if c["note"] else ""))
             return 0 if c["state"] == "ok" else 3
         elif args.action == "backoff":
-            until = budget_backoff(reg, args.executor, args.minutes, args.reason)
-            print(f"{args.executor}: backoff until {hhmm(until)}")
+            until = budget_backoff(reg, args.executor, args.minutes, args.reason, model=args.model)
+            print(f"{args.executor}: " + ("backoff lifted" if args.minutes == 0 else f"backoff until {hhmm(until)}"))
         elif args.action == "lane-start":
             budget_record_lane_start(reg, args.executor)
         else:

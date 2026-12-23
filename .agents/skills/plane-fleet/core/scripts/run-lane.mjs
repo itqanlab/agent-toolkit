@@ -558,6 +558,10 @@ async function run(opts) {
     const r = spawnSync(bin, ["--version"], { encoding: "utf8", env, timeout: 15000 });
     return r.status === 0 ? r.stdout.trim().split("\n").pop() : null;
   })();
+  // agy's own log, for the errors it never writes to its output. An older agy has no such option.
+  const agyLog = kind === "antigravity" && /--log-file/.test(spawnSync(bin, ["--help"], { encoding: "utf8", env, timeout: 15000 }).stdout || "")
+    ? join(out, "agy.log") : null;
+  if (agyLog) { rmSync(agyLog, { force: true }); argv.unshift("--log-file", agyLog); }
   const startedAt = new Date();
   const before = snapshot(cwd);
   const base = {
@@ -787,6 +791,27 @@ async function run(opts) {
   child.stdin.on("error", () => {});
   child.stdin.end(stdinText);
 
+  // agy can hit its quota and stay open: on 2026-12-23 a build ended on a 429 at 03:12, its last command was still
+  // waiting for input, and nothing said so for 48 minutes. The error is only in agy's own log, so read that log.
+  let quotaError = null; let quotaAt = 0; let logPos = 0; let logRest = "";
+  const QUOTA_GRACE_MS = Number(process.env.FLEET_AGY_QUOTA_GRACE_SEC || 60) * 1000;
+  const watchLog = agyLog ? setInterval(() => {
+    try {
+      const buf = readFileSync(agyLog);
+      const lines = (logRest + buf.subarray(logPos).toString("utf8")).split("\n");
+      logPos = buf.length; logRest = lines.pop();
+      const hit = lines.find((l) => /agent executor error:/.test(l) && /RESOURCE_?EXHAUSTED|HTTP 429|quota reached/i.test(l));
+      if (hit) { quotaAt = Date.now(); quotaError = hit.replace(/^.*?agent executor error:\s*/, "").slice(0, 400); }
+    } catch {}
+    if (!quotaAt) return;
+    if (lastOutputAt > quotaAt) { quotaAt = 0; quotaError = null; return; }      // it went on by itself
+    if (Date.now() - quotaAt >= QUOTA_GRACE_MS && child.exitCode === null && child.signalCode === null) {
+      clearInterval(watchLog);
+      errOut.write(`[run-lane] ended: ${quotaError}\n`);
+      killTree("SIGTERM"); setTimeout(() => killTree("SIGKILL"), 10000).unref();
+    }
+  }, Number(process.env.FLEET_AGY_LOG_POLL_SEC || 10) * 1000) : null;
+
   const killTree = (sig) => { try { process.kill(-child.pid, sig); } catch { try { child.kill(sig); } catch {} } };
   let reason = null;
   // agy writes its result event and sometimes never exits (2026-12-05, s-1865: "interrupted" at
@@ -822,6 +847,7 @@ async function run(opts) {
 
   const { code, signal } = await new Promise((res) => child.on("close", (code, signal) => res({ code, signal })));
   clearTimeout(timer);
+  clearInterval(watchLog);
   errOut.end();
   if (reason === "timeout" || reason === "aborted") killTree("SIGKILL"); // sweep stragglers in the group
   // A server the lane started in its own process group outlives the group kill and holds the
@@ -875,7 +901,13 @@ async function run(opts) {
     }).filter(Boolean).join("\n") : "";
     rateLimited = RATE_RE.test(errText) || RATE_RE.test(evText);
   } catch {}
-  if (rateLimited) fleetctl(["budget", "backoff", executor, "--reason", "rate limited in lane", "--cwd", cwd]);
+  rateLimited = rateLimited || quotaError !== null;
+  if (rateLimited) {
+    // "Resets in 24h0m33s": hold it for that long, not for the default half hour.
+    const m = /resets? in (?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?/i.exec(quotaError || agyResult?.error || "");
+    const mins = m ? Number(m[1] || 0) * 1440 + Number(m[2] || 0) * 60 + Number(m[3] || 0) + 1 : 0;
+    fleetctl(["budget", "backoff", executor, "--model", model, ...(mins > 1 ? ["--minutes", String(mins)] : []), "--reason", "rate limited in lane", "--cwd", cwd]);
+  }
   // The provider had no room for this model (not a quota: the executor is fine, the model is not).
   // The lane did no work; say so, so the PM respawns on another model instead of logging a failure.
   let capacity = false;
@@ -900,6 +932,7 @@ async function run(opts) {
     ...(agyResult && agyResult.status !== "SUCCESS" ? { agyStatus: agyResult.status, agyError: agyResult.error || null } : {}),
     ...(status !== "completed" ? { stderrTail, error: status === "failed" && !lastMessage ? "no final message from the executor" : undefined } : {}),
     // after the generic error, so it is not overwritten
+    ...(quotaError ? { error: `out of quota: ${quotaError}` } : {}),
     ...(capacity ? { error: `NOT DONE: ${model} was at capacity at the provider and the run stopped. It may have left ` +
                             `uncommitted work in its worktree: check it, then respawn on another model (\`fleet pick\`).` } : {}),
   });
