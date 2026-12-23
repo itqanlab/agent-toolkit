@@ -363,6 +363,13 @@ class Run:
 
     def worktree(self, name, ref, branch=None):
         d = os.path.join(self.fl.repo, self.fl.f.get("worktree_dir") or ".claude/worktrees", name)
+        if branch:
+            # Git allows a branch in one worktree only. An earlier run's worktree may hold it, with work nobody committed.
+            at = self.holder(branch)
+            if at and os.path.realpath(at) == os.path.realpath(self.fl.repo):
+                raise NeedsPM("git", f"{branch} is checked out in the main checkout {at}: switch that to another branch", self.st["step"])
+            if at and os.path.isdir(at):
+                return at
         if not os.path.isdir(d):
             os.makedirs(os.path.dirname(d), exist_ok=True)
             sh(["git", "worktree", "prune"], cwd=self.fl.repo)
@@ -389,6 +396,16 @@ class Run:
             if code:
                 raise NeedsPM("git", f"cannot move {d} to {ref[:9]}: {err[-300:]}", self.st["step"])
         return d
+
+    def holder(self, branch):
+        """The worktree that has this branch checked out, or None."""
+        path = None
+        for line in (self.git("worktree", "list", "--porcelain") or "").splitlines():
+            if line.startswith("worktree "):
+                path = line[9:]
+            elif line == f"branch refs/heads/{branch}":
+                return path
+        return None
 
     # ---- models
     def budget(self, c):
@@ -1266,9 +1283,17 @@ def selftest(check):
         check("flow: a missing demo pair sends the owner back, then passes", (st["step"], steps().count("build")), ("passed", 2))
         fl, st = case("AB-10", {"build": [{"commit": 1, "push": False}]})
         check("flow: work that is never pushed stops after three sessions", (st["waiting"]["reason"], steps()), ("unfinished", ["build"] * 3))
+        left = os.path.join(home, "AB-13-rework")
+        g("worktree", "add", "-q", "-b", "feat/AB-13", left, "origin/main", cwd=repo)
+        with open(os.path.join(left, "unsaved.txt"), "w") as f:
+            f.write("an hour of work\n")
+        fl, st = case("AB-13", {"build": [{"commit": 1}], **both})
+        check("flow: a branch that an earlier worktree holds is worked there, unsaved work included",
+              (st["step"], g("ls-tree", "--name-only", "origin/feat/AB-13", "unsaved.txt", cwd=repo), os.path.isdir(os.path.join(repo, ".claude", "worktrees", "AB-13"))),
+              ("passed", "unsaved.txt", False))
         fl, st = case("AB-11", {}, "too short")
         check("flow: a thin ticket is not built", (st["step"], st["waiting"]["reason"]), ("needs_pm", "ticket"))
-        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 12 ticket(s), 0 landed")
+        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 13 ticket(s), 0 landed")
     finally:
         fc.STATE_HOME, fc.load_registry, FLEET, old_home, time.sleep = keep
         time.time = real_time
