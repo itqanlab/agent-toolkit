@@ -21,6 +21,7 @@ you: fleet flow start ──▶ attack* ──▶ build ──▶ check (tester 
 1. `fleet status` once. Then `fleet flow show`.
 2. **Queue.** Read Todo and Rework from Plane, pick, and run `fleet flow start <T> <T> ...` in the order they should
    start. Queue several: the script starts each one when a slot and the machine have room.
+   A ticket that blocks the others goes ahead of them with `--first`.
 3. **Wait.** `fleet flow wait`, in the background, as your only running command. It returns when a ticket needs you or
    has passed. Never poll, never sleep, never read a lane's log to see how it is going.
 4. **Answer** what it printed (next section), land what passed, queue more. Back to 3.

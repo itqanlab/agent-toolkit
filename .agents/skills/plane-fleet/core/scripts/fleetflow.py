@@ -867,7 +867,8 @@ def start(fl, tickets, a):
             print(f"{t}: already in the flow, step {st['step']}")
             continue
         order += 1
-        st = {"ticket": t, "project": fl.project, "step": "queued", "order": order, "added": now(), "kind": a.kind or "feature",
+        first = min([s.get("order") or 0 for s in fl.all() if s["step"] == "queued"] or [order]) - 1 if a.first else order
+        st = {"ticket": t, "project": fl.project, "step": "queued", "order": first, "added": now(), "kind": a.kind or "feature",
               "branch": a.branch or (fl.f.get("branch") or "feat/{ticket}").replace("{ticket}", t), "pins": pins, "round": 0}
         if a.base:
             st["base"] = a.base
@@ -1046,6 +1047,7 @@ def main(argv=None):
     ap.add_argument("action", choices=["start", "wait", "show", "decide", "accept", "stop", "stats", "run", "serve", "selftest"])
     ap.add_argument("tickets", nargs="*")
     ap.add_argument("--cwd")
+    ap.add_argument("--first", action="store_true", help="start: ahead of everything that is queued")
     ap.add_argument("--branch")
     ap.add_argument("--base")
     ap.add_argument("--kind")
@@ -1069,6 +1071,8 @@ def main(argv=None):
             ap.error(f"{t} is not a ticket id")
     if a.action == "stop" and not tickets:
         ap.error("flow stop needs at least one ticket")
+    if a.first and len(tickets) != 1:
+        ap.error("--first goes with one ticket")
     if a.action in ("decide", "accept", "run") and len(tickets) != 1:
         ap.error(f"flow {a.action} takes one ticket")
     if a.action in ("decide", "accept") and not (a.text or "").strip():
