@@ -473,13 +473,16 @@ class Run:
         """Run one lane to a usable answer. A held budget, a rate limit or a crash moves to the next model;
         a full machine waits. `accept(message)` says what is wrong with an answer, or None."""
         n = len([x for x in os.listdir(os.path.join(self.pack, "flow")) if x.startswith(step)]) if os.path.isdir(os.path.join(self.pack, "flow")) else 0
-        avoid, tried, held_since = set(avoid), [], None
+        avoid, tried, broke, held_since = set(avoid), [], [], None
         while True:
             left = self.choices(role, avoid, unlike)
             if not left or len(tried) >= TRIES:
                 raise NeedsPM("lane", f"no model finished the {step} step. Tried: {'; '.join(tried) or 'none is enabled for ' + role}", self.st["step"])
             can, states = self.can_run(left, unlike, rather_not)
             if not can:
+                if broke:       # waiting cannot repair a crash, and calling it a budget problem hides it
+                    raise NeedsPM("crash", f"the {step} step failed, not for quota, and every other model is out of budget. Tried: {'; '.join(tried)}",
+                                  self.st["step"])
                 if not held_since:
                     self.say(f"{step}: every model is out of budget, waiting")
                     held_since = time.time()
@@ -525,6 +528,8 @@ class Run:
             self.say(f"{step}: {name_of(c)} did not finish: {str(bad)[:160]}")
             self.log_row(role, c, "lane_failed", step, os.path.join(out, "result.json"), str(bad)[:200])
             tried.append(f"{name_of(c)} ({str(bad)[:120]})")
+            if not res.get("rateLimited"):
+                broke.append(name_of(c))
             avoid.add(f"{c['executor']}:{c['model']}")
 
     def log_row(self, role, c, outcome, step, result=None, reason=None, extra=()):
@@ -1337,9 +1342,11 @@ def selftest(check):
         with open(os.path.join(d, "result.json"), "w") as f:
             f.write("{}")
         check("flow: a finished session is not", quiet_lanes(fl.pack("AB-13")), [])
+        fl, st = case("AB-14", {"build": [{"rc": 1, "error": "ReferenceError"}]}, held=["y"])
+        check("flow: a crash with no other model to run is not called a budget wait", (st["step"], st["waiting"]["reason"]), ("needs_pm", "crash"))
         fl, st = case("AB-11", {}, "too short")
         check("flow: a thin ticket is not built", (st["step"], st["waiting"]["reason"]), ("needs_pm", "ticket"))
-        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 13 ticket(s), 0 landed")
+        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 14 ticket(s), 0 landed")
     finally:
         fc.STATE_HOME, fc.load_registry, FLEET, old_home, time.sleep = keep
         time.time = real_time

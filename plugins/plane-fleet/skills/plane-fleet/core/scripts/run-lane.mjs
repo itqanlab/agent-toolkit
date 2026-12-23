@@ -730,6 +730,11 @@ async function run(opts) {
   fleetctl(["budget", "lane-start", executor, "--cwd", cwd]);
 
   const child = spawn(bin, argv, { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
+  // The agent runs in its own process group, so it outlives a crash of this script and keeps writing in the
+  // worktree next to the lane that replaces it (2026-12-23). Whatever ends this script ends the agent.
+  process.on("exit", () => {
+    if (child.exitCode === null && child.signalCode === null) { try { process.kill(-child.pid, "SIGKILL"); } catch {} }
+  });
   const errOut = createWriteStream(paths.stderr);
   let threadId = null; let sessionId = null; let tokenUsage = null; let cliResult = null; let agyResult = null;
   const textParts = new Map(); const order = [];
