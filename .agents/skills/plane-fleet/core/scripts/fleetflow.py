@@ -1047,7 +1047,7 @@ def wait(fl, timeout):
         if due:
             for s in due:
                 print(line(s))
-                s["waiting"]["told"] = True
+                s.setdefault("waiting", {})["told"] = True      # one odd state must not silence every ticket
                 fl.save(s)
             return 0
         quiet = [(s, d) for s in states if s["step"] in OPEN_STEPS for d, _ in quiet_lanes(fl.pack(s["ticket"])) if not os.path.exists(os.path.join(d, "quiet-told"))]

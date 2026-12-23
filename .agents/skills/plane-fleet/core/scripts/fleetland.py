@@ -124,8 +124,8 @@ def twice(fl, st, what, step, say):
     return ok, out
 
 
-def take_again(fl, st):
-    """Undo a send-back of this command, when the ticket is still as it passed."""
+def take_again(fl, st, dry=False):
+    """Undo a send-back of this command, when the ticket is still as it passed. A dry run only looks."""
     rep = os.path.basename(st.get("report") or "")
     if st["step"] not in ("queued", "stopped") or st.get("enter") != "fix" or rep != f"land-{st['head'][:7]}.md":
         raise Stop(f"{st['ticket']}: --again is for a ticket that a landing sent back and nobody has worked on since "
@@ -134,8 +134,10 @@ def take_again(fl, st):
         raise Stop(f"{st['ticket']}: its runner has started. Stop it first: fleet flow stop {st['ticket']}")
     for k in ("enter", "report", "pid"):
         st.pop(k, None)
-    st["step"] = "passed"
-    fl.save(st, "land_again")
+    # `told`: the PM is landing it at this moment, so `flow wait` has nothing to say about it
+    st.update(step="passed", waiting={"reason": "passed", "text": f"passed at {st['head'][:9]}: fleet land {st['ticket']}", "told": True})
+    if not dry:
+        fl.save(st, "land_again")
 
 
 def pr_text(fl, st):
@@ -189,7 +191,7 @@ def merge_pr(fl, st, sha):
 def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print, again=False):
     st = fl.load(t)
     if st and again and st["step"] != "passed":
-        take_again(fl, st)
+        take_again(fl, st, dry)
     if not st or st["step"] != "passed":
         raise Stop(f"{t}: it has not passed its check (step {st['step'] if st else 'not in the flow'})")
     if fl.trunk in prod_branches(fl.cfg):
@@ -338,6 +340,8 @@ elif a[:2] == ["pr", "view"]: print(json.dumps({"state": "MERGED", "mergeCommit"
 
 
 def selftest(check):
+    import contextlib
+    import io
     import shutil
     import tempfile
     global GH, RETRY_WAIT
@@ -458,6 +462,12 @@ def selftest(check):
         check("land: --again takes no commit that nobody checked", (go("LD-11", again=True)[0], "nobody checked" in go("LD-11")[1]), (3, True))
         g("reset", "-q", "--hard", "HEAD~1", cwd=wt)
         fl.save({**st, "step": "stopped"})
+        check("land: --again with a dry run changes nothing", (go("LD-11", again=True, dry=True)[0], ff.Flow(repo).load("LD-11")["step"]), (0, "stopped"))
+        take_again(fl, fl.load("LD-11"))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = ff.wait(ff.Flow(repo), 0)
+        check("land: flow wait can read a ticket that lands again", (code in (0, 4, 5), "LD-11" in out.getvalue()), (True, False))
+        fl.save({**fl.load("LD-11"), "step": "stopped", "enter": "fix", "report": st["report"]})
         check("land: --again lands the commit that passed", (go("LD-11", again=True)[0], ff.Flow(repo).load("LD-11")["step"]), (0, "landed"))
         os.remove(flaky)
         fl = ticket("LD-6", "f.txt", "f\n")
