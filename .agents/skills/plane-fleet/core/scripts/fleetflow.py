@@ -123,14 +123,31 @@ def name_of(c):
     return f"{c['executor']}:{c['model']}" + (f"@{c['effort']}" if c.get("effort") else "")
 
 
+DEMO_LINE_RX = re.compile(r"(?im)^[\s\W]*(?:approved\s+)?demo[^:\n]{0,30}:\s*(.+)$")
+
+
 def demo_of(text):
     """The demo a ticket must match, or None. A `Demo:` line decides; without one, a named demo file does."""
-    m = re.search(r"(?im)^[\s\W]*(?:approved\s+)?demo[^:\n]{0,30}:\s*(.+)$", text or "")
+    m = DEMO_LINE_RX.search(text or "")
     if m:
         v = m.group(1).strip().strip("*").strip()
         return None if re.match(r"(?i)(none|no\b|n/a|not needed|does not apply|-$)", v) else v
     m = re.search(r"[\w./-]*demo[\w.-]*\.html[^\s,;)]*", text or "", re.I)
     return m.group(0) if m else None
+
+
+def named_demo(pack):
+    """The demo of the ticket in this pack, or None. The builder's brief, the build and the gate all ask here. The ticket
+    comes before the work pack, and `Demo: none` is an answer: a work pack also names demos of the parent ticket."""
+    for n in ("ticket.md", "work-pack.md"):
+        try:
+            with open(os.path.join(pack, n)) as f:
+                text = f.read()
+        except OSError:
+            continue
+        if DEMO_LINE_RX.search(text) or demo_of(text):
+            return demo_of(text)
+    return None
 
 
 def demo_pairs(pack):
@@ -391,7 +408,8 @@ class Run:
         return "".join(f"\nRead `{f}` before you touch {', '.join(g)}." for f, g in by.items() if f) + ("\n" if by else "")
 
     def demo(self):
-        return demo_of(self.saved_ticket())
+        self.saved_ticket()
+        return named_demo(self.pack)
 
     def demo_block(self):
         d = self.demo()
