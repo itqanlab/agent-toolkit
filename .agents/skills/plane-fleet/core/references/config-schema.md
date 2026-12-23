@@ -83,7 +83,8 @@ by key; lists and plain values replace.
     "environments": [
       { "name": "dev",  "branch": "develop", "url": "https://dev.example.com", "health": "https://api.dev.example.com/v1/health",
         "trigger": "ssh deploy@app-server-1 ./deploy-dev.sh {sha}",   // OPTIONAL, `fleet deploy dev --sha <sha>`
-        "health_commit_field": "build.commit" },                       // OPTIONAL
+        "health_commit_field": "build.commit",                         // OPTIONAL
+        "status": "ssh deploy@app-server-1 ./build-status.sh {sha} {since}" },   // OPTIONAL
       { "name": "prod", "branch": "main",    "url": "https://app.example.com", "health": "https://api.example.com/v1/health" }
     ]
     // trigger: a shell command `fleet deploy` runs with bash in the repo; {sha} becomes the full
@@ -93,6 +94,9 @@ by key; lists and plain values replace.
     //   deploy.environments entries merge into the repo's by "name", not as a replaced list.
     // health_commit_field: dotted path to the deployed commit in the health JSON. Default: tries
     //   commit, version.commit, gitSha. Either side may be a short sha (prefix match, 7 or more).
+    // status: asked between two health polls. Exit 3 = the platform's build of {sha} failed, and what
+    //   it prints is the reason; any other exit = wait on. {since} is the UTC time the deploy began:
+    //   leave out older builds of the same commit. Without it a failed build is a 15 minute wait.
   },
 
   "client": {                            // usually lives in the per-user override, not the repo
@@ -261,13 +265,17 @@ by key; lists and plain values replace.
       "branch": "feat/{ticket}",
       "plane": true,                     // false: do not move the ticket on the board
       "gate_cmd": "pnpm quality:pre-push",       // `fleet land`: run after the trunk is merged in. Leave it out when the push hook runs the same
+      "build_cmd": "pnpm nx affected -t build --base={trunk} --configuration=production",   // `fleet land`: run before every
+                                         // merge, on what will be merged. Name the build that the deploy makes: with CI
+                                         // skipped nothing else runs it, and a size limit fails only there
       "trunk_workflow": "nightly-full.yml",      // `fleet land`: when its last run on the trunk failed, nothing lands
                                          // but the ticket that repairs it. Point it at the full daily test run
       "trunk_event": "schedule",         // count only runs started this way; a push run that skipped the suites proves nothing
       "land_on_known_red": false,        // the owner's switch: a red run whose failures all have tickets does not hold
                                          // other landings (`fleet land known-red`); a newer red run does
       "pr_labels": [], "merge_subject": "{title} (#{pr})",
-      "deploy_env": "dev"                // `fleet land` deploys here after each merge; empty = no deploy
+      "deploy_env": "dev"                // `fleet land` deploys here after each merge; empty = no deploy. A failed deploy
+                                         // holds the next landing until the environment serves that commit
     },
     "size": {                            // OPTIONAL, `fleet size` and the size gate (fleetsize.py). Defaults shown
       "ceiling_lines": 2000,             // code lines (tests, docs, lock files, snapshots counted apart)

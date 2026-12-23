@@ -67,6 +67,7 @@ or the user says stop. A question from the owner is not a stop order: answer it 
   commit, deploys to the dev environment when the config says so. Each ticket lands alone, as soon as it passes.
 - Exit 4: it went back to its owner by itself. When the log shows a full machine or the network and not its code: `fleet flow stop <T>`, then `fleet land <T> --again`. When the line names files that came in from the trunk: read whose fault it is before the owner starts. An earlier ticket's fault is repaired once, by one ticket that you put first, and the others wait for it. Exit 3: read the line. It says what to do.
 - Red trunk: nothing lands but the ticket that repairs it (`--fixes-trunk`). Queue that one first. Where the owner set `fleet.flow.land_on_known_red`: read the red run, file every failure that has no ticket, then `fleet land known-red <RUN> --tickets ...`. Passed tickets land until a newer run is red.
+- Merged but not live: the deploy prints the platform's reason when the project has a `status` command. File the repair, `fleet flow start <T> --first`, and land it with `--fixes-trunk`. Other landings are refused until the environment serves the commit.
 - Production is the owner's word, every time. `core/pm/skills/deploy-and-done.md` has the release steps.
 - Set `Done` in Plane when the change is deployed where the project says it counts, and tell the client only then.
 

@@ -13,8 +13,10 @@ One at a time per project (a lock), in this order, and it stops at the first thi
      when the push hook runs the same checks. A red gate or push runs once more before anyone is called: on a busy
      machine tests run out of time. A conflict, or red twice, goes back to the ticket's owner with the log, and the
      check runs again on the fix
+     fleet.flow.build_cmd runs too, also when nothing had to be merged in: the build that the deploy will make
   4. open the pull request from <pack>/pr.md, or use the open one, and merge it at exactly that commit
-  5. with --deploy or fleet.flow.deploy_env: `fleet deploy <env> --sha <merge>`
+  5. with --deploy or fleet.flow.deploy_env: `fleet deploy <env> --sha <merge>`. When that fails, the next landing
+     is refused until the environment serves that commit. --fixes-trunk lands the repair
   6. remove the ticket's worktrees that hold nothing unsaved
 
 --again: this ticket was sent back by a landing whose cause was not in its code (a full machine, the network) and
@@ -218,7 +220,7 @@ def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print, again=Fals
         raise Stop(f"{t}: {fl.trunk} is a production branch. A person merges there, never this command")
     if os.environ.get("FLEET_UNATTENDED") == "1" and "merge" not in ((fl.fleet.get("unattended") or {}).get("allow") or []):
         raise Stop(f"{t}: nobody is here and `merge` is not in fleet.unattended.allow. It waits for an attended PM")
-    red = None if fixes_trunk else trunk_red(fl)
+    red = None if fixes_trunk else trunk_red(fl) or (None if dry else not_live(fl))
     if red:
         raise Stop(f"{t}: {red}")
     # like every fleet session: a gate or a push hook that calls Nx would leave its daemon running after the worktree is gone
@@ -240,8 +242,25 @@ def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print, again=Fals
         say(f"{t}: would land {remote[:9]}" + (f" after merging {behind} commit(s) of {fl.trunk}" if behind != "0" else ""))
         return 0
     sha = remote
+    ff.sh(["git", "merge", "-q", "--ff-only", f"{fl.remote}/{st['branch']}"], cwd=wt)
+
+    def must_pass(name, cmd):
+        """Run one configured command on what will be merged. Red twice goes back to the owner."""
+        log = os.path.join(fl.pack(t), f"land-{name}.log")
+        say(f"{t}: running the {name} ({log})")
+
+        def once():
+            with open(log, "w") as f:
+                rc = subprocess.run(["bash", "-lc", cmd.replace("{trunk}", trunk)], cwd=wt, stdout=f, stderr=subprocess.STDOUT).returncode
+            return rc == 0, "".join(open(log, errors="replace").readlines()[-60:])
+        ok, tail = twice(fl, st, f"the {name}", once, say)
+        if ok:
+            return
+        ff.sh(["git", "reset", "-q", "--keep", remote], cwd=wt)     # our own merge commit, never pushed
+        short, long = blame(run, fl, remote, trunk, tail)
+        send_back(fl, st, f"the {name} fails" + (f" once {fl.trunk} is merged in" if behind != "0" else "") + short,
+                  f"{long}Merge `{trunk}`, then make `{cmd}` pass. Log: {log}\n\n```\n{tail}\n```")
     if behind != "0":
-        ff.sh(["git", "merge", "-q", "--ff-only", f"{fl.remote}/{st['branch']}"], cwd=wt)
         # --no-ff: a machine whose git config says merge.ff=only would refuse the merge
         # Git's own wording: commit-msg checkers let a merge pass, while a made-up "chore: ..." breaks a project's rules.
         code, out, err = ff.sh(["git", "merge", "--no-ff", "--no-edit", "-m", f"Merge {fl.trunk} into {st['branch']}", trunk], cwd=wt, timeout=600)
@@ -251,22 +270,13 @@ def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print, again=Fals
             if not files:
                 raise Stop(f"{t}: cannot merge {fl.trunk}: {(err or out)[-300:]}")
             send_back(fl, st, f"it conflicts with {fl.trunk}", f"Merge `{trunk}` into the branch and keep both sides' behaviour. Conflicts:\n{files}")
-        gate = fl.f.get("gate_cmd")
-        if gate:
-            log = os.path.join(fl.pack(t), "land-gate.log")
-            say(f"{t}: {fl.trunk} merged in, running the gate ({log})")
-
-            def run_gate():
-                with open(log, "w") as f:
-                    rc = subprocess.run(["bash", "-lc", gate], cwd=wt, stdout=f, stderr=subprocess.STDOUT).returncode
-                return rc == 0, "".join(open(log, errors="replace").readlines()[-60:])
-            ok, tail = twice(fl, st, "the gate", run_gate, say)
-            if not ok:
-                ff.sh(["git", "reset", "-q", "--keep", remote], cwd=wt)     # our own merge commit, never pushed
-                short, long = blame(run, fl, remote, trunk, tail)
-                send_back(fl, st, f"the gate fails once {fl.trunk} is merged in{short}",
-                          f"{long}Merge `{trunk}`, then make `{gate}` pass. Log: {log}\n\n```\n{tail}\n```")
-
+        say(f"{t}: {fl.trunk} merged in")
+        if fl.f.get("gate_cmd"):
+            must_pass("gate", fl.f["gate_cmd"])
+    # Not only after a merge: the check runs lint, types and tests, and a size limit of the production build is in none of them.
+    if fl.f.get("build_cmd"):
+        must_pass("build", fl.f["build_cmd"])
+    if behind != "0":
         def push():
             code, out, err = ff.sh(["git", "push", "-q", fl.remote, f"HEAD:{st['branch']}"], cwd=wt, timeout=3600)
             return code == 0, (out + chr(10) + err)[-4000:]
@@ -295,7 +305,11 @@ def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print, again=Fals
         code, out, err = ff.sh([ff.FLEET, "deploy", env, "--sha", merged, "--cwd", fl.repo], timeout=1800)
         say(out or err)
         if code:
-            raise Stop(f"{t}: merged, but the {env} deploy did not finish (exit {code}). Nothing else lands until it does")
+            fl.fc.write_jsonl(held_path(fl), [{"ts": ff.now(), "ticket": t, "env": env, "sha": merged}])
+            raise Stop(f"{t}: merged, but the {env} deploy did not finish (exit {code}). Nothing else lands until it does, "
+                       f"except its repair with --fixes-trunk")
+        if os.path.exists(held_path(fl)):
+            os.remove(held_path(fl))
     return 0
 
 
@@ -331,6 +345,23 @@ def main(argv=None):
         return getattr(e, "code", 3)
     finally:
         fl.drop(lock)
+
+
+def held_path(fl):
+    return fl.fc.state_file("deploy-held", fl.project)
+
+
+def not_live(fl):
+    """Why the last merge still holds the next one, or None. Asked from the environment itself: somebody may have repaired it."""
+    row = (fl.fc.read_jsonl(held_path(fl)) or [None])[-1]
+    if not row:
+        return None
+    code, _, _ = ff.sh([ff.FLEET, "deploy", row["env"], "--sha", row["sha"], "--no-trigger", "--timeout", "0", "--cwd", fl.repo], timeout=120)
+    if code == 0:
+        os.remove(held_path(fl))
+        return None
+    return (f"{row['env']} does not serve {row['ticket']} ({row['sha'][:9]}) yet, its deploy failed. One more merge would only fail there too. "
+            f"Land the ticket that repairs it with --fixes-trunk")
 
 
 def run_selftest():
@@ -467,6 +498,35 @@ def selftest(check):
             with open(flaky, "w") as f:
                 f.write(f'#!/bin/sh\necho "$NX_DAEMON" > {mark}-daemon\nn=$(cat {mark})\n[ "$n" -gt 0 ] || exit 0\necho $((n - 1)) > {mark}\necho "timed out: l.txt:3 and k.txt:1" >&2\nexit 1\n')
             os.chmod(flaky, 0o755)
+        cfg["fleet"]["flow"]["build_cmd"] = "echo {trunk} > built.log; test ! -e big.scss"
+        cfg["fleet"]["flow"]["deploy_env"] = "dev"
+        put(".plane/config.json", json.dumps(cfg))
+        ticket("LD-14", "big.scss", "too big\n")
+        put(".plane/config.json", json.dumps(cfg))
+        code, why = go("LD-14")
+        check("land: a branch whose production build fails goes back before the merge, also with nothing to merge in",
+              (code, "the build fails" in why, "once main" in why, ff.Flow(repo).load("LD-14")["enter"]), (4, True, False, "fix"))
+        serves = lambda ok: open(os.path.join(d, "serves"), "w").write("0" if ok else "1")
+        ff.FLEET = os.path.join(d, "fleet-deploy")
+        with open(ff.FLEET, "w") as f:
+            f.write(f'#!/bin/sh\n[ "$1" = deploy ] || exit 0\necho "$@" >> {d}/deploys\nexit $(cat {d}/serves)\n')
+        os.chmod(ff.FLEET, 0o755)
+        for n in ("LD-15", "LD-16", "LD-17"):
+            ticket(n, f"{n}.txt", "x\n")
+            put(".plane/config.json", json.dumps(cfg))
+        serves(False)
+        code, why = go("LD-15")
+        check("land: merged, and the deploy failed", (code, "--fixes-trunk" in why, ff.Flow(repo).load("LD-15")["step"]), (3, True, "landed"))
+        code, why = go("LD-16")
+        check("land: then nothing else is merged", (code, "does not serve LD-15" in why, ff.Flow(repo).load("LD-16")["step"]), (3, True, "passed"))
+        check("land: and asking does not deploy again", "--no-trigger" in open(os.path.join(d, "deploys")).read().splitlines()[-1], True)
+        check("land: except the repair", (go("LD-16", fixes_trunk=True)[0], ff.Flow(repo).load("LD-16")["step"]), (3, "landed"))
+        serves(True)
+        check("land: once the environment serves it, the next one lands", (go("LD-17")[0], os.path.exists(held_path(ff.Flow(repo)))), (0, False))
+        ff.FLEET = "true"
+        for k in ("build_cmd", "deploy_env"):
+            del cfg["fleet"]["flow"][k]
+        put(".plane/config.json", json.dumps(cfg))
         ticket("LD-10", "j.txt", "j\n")
         ticket("LD-11", "k.txt", "k\n")
         ticket("LD-12", "l.txt", "l\n")
