@@ -505,7 +505,9 @@ def open_spawns(rows, now=None, project=None, window_s=OPEN_SPAWN_S, lane_alive=
         else:
             done = any(x.get("ticket") == r.get("ticket") and x.get("role") == r.get("role") and (u or 0) >= t
                        for u, x in results)
-        if lane_alive and (r.get("executor") or "claude") != "claude":
+        # An agent inside the PM's session has no process of its own. Every other session has one, a Claude lane of
+        # the flow too: 47 refused starts of one ticket counted as running and shut the gate (2026-12-23).
+        if lane_alive and ((r.get("executor") or "claude") != "claude" or str(r.get("reason") or "").startswith("flow: ")):
             key = (r.get("ticket"), r.get("role"))
             # the process is the truth for a lane, and one process is one session however many
             # spawn rows its ticket and role have in the window
@@ -779,6 +781,9 @@ def selftest(check=None):
     lane_log = [{"ts": at(10), "outcome": "spawn", "role": "engineer", "ticket": "P-1", "executor": "codex"},
                 {"ts": at(10), "outcome": "spawn", "role": "tester", "ticket": "P-2", "executor": "codex"},
                 {"ts": at(10), "outcome": "spawn", "role": "tester", "ticket": "P-3"}]
+    flow_log = [{"ts": at(m), "outcome": "spawn", "role": "engineer", "ticket": "P-4", "executor": "claude", "reason": "flow: build"} for m in range(1, 30)]
+    check("res: refused starts of a Claude lane do not count, a live one counts once",
+          (open_spawns(flow_log, now, lane_alive=lambda t, ro: False), open_spawns(flow_log, now, lane_alive=lambda t, ro: True)), (0, 1))
     os.environ["FLEET_LANE"] = "P-2:tester"
     check("res: a lane asking from inside leaves itself out",
           open_spawns(lane_log, now, lane_alive=lambda t, ro: True), 2)

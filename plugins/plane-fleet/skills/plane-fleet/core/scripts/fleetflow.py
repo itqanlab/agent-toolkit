@@ -58,6 +58,8 @@ OPEN_STEPS = ("queued", "attack", "build", "check", "fix")
 WAIT_STEPS = ("needs_pm", "passed")
 TRIES = 3
 QUIET_MIN = int(os.environ.get("FLEET_FLOW_QUIET_MIN") or 25)   # minutes without an event before somebody should look
+pause = time.sleep          # the real one: the self-test runs the long waits on its own clock
+REFUSED_MIN = int(os.environ.get("FLEET_FLOW_REFUSED_MIN") or 10)     # a start refused for this long is told to the PM once
 HELD_MAX = 2 * 3600     # seconds with no model to run on before the PM hears of it
 
 
@@ -505,15 +507,15 @@ class Run:
                 argv += ["--sandbox", sandbox]
             if c.get("effort"):
                 argv += ["--effort", c["effort"]]
-            self.say(f"{step}: {name_of(c)}")
-            self.log_row(role, c, "spawn", step)
             env = dict(os.environ, FLEET_FLOW=self.t, FLEET_PACE_OK="1", FLEET_OWNER_MODEL=f"{c['executor']}:{c['model']}")
-            with open(os.path.join(out, "lane.log"), "w") as lf:
-                rc = subprocess.run(argv, cwd=cwd, stdout=lf, stderr=subprocess.STDOUT, env=env).returncode
+            rc, ran = self.run_lane(argv, cwd, out, env, lambda: self.started(role, c, step))
             res = self.fl.fc.read_json(os.path.join(out, "result.json"), {}) or {}
             msg = res.get("lastMessage") or ""
             mins = round((res.get("durationMs") or 0) / 60000, 1)
             if rc == 75 and not res.get("rateLimited") and not res.get("budget") and "at capacity" not in (res.get("error") or ""):
+                if not ran:
+                    n -= 1          # nothing ran: the next try takes the same folder
+                    self.refused(step, res.get("error") or "the runner answered 75")
                 time.sleep(60)      # the machine or the slot is full: same model again
                 continue
             bad = None if rc == 0 else (res.get("error") or res.get("status") or f"exit {rc}")
@@ -531,6 +533,39 @@ class Run:
             if not res.get("rateLimited"):
                 broke.append(name_of(c))
             avoid.add(f"{c['executor']}:{c['model']}")
+
+    def run_lane(self, argv, cwd, out, env, on_start):
+        """(exit code, did a session start). The runner writes started.json once every gate has let it through.
+        Only then is it a spawn: a row for a refused start counts as a running session and shuts the gate."""
+        mark, ran = os.path.join(out, "started.json"), False
+        with open(os.path.join(out, "lane.log"), "w") as lf:
+            p = subprocess.Popen(argv, cwd=cwd, stdout=lf, stderr=subprocess.STDOUT, env=env)
+            try:
+                rc = None
+                while rc is None:
+                    pause(0.2)
+                    rc = p.poll()
+                    if not ran and (os.path.exists(mark) or rc not in (None, 75)):
+                        ran = True
+                        on_start()
+            except BaseException:
+                p.kill()
+                raise
+        return rc, ran
+
+    def started(self, role, c, step):
+        self.say(f"{step}: {name_of(c)}")
+        self.log_row(role, c, "spawn", step)
+        if self.st.pop("refused", None):
+            self.fl.save(self.st, "started", step=step)
+
+    def refused(self, step, why):
+        """Once per wait, in the state: `flow show` and `flow wait` read it there."""
+        why = re.sub(r"^NOT STARTED: ", "", str(why))[:300]
+        if not self.st.get("refused"):
+            self.say(f"{step}: not started, tries again every minute: {why}")
+            self.st["refused"] = {"since": now(), "why": why}
+            self.fl.save(self.st, "refused", step=step, why=why)
 
     def log_row(self, role, c, outcome, step, result=None, reason=None, extra=()):
         argv = [FLEET, "log", "add", "--ticket", self.t, "--role", role, "--kind", self.st.get("kind") or "feature", "--executor", c["executor"],
@@ -912,6 +947,19 @@ def quiet_lanes(pack):
     return out
 
 
+def refused_long(fl, s):
+    """The start was refused for REFUSED_MIN and the PM has not heard of this wait yet."""
+    import calendar
+    r = s.get("refused")
+    if not r or time.time() - calendar.timegm(time.strptime(r["since"][:19], "%Y-%m-%dT%H:%M:%S")) < REFUSED_MIN * 60:
+        return False
+    try:
+        with open(os.path.join(fl.pack(s["ticket"]), "flow", "refused-told")) as f:
+            return f.read() != r["since"]
+    except OSError:
+        return True
+
+
 def line(s, fl=None):
     lanes = s.get("lanes") or []
     mins = sum(x.get("minutes") or 0 for x in lanes)
@@ -919,6 +967,8 @@ def line(s, fl=None):
     tail = f" · {w.get('reason')}: {w.get('text')}" if s["step"] in WAIT_STEPS and w else ""
     if s.get("held") and s["step"] in OPEN_STEPS:
         tail += f" · WAITING FOR BUDGET since {s['held']['since'][11:16]}Z: {', '.join(s['held']['models'])}"
+    if s.get("refused") and s["step"] in OPEN_STEPS and s["step"] != "queued":
+        tail += f" · NOT STARTED since {s['refused']['since'][11:16]}Z: {s['refused']['why']}"
     if fl and s["step"] in OPEN_STEPS:
         tail += "".join(f" · QUIET for {m} min: {os.path.basename(d)}" for d, m in quiet_lanes(fl.pack(s["ticket"])))
     return (f"{s['ticket']} · {s['step']} · round {s.get('round', 0)} · {len(lanes)} session(s), {mins:.0f} min"
@@ -942,6 +992,13 @@ def wait(fl, timeout):
                 open(os.path.join(d, "quiet-told"), "w").close()
                 print(f"{line(s, fl)}\n  Look at {d}: the last events and the processes. A long command is fine. If it hangs: "
                       f"fleet flow stop {s['ticket']}, then start it again with --from.")
+            return 0
+        shut = [s for s in states if s["step"] in OPEN_STEPS and s["step"] != "queued" and refused_long(fl, s)]
+        if shut:
+            for s in shut:
+                with open(os.path.join(fl.pack(s["ticket"]), "flow", "refused-told"), "w") as f:
+                    f.write(s["refused"]["since"])
+                print(f"{line(s)}\n  It keeps trying. Compare with `fleet status`: when the machine has room and nothing runs, the gate is wrong.")
             return 0
         if not [s for s in states if s["step"] in OPEN_STEPS]:
             print("nothing is queued or running")
@@ -1177,6 +1234,8 @@ if act.get("commit"):
     open(os.path.join(cwd, "code.txt"), "a").write(f"{step} {n}\n"); g("add", "-A"); g("commit", "-qm", step)
     if act.get("push", True): g("push", "-q", "origin", "HEAD")
 rc = act.get("rc", 0)
+if rc != 75:
+    open(os.path.join(out, "started.json"), "w").write("{}")
 json.dump({"status": "completed" if rc == 0 else "failed", "error": act.get("error"), "rateLimited": act.get("limited", False),
            "lastMessage": act.get("say", ""), "durationMs": 60000, "usage": {"output_tokens": 1}}, open(os.path.join(out, "result.json"), "w"))
 sys.exit(rc)
@@ -1378,11 +1437,22 @@ def selftest(check):
                   [fl.load("AB-15").get(k) for k in ("lanes", "added")] == [before["lanes"], before["added"]] and len(before["lanes"]) > 0, True)
         finally:
             globals()["ensure_serving"] = serving
+        calls = os.path.join(home, "calls.txt")
+        open(calls, "w").close()
+        fl, st = case("AB-16", {"build": [{"rc": 75, "error": "NOT STARTED: the machine gate admits no heavy lane now"}] * 3 + [{"commit": 1}], **both})
+        with open(calls) as f:
+            spawns = [x for x in f if "--outcome spawn" in x and "flow: build" in x]
+        check("flow: a refused start is no spawn and uses no folder, and the ticket goes on when there is room",
+              (st["step"], len(spawns), "refused" in st, sorted(x for x in os.listdir(os.path.join(fl.pack("AB-16"), "flow")) if x.startswith("build"))),
+              ("passed", 1, False, ["build-1"]))
+        st.update(step="build", refused={"since": "2026-01-01T00:00:00Z", "why": "no room"})
+        check("flow: a long refusal is told once", (refused_long(fl, st), "NOT STARTED since 00:00Z: no room" in line(st), quiet(open_told, fl, st), refused_long(fl, st)),
+              (True, True, None, False))
         fl, st = case("AB-14", {"build": [{"rc": 1, "error": "ReferenceError"}]}, held=["y"])
         check("flow: a crash with no other model to run is not called a budget wait", (st["step"], st["waiting"]["reason"]), ("needs_pm", "crash"))
         fl, st = case("AB-11", {}, "too short")
         check("flow: a thin ticket is not built", (st["step"], st["waiting"]["reason"]), ("needs_pm", "ticket"))
-        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 15 ticket(s), 0 landed")
+        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 16 ticket(s), 0 landed")
     finally:
         fc.STATE_HOME, fc.load_registry, FLEET, old_home, time.sleep = keep
         time.time = real_time
@@ -1390,6 +1460,11 @@ def selftest(check):
         if old_home:
             os.environ["PLANE_FLEET_HOME"] = old_home
         shutil.rmtree(d, ignore_errors=True)
+
+
+def open_told(fl, s):
+    with open(os.path.join(fl.pack(s["ticket"]), "flow", "refused-told"), "w") as f:
+        f.write(s["refused"]["since"])
 
 
 def quiet(fn, *a):
