@@ -12,13 +12,16 @@ Stages, one line each, then DEPLOYED or FAILED:
   2. run the env's `trigger` with bash in DIR, `{sha}` replaced by the full sha (skipped with
      --no-trigger or when no trigger is set, for a platform that deploys on push). Output lines
      are printed with secret-looking values masked; the exit code is printed.
-  3. poll `health` every 15 s until the commit it reports matches the sha, or the timeout
+  3. poll `health` every 15 s until the commit it reports matches the sha, or the timeout. With a `status` command it
+     stops as soon as the platform says that the build failed, and prints the platform's reason
   4. `url` and `health` both return 200
 Exit 0 deployed, 1 failed, 2 usage (unknown env, no sha), 3 refused.
 
 Config (`deploy.environments[]` in .plane/config.json, by name):
   trigger              shell command; reads its own secrets (an ssh call to a server script)
   health_commit_field  dotted path into the health JSON; default tries commit, version.commit, gitSha
+  status               shell command asked between two polls, `{sha}` replaced, `{since}` too (UTC, when this deploy began).
+                       Exit 3: the platform's build of that sha failed, and the output is the reason. Any other exit: wait on
 The per-user override may hold `trigger` for an env; its environments merge by name.
 Standard library only. Python 3.9.
 """
@@ -99,6 +102,18 @@ def deployed_commit(body, field=None):
     return None
 
 
+def build_failed(cmd, sha, since, cwd):
+    """The platform's reason when it says that the build failed (exit 3), else None. A command that cannot answer proves nothing."""
+    if not cmd:
+        return None
+    try:
+        r = subprocess.run(["bash", "-c", cmd.replace("{sha}", sha).replace("{since}", since)], cwd=cwd, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=30)
+    except subprocess.TimeoutExpired:
+        return None
+    return r.stdout.strip().splitlines()[-20:] if r.returncode == 3 else None
+
+
 def deploy(env, sha, cwd, timeout=900, interval=15, trigger=True, say=print):
     """Run stages 2-4 for one env. Returns (exit code, stages)."""
     stages = []
@@ -113,6 +128,8 @@ def deploy(env, sha, cwd, timeout=900, interval=15, trigger=True, say=print):
         return code, stages
 
     start = time.time()
+    # a minute of slack for the two clocks; without a trigger the build may have begun long before this command
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(start - 60 if trigger and env.get("trigger") else 0))
     cmd = env.get("trigger")
     if not trigger:
         stage("trigger", None, "skipped (--no-trigger)")
@@ -145,6 +162,12 @@ def deploy(env, sha, cwd, timeout=900, interval=15, trigger=True, say=print):
         if same_commit(seen, sha):
             stage("commit", True, f"{health} reports {seen[:12]} after {int(time.time() - start)} s")
             break
+        why = build_failed(env.get("status"), sha, since, cwd)
+        if why is not None:
+            for line in why:
+                say("  | " + mask(line))
+            stage("build", False, f"the platform's build of {sha[:12]} failed, seen after {int(time.time() - start)} s")
+            return done(FAILED)
         if time.time() - start + interval > timeout:
             stage("commit", False, f"{health} still reports {(seen or 'no commit')[:12]} (status {status}) after {int(time.time() - start)} s")
             return done(FAILED)
@@ -255,6 +278,15 @@ def selftest(check):
         state["health"] = {"gitSha": "f" * 40}
         code, lines = run(env, timeout=1)
         check("deploy: a health on another commit times out as FAILED", (code, lines[-1].startswith("FAILED")), (FAILED, True))
+        t0 = time.time()
+        code, lines = run({**env, "status": "echo 'style.scss is 943 bytes over, api_token=abc123'; echo {since} {sha} > asked; exit 3"}, timeout=60)
+        text = "\n".join(lines)
+        check("deploy: a build that the platform calls failed stops the wait and gives the reason",
+              (code, "943 bytes over" in text, "abc123" in text, any(l.startswith("build: FAILED") for l in lines), time.time() - t0 < 30),
+              (FAILED, True, False, True, True))
+        check("deploy: the status command gets the sha and the time", re.fullmatch(r"20\d\d-\S+Z " + sha, open(os.path.join(d, "asked")).read().strip()) is not None, True)
+        code, lines = run({**env, "status": "echo no answer; exit 1"}, timeout=1)
+        check("deploy: a status command that cannot answer proves nothing", (code, any(l.startswith("commit: FAILED") for l in lines)), (FAILED, True))
         state["health"], state["web"] = {"commit": sha}, 502
         code, lines = run(env)
         check("deploy: a web url that is not 200 fails", (code, any(l.startswith("url: FAILED") for l in lines)), (FAILED, True))
