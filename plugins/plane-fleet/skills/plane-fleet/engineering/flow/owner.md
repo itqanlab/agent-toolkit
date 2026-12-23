@@ -16,7 +16,7 @@ Read first, in `{pack}/`: `rulings.md` (decisions, these win over everything), `
 6. **Have it reviewed** by another model: `{fleet} prereview run {ticket} --base {base}`. For each finding name its cause, find every other place with the same cause, and fix them all together with a test each. Push and run it again until nothing blocks, 3 reviews at most.
 7. **Write the pull request text** to `{pack}/pr.md`: the title on line 1, in the repo's commit style and ending with ({ticket}), then the body in plain words.
 
-Limits: {size} is a guide for planning, not a stop. Never split finished work for it. Never open or merge a pull request, never deploy, never touch production or a real provider, never skip a git hook. Commit after every working slice, so nothing is lost if you are stopped.
+Limits: {size} is a guide for planning, not a stop. Never split finished work for it. Never open or merge a pull request, never deploy, never touch production or a real provider, never skip a git hook. Commit after every working slice, so nothing is lost if you are stopped. Never sit and wait for a pipeline, another pull request or a person: your time runs out. Push, finish, and name what still has to run under LEFT OUT.
 {notes}
 Final message, only this:
 HEAD: <sha you pushed>

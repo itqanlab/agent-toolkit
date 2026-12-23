@@ -59,6 +59,13 @@ WAIT_STEPS = ("needs_pm", "passed")
 TRIES = 3
 QUIET_MIN = int(os.environ.get("FLEET_FLOW_QUIET_MIN") or 25)   # minutes without an event before somebody should look
 pause = time.sleep          # the real one: the self-test runs the long waits on its own clock
+GO_ON = """An earlier session on this step ran out of its time limit. Its work is in this worktree: read `git log`,
+`git status` and `git diff`, and go on from there. Do not start over. Do not sit and wait for a pipeline or for
+another ticket: push what is done and say in your last message what still has to run.
+Its last words:
+{last}
+
+"""
 REFUSED_MIN = int(os.environ.get("FLEET_FLOW_REFUSED_MIN") or 10)     # a start refused for this long is told to the PM once
 HELD_MAX = 2 * 3600     # seconds with no model to run on before the PM hears of it
 
@@ -475,7 +482,7 @@ class Run:
         """Run one lane to a usable answer. A held budget, a rate limit or a crash moves to the next model;
         a full machine waits. `accept(message)` says what is wrong with an answer, or None."""
         n = len([x for x in os.listdir(os.path.join(self.pack, "flow")) if x.startswith(step)]) if os.path.isdir(os.path.join(self.pack, "flow")) else 0
-        avoid, tried, broke, held_since = set(avoid), [], [], None
+        avoid, tried, broke, held_since, went_on = set(avoid), [], [], None, False
         while True:
             left = self.choices(role, avoid, unlike)
             if not left or len(tried) >= TRIES:
@@ -494,7 +501,9 @@ class Run:
                     raise NeedsPM("budget", f"no model has had budget for the {step} step for {HELD_MAX // 60} min: {', '.join(sorted(states))}", self.st["step"])
                 time.sleep(300)
                 continue
-            self.st.pop("held", None)
+            held_since = None
+            if self.st.pop("held", None):
+                self.fl.save(self.st, "resumed", step=step)
             c = can[0]
             n += 1
             out = os.path.join(self.pack, "flow", f"{step}-{n}")
@@ -508,6 +517,7 @@ class Run:
             if c.get("effort"):
                 argv += ["--effort", c["effort"]]
             env = dict(os.environ, FLEET_FLOW=self.t, FLEET_PACE_OK="1", FLEET_OWNER_MODEL=f"{c['executor']}:{c['model']}")
+            before = self.work_in(cwd)
             rc, ran = self.run_lane(argv, cwd, out, env, lambda: self.started(role, c, step))
             res = self.fl.fc.read_json(os.path.join(out, "result.json"), {}) or {}
             msg = res.get("lastMessage") or ""
@@ -529,10 +539,21 @@ class Run:
                 return c, msg, out
             self.say(f"{step}: {name_of(c)} did not finish: {str(bad)[:160]}")
             self.log_row(role, c, "lane_failed", step, os.path.join(out, "result.json"), str(bad)[:200])
+            if res.get("status") == "timeout" and not went_on and self.work_in(cwd) != before:
+                # Out of time is not out of ability: a finished build waited 38 min for another model (2026-12-23).
+                # Once per step the same model takes its own work further.
+                went_on = True
+                brief = GO_ON.format(last=msg[-1500:] or "(none)") + brief
+                self.say(f"{step}: out of time with work done, {name_of(c)} goes on")
+                continue
             tried.append(f"{name_of(c)} ({str(bad)[:120]})")
             if not res.get("rateLimited"):
                 broke.append(name_of(c))
             avoid.add(f"{c['executor']}:{c['model']}")
+
+    def work_in(self, cwd):
+        """What a session can change: the commit and the files. Equal before and after means it did nothing here."""
+        return self.git("rev-parse", "HEAD", cwd=cwd), self.git("status", "--porcelain", cwd=cwd)
 
     def run_lane(self, argv, cwd, out, env, on_start):
         """(exit code, did a session start). The runner writes started.json once every gate has let it through.
@@ -948,9 +969,9 @@ def quiet_lanes(pack):
 
 
 def refused_long(fl, s):
-    """The start was refused for REFUSED_MIN and the PM has not heard of this wait yet."""
+    """No session could start for REFUSED_MIN, for the machine or for budget, and the PM has not heard of this wait yet."""
     import calendar
-    r = s.get("refused")
+    r = s.get("refused") or s.get("held")
     if not r or time.time() - calendar.timegm(time.strptime(r["since"][:19], "%Y-%m-%dT%H:%M:%S")) < REFUSED_MIN * 60:
         return False
     try:
@@ -997,8 +1018,10 @@ def wait(fl, timeout):
         if shut:
             for s in shut:
                 with open(os.path.join(fl.pack(s["ticket"]), "flow", "refused-told"), "w") as f:
-                    f.write(s["refused"]["since"])
-                print(f"{line(s)}\n  It keeps trying. Compare with `fleet status`: when the machine has room and nothing runs, the gate is wrong.")
+                    f.write((s.get("refused") or s["held"])["since"])
+                print(f"{line(s)}\n  It keeps trying. Compare with `fleet status`: "
+                      + ("when the machine has room and nothing runs, the gate is wrong." if s.get("refused") else
+                         "when a model that this role may use has budget, stop the ticket and start it again with --from."))
             return 0
         if not [s for s in states if s["step"] in OPEN_STEPS]:
             print("nothing is queued or running")
@@ -1236,7 +1259,7 @@ if act.get("commit"):
 rc = act.get("rc", 0)
 if rc != 75:
     open(os.path.join(out, "started.json"), "w").write("{}")
-json.dump({"status": "completed" if rc == 0 else "failed", "error": act.get("error"), "rateLimited": act.get("limited", False),
+json.dump({"status": act.get("status") or ("completed" if rc == 0 else "failed"), "error": act.get("error"), "rateLimited": act.get("limited", False),
            "lastMessage": act.get("say", ""), "durationMs": 60000, "usage": {"output_tokens": 1}}, open(os.path.join(out, "result.json"), "w"))
 sys.exit(rc)
 '''
@@ -1411,6 +1434,7 @@ def selftest(check):
         os.makedirs(d)
         with open(os.path.join(d, "started.json"), "w") as f:
             json.dump({"pid": os.getpid()}, f)
+        os.utime(os.path.join(d, "started.json"), (time.time(),) * 2)       # the test's clock runs ahead of the disk's
         check("flow: a session that just started is not quiet", quiet_lanes(fl.pack("AB-13")), [])
         os.utime(os.path.join(d, "started.json"), (time.time() - 3600,) * 2)
         check("flow: a live session with no event for an hour is reported", [(os.path.basename(x), m) for x, m in quiet_lanes(fl.pack("AB-13"))], [("build-9", 60)])
@@ -1448,11 +1472,26 @@ def selftest(check):
         st.update(step="build", refused={"since": "2026-01-01T00:00:00Z", "why": "no room"})
         check("flow: a long refusal is told once", (refused_long(fl, st), "NOT STARTED since 00:00Z: no room" in line(st), quiet(open_told, fl, st), refused_long(fl, st)),
               (True, True, None, False))
+        late = {"commit": 1, "rc": 124, "status": "timeout", "say": "the export is still to run"}
+        fl, st = case("AB-17", {"build": [late, {"commit": 1}], **both})
+        with open(os.path.join(fl.pack("AB-17"), "flow", "build-2", "brief.md")) as f:
+            told = f.read()
+        built = [x["model"] for x in st["lanes"] if x["step"] == "build"]
+        check("flow: a session out of time with work done goes on with the same model",
+              (st["step"], len(built), len(set(built)), "the export is still to run" in told, "Do not start over" in told), ("passed", 2, 1, True, True))
+        fl, st = case("AB-18", {"build": [late, late, {"commit": 1}], **both})
+        built = [x["model"] for x in st["lanes"] if x["step"] == "build"]
+        check("flow: out of time twice moves to another model", (st["step"], built[0] == built[1], built[1] == built[2]), ("passed", True, False))
+        fl, st = case("AB-19", {"build": [{"rc": 124, "status": "timeout"}, {"commit": 1}], **both})
+        built = [x["model"] for x in st["lanes"] if x["step"] == "build"]
+        check("flow: out of time with nothing done moves on at once", (st["step"], len(set(built))), ("passed", 2))
+        st.update(step="build", held={"since": "2026-01-01T00:00:00Z", "models": ["claude:x"]})
+        check("flow: a long wait for budget is told too", (refused_long(fl, st), "WAITING FOR BUDGET" in line(st)), (True, True))
         fl, st = case("AB-14", {"build": [{"rc": 1, "error": "ReferenceError"}]}, held=["y"])
         check("flow: a crash with no other model to run is not called a budget wait", (st["step"], st["waiting"]["reason"]), ("needs_pm", "crash"))
         fl, st = case("AB-11", {}, "too short")
         check("flow: a thin ticket is not built", (st["step"], st["waiting"]["reason"]), ("needs_pm", "ticket"))
-        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 16 ticket(s), 0 landed")
+        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 19 ticket(s), 0 landed")
     finally:
         fc.STATE_HOME, fc.load_registry, FLEET, old_home, time.sleep = keep
         time.time = real_time
