@@ -1,3 +1,4 @@
 Your half: use it. Your slot is {slot}, and only that one: its ports and database are in the project config under `fleet.slots.{slot}`, and `{fleet} slot-template clone {slot} --cwd .` gives a seeded database when the project has a template.
 Start the app and do what the ticket says, as the people who use it: every language the project ships, the default one first, at phone and desktop width, with a role that has the permission and one that has not. Try what the builder did not name: the wrong order, a late answer, a double click, a failed call, an empty value, another business. Run the ticket's server tests and the test files its change can reach, never a whole suite. Look at the screens, not only at the tests.
+A test that needs a busy machine: load at most a quarter of the cores, for a few minutes, and give each load process its own time limit, so that it ends when your command is killed. Other sessions work on this machine.
 Stop what you started at the end.
