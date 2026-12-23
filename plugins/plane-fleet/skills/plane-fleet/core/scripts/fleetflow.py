@@ -607,7 +607,9 @@ class Run:
                 self.log_row("engineer", c, "pr_opened" if not missing else "blocked", step, os.path.join(out, "result.json"),
                              None if not missing else "; ".join(missing)[:200])
                 if q:
-                    raise NeedsPM("question", f"the owner asks: {q[:1500]}", "check" if not missing else step)
+                    # The answer goes back to the owner: a check of code that the answer changes wastes the one fix round.
+                    done = "" if missing else f" The branch is complete. If your answer changes nothing in it, decide with --then check."
+                    raise NeedsPM("question", f"the owner asks: {q[:1500]}{done}", step)
                 if not missing or (step == "fix" and section(msg, "REFUTED") and not [m for m in missing if "no new commit" not in m]):
                     self.st["head"] = self.git("rev-parse", f"{self.fl.remote}/{self.st['branch']}")
                     return "check"
@@ -766,6 +768,7 @@ class Run:
         if not self.fl.take(f"flow-{self.fl.project}-{self.t}"):
             print(f"{self.t} already runs")
             return 0
+        st.update(self.fl.load(self.t) or {})       # a ruling may have landed since this process read the state
         st["pid"] = os.getpid()
         try:
             if st["step"] == "queued":
@@ -867,14 +870,16 @@ def start(fl, tickets, a):
     order = max([s.get("order") or 0 for s in fl.all()] or [0])
     pins = {k: spec_of(v) for k, v in (("owner", a.owner), ("tester", a.tester), ("reviewer", a.reviewer)) if v}
     for t in tickets:
-        st = fl.load(t)
-        if st and st["step"] not in ("stopped", "landed"):
-            print(f"{t}: already in the flow, step {st['step']}")
+        old = fl.load(t)
+        if old and old["step"] not in ("stopped", "landed"):
+            print(f"{t}: already in the flow, step {old['step']}")
             continue
         order += 1
         first = min([s.get("order") or 0 for s in fl.all() if s["step"] == "queued"] or [order]) - 1 if a.first else order
         st = {"ticket": t, "project": fl.project, "step": "queued", "order": first, "added": now(), "kind": a.kind or "feature",
               "branch": a.branch or (fl.f.get("branch") or "feat/{ticket}").replace("{ticket}", t), "pins": pins, "round": 0}
+        if old and old["step"] == "stopped":        # a restart, not a new ticket: its time and cost so far count
+            st.update({k: old[k] for k in ("added", "started", "lanes", "found") if old.get(k)})
         if a.base:
             st["base"] = a.base
         if a.attack:
@@ -956,12 +961,23 @@ def add_ruling(fl, t, text):
 
 
 def decide(fl, t, text, then):
+    lock = f"flow-{fl.project}-{t}"         # the runner's own lock: a queued ticket cannot start under this change
+    if not fl.take(lock):
+        print(f"{t}: a session works on it now. fleet flow stop {t} first", file=sys.stderr)
+        return 2
+    try:
+        return decide_locked(fl, t, text, then)
+    finally:
+        fl.drop(lock)
+
+
+def decide_locked(fl, t, text, then):
     st = fl.load(t)
-    if not st or st["step"] not in ("needs_pm", "stopped", "passed"):
+    if not st or st["step"] not in ("needs_pm", "stopped", "passed", "queued"):
         print(f"{t}: nothing to decide (step {st['step'] if st else 'none'})", file=sys.stderr)
         return 2
     add_ruling(fl, t, text)
-    nxt = then or (st.get("waiting") or {}).get("resume") or "build"
+    nxt = then or (st.get("waiting") or {}).get("resume") or st.get("enter") or ("attack" if st["step"] == "queued" else "build")
     st.update(step="queued", enter=nxt)
     st.pop("waiting", None)
     fl.save(st, "decided", text=text, then=nxt)
@@ -1342,11 +1358,31 @@ def selftest(check):
         with open(os.path.join(d, "result.json"), "w") as f:
             f.write("{}")
         check("flow: a finished session is not", quiet_lanes(fl.pack("AB-13")), [])
+        fl, st = case("AB-15", {"build": [{"commit": 1, "say": "QUESTION:\n1. Stop at 5,000? I recommend yes."}, {"commit": 1}], **both})
+        check("flow: the answer to a builder's question goes back to the builder",
+              (st["waiting"]["reason"], st["waiting"]["resume"], "--then check" in st["waiting"]["text"]), ("question", "build", True))
+        serving, globals()["ensure_serving"] = ensure_serving, lambda fl: False
+        try:
+            check("flow: and can be changed while the ticket is queued",
+                  (quiet(decide, fl, "AB-15", "keep 10,000", "check"), fl.load("AB-15")["enter"], quiet(decide, fl, "AB-15", "no, 5,000", "build"),
+                   fl.load("AB-15")["enter"], quiet(decide, fl, "AB-15", "PDF only", None), fl.load("AB-15")["enter"]), (0, "check", 0, "build", 0, "build"))
+            fl.take("flow-app-AB-15")
+            with open(os.path.join(fl.locks, "flow-app-AB-15", "pid"), "w") as f:
+                f.write(str(os.getppid()))
+            check("flow: but not under a session that runs", quiet(decide, fl, "AB-15", "late", None), 2)
+            fl.drop("flow-app-AB-15")
+            quiet(stop, fl, "AB-15", "again")
+            before = fl.load("AB-15")
+            quiet(main, ["start", "AB-15", "--from", "build", "--cwd", repo])
+            check("flow: a restart keeps the sessions and the time already spent",
+                  [fl.load("AB-15").get(k) for k in ("lanes", "added")] == [before["lanes"], before["added"]] and len(before["lanes"]) > 0, True)
+        finally:
+            globals()["ensure_serving"] = serving
         fl, st = case("AB-14", {"build": [{"rc": 1, "error": "ReferenceError"}]}, held=["y"])
         check("flow: a crash with no other model to run is not called a budget wait", (st["step"], st["waiting"]["reason"]), ("needs_pm", "crash"))
         fl, st = case("AB-11", {}, "too short")
         check("flow: a thin ticket is not built", (st["step"], st["waiting"]["reason"]), ("needs_pm", "ticket"))
-        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 14 ticket(s), 0 landed")
+        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 15 ticket(s), 0 landed")
     finally:
         fc.STATE_HOME, fc.load_registry, FLEET, old_home, time.sleep = keep
         time.time = real_time
