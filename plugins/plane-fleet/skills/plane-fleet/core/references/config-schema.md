@@ -263,6 +263,8 @@ by key; lists and plain values replace.
       "trunk_workflow": "nightly-full.yml",      // `fleet land`: when its last run on the trunk failed, nothing lands
                                          // but the ticket that repairs it. Point it at the full daily test run
       "trunk_event": "schedule",         // count only runs started this way; a push run that skipped the suites proves nothing
+      "land_on_known_red": false,        // the owner's switch: a red run whose failures all have tickets does not hold
+                                         // other landings (`fleet land known-red`); a newer red run does
       "pr_labels": [], "merge_subject": "{title} (#{pr})",
       "deploy_env": "dev"                // `fleet land` deploys here after each merge; empty = no deploy
     },

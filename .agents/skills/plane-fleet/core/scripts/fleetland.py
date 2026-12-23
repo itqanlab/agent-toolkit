@@ -2,11 +2,13 @@
 """fleet land: merge ONE passed ticket of the one-owner flow into the trunk.
 
   fleet land <T> [--fixes-trunk] [--deploy ENV] [--dry-run] [--cwd DIR]
+  fleet land known-red <RUN> --tickets A-1,A-2 [--cwd DIR]
 
 One at a time per project (a lock), in this order, and it stops at the first thing that is not right:
   1. the ticket passed its check, and its branch is still at the commit that was checked
   2. the trunk is healthy: the last finished run of fleet.flow.trunk_workflow on it did not fail.
-     --fixes-trunk lands the ticket that repairs it
+     --fixes-trunk lands the ticket that repairs it. With fleet.flow.land_on_known_red (the owner's switch) a red
+     run whose every failure has a ticket, recorded with `known-red`, does not hold the others. A newer red run does
   3. behind the trunk: merge it in, run fleet.flow.gate_cmd, push (the repo's own hooks run). A conflict or a
      red gate goes back to the ticket's owner with the log, and the check runs again on the fix
   4. open the pull request from <pack>/pr.md, or use the open one, and merge it at exactly that commit
@@ -20,6 +22,7 @@ Only the PM runs this. Standard library only.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -49,6 +52,21 @@ def gh(fl, *a, timeout=120):
     return ff.sh([GH, *a], cwd=fl.repo, timeout=timeout)
 
 
+def known_path(fl):
+    return fl.fc.state_file("known-red", fl.project)
+
+
+def known_red(fl, run, tickets):
+    """Record that every failure of one red trunk run has a ticket."""
+    if not fl.f.get("land_on_known_red"):
+        raise Stop("fleet.flow.land_on_known_red is not on. Landing on a red trunk is the owner's choice: ask with `fleet questions add`")
+    names = [t.strip().upper() for t in (tickets or "").split(",") if t.strip()]
+    if not re.fullmatch(r"[0-9]+", str(run or "")) or not names or not all(re.fullmatch(r"[A-Z][A-Z0-9]*-[0-9]+", t) for t in names):
+        raise Stop("usage: fleet land known-red <run id> --tickets A-1,A-2. Name a ticket for every failure in the run; a failure without one is new")
+    fl.fc.add_jsonl(known_path(fl), {"ts": ff.now(), "project": fl.project, "run": str(run), "tickets": names})
+    return f"run {run} is known red: {', '.join(names)}. Passed tickets land until a newer run is red"
+
+
 def trunk_red(fl):
     """Why the trunk may not take a merge now, or None. No workflow named: not judged."""
     wf = fl.f.get("trunk_workflow")
@@ -56,13 +74,19 @@ def trunk_red(fl):
         return None
     ev = ["--event", fl.f["trunk_event"]] if fl.f.get("trunk_event") else []
     code, out, err = gh(fl, "run", "list", "--workflow", wf, "--branch", fl.trunk, *ev, "--status", "completed", "--limit", "10",
-                        "--json", "conclusion,createdAt,url")
+                        "--json", "conclusion,createdAt,url,databaseId")
     try:
         runs = json.loads(out)
     except ValueError:
         return f"cannot read the trunk's last {wf} run: {(err or out)[-160:]}"
     runs = [r for r in runs if r.get("conclusion") not in ("cancelled", "skipped", "neutral")]     # those judged nothing
     if runs and runs[0].get("conclusion") in ("failure", "timed_out", "startup_failure"):
+        on = fl.f.get("land_on_known_red")
+        if on and any(str(k.get("run")) == str(runs[0].get("databaseId")) for k in fl.fc.read_jsonl(known_path(fl))):
+            return None
+        if on:
+            return (f"{fl.trunk} has a new red run since {runs[0]['createdAt']} ({wf}): {runs[0].get('url')}. Compare its failures with the open "
+                    f"tickets and file what is new, then: fleet land known-red {runs[0].get('databaseId')} --tickets A-1,A-2")
         return f"{fl.trunk} is red since {runs[0]['createdAt']} ({wf}): {runs[0].get('url')}. Fix it first; its own ticket lands with --fixes-trunk"
     return None
 
@@ -204,6 +228,8 @@ def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="fleet land")
     ap.add_argument("ticket")
+    ap.add_argument("run", nargs="?", help="known-red: the run's id")
+    ap.add_argument("--tickets", help="known-red: the tickets that cover its failures")
     ap.add_argument("--fixes-trunk", action="store_true")
     ap.add_argument("--deploy")
     ap.add_argument("--dry-run", action="store_true")
@@ -212,6 +238,13 @@ def main(argv=None):
     if a.ticket == "selftest":
         return run_selftest()
     fl = ff.Flow(a.cwd)
+    if a.ticket == "known-red":
+        try:
+            print(known_red(fl, a.run, a.tickets))
+            return 0
+        except Stop as e:
+            print(str(e), file=sys.stderr)
+            return e.code
     lock = f"land-{fl.project}"
     if not fl.take(lock):
         print("another ticket is landing now; run this again when it is done", file=sys.stderr)
@@ -242,7 +275,7 @@ import json, os, subprocess, sys
 a = sys.argv[1:]; d = os.environ["LAND_TEST"]
 open(os.path.join(d, "gh.txt"), "a").write(" ".join(a) + "\n")
 if a[:2] == ["run", "list"]:
-    print(json.dumps([{"conclusion": "cancelled", "createdAt": "now", "url": "u"}, {"conclusion": open(os.path.join(d, "trunk")).read(), "createdAt": "today", "url": "u"}]))
+    print(json.dumps([{"conclusion": "cancelled", "createdAt": "now", "url": "u"}, {"conclusion": open(os.path.join(d, "trunk")).read(), "createdAt": "today", "url": "u", "databaseId": int(open(os.path.join(d, "run")).read())}]))
 elif a[:2] == ["pr", "list"]: print("[]")
 elif a[:2] == ["pr", "create"]:
     open(os.path.join(d, "head"), "w").write(a[a.index("--head") + 1]); print("https://x/pull/7")
@@ -274,7 +307,9 @@ def selftest(check):
             f.write(FAKE_GH)
         os.chmod(GH, 0o755)
         trunk = lambda v: open(os.path.join(d, "trunk"), "w").write(v)
+        run_id = lambda v: open(os.path.join(d, "run"), "w").write(str(v))
         trunk("success")
+        run_id(1)
         g = lambda *x, cwd=None: subprocess.run(["git", *x], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
         repo = os.path.join(d, "app")
         g("init", "-q", "--bare", "-b", "main", os.path.join(d, "origin.git"))
@@ -323,6 +358,11 @@ def selftest(check):
         check("land: its worktree is gone", os.path.isdir(os.path.join(repo, ".claude/worktrees/LD-1")), False)
         trunk("failure")
         check("land: a red trunk takes nothing", (go("LD-2")[0], "red" in go("LD-2")[1]), (3, True))
+        try:
+            known_red(ff.Flow(repo), 1, "LD-9")
+            check("land: a known red run needs the owner's switch", "accepted", "refused")
+        except Stop as e:
+            check("land: a known red run needs the owner's switch", "owner's choice" in str(e), True)
         r = go("LD-2", fixes_trunk=True)
         check("land: except what repairs it, after the trunk is merged in", r[0], 0)
         trunk("success")
@@ -339,6 +379,24 @@ def selftest(check):
         st["head"] = "0" * 40
         fl.save(st)
         check("land: new commits after the check do not land", (go("LD-6")[0], "Check it again" in go("LD-6")[1]), (3, True))
+        cfg["fleet"]["flow"]["land_on_known_red"] = True
+        put(".plane/config.json", json.dumps(cfg))
+        ticket("LD-8", "h.txt", "h\n")
+        ticket("LD-9", "i.txt", "i\n")
+        put(".plane/config.json", json.dumps(cfg))
+        trunk("failure")
+        check("land: with the switch on a new red run still holds", (go("LD-8")[0], "known-red 1" in go("LD-8")[1]), (3, True))
+        try:
+            known_red(ff.Flow(repo), 1, "")
+            check("land: a failure without a ticket is not known", "accepted", "refused")
+        except Stop as e:
+            check("land: a failure without a ticket is not known", "without one is new" in str(e), True)
+        known_red(ff.Flow(repo), 1, "LD-90, ld-91")
+        check("land: a red run whose failures have tickets does not hold", go("LD-8")[0], 0)
+        run_id(2)
+        check("land: a newer red run holds again", go("LD-9")[0], 3)
+        trunk("success")
+        g("checkout", "-q", "--", ".", cwd=repo)
         fl = ticket("LD-7", "g.txt", "g\n")
         fl.cfg["deploy"] = {"environments": [{"name": "prod", "branch": "main"}]}
         try:
