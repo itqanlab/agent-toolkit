@@ -480,12 +480,7 @@ def demo_gate(fc, cfg, project, ticket):
         return []
     import fleetflow
     d = __import__("fleetpack").pack_dir(fc, project, ticket)
-    named = None
-    for n in ("ticket.md", "work-pack.md"):
-        try:
-            named = named or fleetflow.demo_of(open(os.path.join(d, n)).read())
-        except OSError:
-            continue
+    named = fleetflow.named_demo(d)
     if not named:
         return []
     pairs, half = fleetflow.demo_pairs(d)
@@ -676,6 +671,14 @@ def selftest(check):
             open(os.path.join(pd, "demo-compare", f"A2-375-{side}.png"), "w").close()
         check("joint: two passes do not pass a demo ticket without its pictures", (first, go()), (3, 0))
         check("joint: no demo named, no demo gate", demo_gate(fc, cfg, P, T), [])
+        nd = __import__("fleetpack").pack_dir(fc, "st-demo", "JC-N")
+        os.makedirs(nd)
+        for n, text in (("ticket.md", "Demo: none\n"), ("work-pack.md", "the parent's docs/x-demo.html\n")):
+            with open(os.path.join(nd, n), "w") as fh:
+                fh.write(text)
+        said_none = demo_gate(fc, cfg, "st-demo", "JC-N")
+        os.remove(os.path.join(nd, "ticket.md"))
+        check("joint: Demo none in the ticket ends the search, else the work pack counts", (said_none, len(demo_gate(fc, cfg, "st-demo", "JC-N"))), ([], 1))
         ui = ["libs/client/shell/a.component.scss", "apps/client/src/app/shell/b.component.ts",
               "apps/client-e2e/src/shell/b.spec.ts", "apps/client/src/assets/i18n/ar/common.json"]
         check("light: client-only paths pass", light_ui(ui)[0], True)

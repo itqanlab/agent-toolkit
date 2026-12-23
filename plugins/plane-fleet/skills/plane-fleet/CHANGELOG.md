@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [5.0.2] - 2026-12-23
+
+### Changed
+- Missing demo pictures stop a ticket before its two checkers start, with the reason `demo`. They no longer count as a failed check, and `fleet flow accept` answers with what to do. Why: a ticket that both checkers had passed was reported as failed twice, with a new design asked for.
+
+### Fixed
+- `Demo: none` in a ticket is final. Before, the demo gate read on into the old work pack, found the parent ticket's demo there and blocked the ticket.
+- The builder's brief and the gate find the demo in the same way. Before, a demo that only the work pack named blocked the check without the builder ever hearing of it.
+
 ## [5.0.1] - 2026-12-23
 
 ### Added

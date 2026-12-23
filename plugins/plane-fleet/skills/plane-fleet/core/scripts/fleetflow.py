@@ -123,14 +123,31 @@ def name_of(c):
     return f"{c['executor']}:{c['model']}" + (f"@{c['effort']}" if c.get("effort") else "")
 
 
+DEMO_LINE_RX = re.compile(r"(?im)^[\s\W]*(?:approved\s+)?demo[^:\n]{0,30}:\s*(.+)$")
+
+
 def demo_of(text):
     """The demo a ticket must match, or None. A `Demo:` line decides; without one, a named demo file does."""
-    m = re.search(r"(?im)^[\s\W]*(?:approved\s+)?demo[^:\n]{0,30}:\s*(.+)$", text or "")
+    m = DEMO_LINE_RX.search(text or "")
     if m:
         v = m.group(1).strip().strip("*").strip()
         return None if re.match(r"(?i)(none|no\b|n/a|not needed|does not apply|-$)", v) else v
     m = re.search(r"[\w./-]*demo[\w.-]*\.html[^\s,;)]*", text or "", re.I)
     return m.group(0) if m else None
+
+
+def named_demo(pack):
+    """The demo of the ticket in this pack, or None. The builder's brief, the build and the gate all ask here. The ticket
+    comes before the work pack, and `Demo: none` is an answer: a work pack also names demos of the parent ticket."""
+    for n in ("ticket.md", "work-pack.md"):
+        try:
+            with open(os.path.join(pack, n)) as f:
+                text = f.read()
+        except OSError:
+            continue
+        if DEMO_LINE_RX.search(text) or demo_of(text):
+            return demo_of(text)
+    return None
 
 
 def demo_pairs(pack):
@@ -391,7 +408,8 @@ class Run:
         return "".join(f"\nRead `{f}` before you touch {', '.join(g)}." for f, g in by.items() if f) + ("\n" if by else "")
 
     def demo(self):
-        return demo_of(self.saved_ticket())
+        self.saved_ticket()
+        return named_demo(self.pack)
 
     def demo_block(self):
         d = self.demo()
@@ -811,6 +829,15 @@ class Run:
                     self.st[k] = new[k]
             self.fl.save(self.st)
 
+    def demo_stop(self):
+        """The demo gate blocks whatever the checkers say, so it is asked before two of them are paid for."""
+        import fleetjoint
+        gate = fleetjoint.demo_gate(self.fl.fc, self.fl.cfg, self.fl.project, self.t)
+        if gate:
+            raise NeedsPM("demo", f"{gate[0]['text']}. No checker failed it. The pictures are missing: `fleet flow decide {self.t} --then build "
+                                  f"--text \"take the pictures\"`. The ticket has no screen in that demo: write `Demo: none` in the ticket, in Plane "
+                                  f"and in {os.path.join(self.pack, 'ticket.md')}, then decide with --then check", "check")
+
     def check(self):
         self.ticket_text()
         self.fetch()
@@ -818,6 +845,7 @@ class Run:
         if not head:
             raise NeedsPM("git", f"{self.fl.remote}/{self.st['branch']} does not exist", "build")
         self.st["head"] = head
+        self.demo_stop()
         self.plane("testing")
         o = self.st.get("owner") or {}
         owner = f"{o.get('executor')}:{o.get('model')}"
@@ -886,8 +914,10 @@ class Run:
         self.st.update(report=os.path.join(self.pack, f"joint-{head[:7]}.md"), checked_head=head)
         if rc == 0:
             return "passed"
-        self.st["round"] = self.st.get("round", 0) + 1
         self.st["blocking"] = self.open_findings(head)
+        if not self.st["blocking"]:
+            self.demo_stop()            # both passed and only the gate blocks: that is no failed check
+        self.st["round"] = self.st.get("round", 0) + 1
         self.say(f"check: round {self.st['round']}, {len(self.st['blocking'])} blocking, {self.st['report']}")
         if self.st["round"] >= 2:
             raise NeedsPM("design", f"check {self.st['round']} failed too: {self.st['report']}. Do not send one more line fix. Read the causes. "
@@ -1203,6 +1233,9 @@ def decide_locked(fl, t, text, then):
 
 def accept(fl, t, text):
     st = fl.load(t)
+    if st and st["step"] == "needs_pm" and (st.get("waiting") or {}).get("reason") == "demo":
+        print(f"{t}: REFUSED. {st['waiting']['text']}", file=sys.stderr)
+        return 3
     if not st or st["step"] != "needs_pm" or not st.get("blocking") or st.get("checked_head") != st.get("head"):
         print(f"{t}: there is no failed check to accept (step {st['step'] if st else 'none'})", file=sys.stderr)
         return 2
@@ -1576,6 +1609,25 @@ def selftest(check):
         pics = [os.path.join(home, "packs", "app", "AB-9", "demo-compare", f"a-360-{s}.png") for s in ("demo", "built")]
         fl, st = case("AB-9", {"build": [{"commit": 1}, {"write": pics}], **both}, body + "\nDemo: docs/x-demo.html case A1\n")
         check("flow: a missing demo pair sends the owner back, then passes", (st["step"], steps().count("build")), ("passed", 2))
+        old_pack = os.path.join(fl.pack("AB-41"), "work-pack.md")
+        os.makedirs(os.path.dirname(old_pack))
+        with open(old_pack, "w") as f:
+            f.write("5. The parent's demo is docs/x-demo.html\n")
+        fl, st = case("AB-41", {"build": [{"commit": 1}], **both}, body + "\nDemo: none\n")
+        check("flow: a ticket that says it has no demo passes, whatever its old work pack names", (st["step"], st["round"], len(lanes())), ("passed", 0, 3))
+        with open(os.path.join(fl.pack("AB-41"), "ticket.md"), "w") as f:
+            f.write(body)
+        fl.save({**st, "step": "queued", "enter": "check"})
+        ran, st = len(lanes()), again(fl, "AB-41")
+        check("flow: missing demo pictures stop before anybody checks, and are no failed check",
+              (st["step"], st["waiting"]["reason"], st["round"], len(lanes()) - ran), ("needs_pm", "demo", 0, 0))
+        check("flow: accept does not wave them through, and says what to do", (quiet(accept, fl, "AB-41", "later"), "Demo: none" in st["waiting"]["text"]), (3, True))
+        check("flow: a demo that only the work pack names reaches the builder", "docs/x-demo.html" in Run(fl, "AB-41").demo_block(), True)
+        shots = [x.replace("AB-9", "AB-42") for x in pics]
+        fl, st = case("AB-42", {"build": [{"commit": 1, "write": shots}], "check-reviewer": [{"say": PASS}],
+                                "check-tester": [{"say": PASS, "write": [shots[1].replace("a-360", "b-360")]}]}, body + "\nDemo: docs/x-demo.html case A1\n")
+        check("flow: two passes that only the demo gate blocks are no failed check",
+              (st["step"], st["waiting"]["reason"], st["round"], len(lanes())), ("needs_pm", "demo", 0, 3))
         fl, st = case("AB-10", {"build": [{"commit": 1, "push": False}]})
         check("flow: work that is never pushed stops after three sessions", (st["waiting"]["reason"], steps()), ("unfinished", ["build"] * 3))
         left = os.path.join(home, "AB-13-rework")
@@ -1683,7 +1735,7 @@ def selftest(check):
         seen = list_line(fl, [{"ticket": "AB-53", "step": "landed"}, {"ticket": "AB-51", "step": "build"}, {"ticket": "AB-50", "step": "queued"}])
         check("flow: and one line says where it stands", ("1 of 3 landed" in seen, "1 in work" in seen, "not queued: AB-99" in seen, seen.endswith("beside the list: AB-50")), (True,) * 4)
         os.remove(lp)
-        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 21 ticket(s), 0 landed")
+        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 23 ticket(s), 0 landed")
     finally:
         fc.STATE_HOME, fc.load_registry, FLEET, old_home, time.sleep = keep
         time.time = real_time
