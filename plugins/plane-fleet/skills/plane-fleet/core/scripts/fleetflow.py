@@ -1,0 +1,1256 @@
+#!/usr/bin/env python3
+"""fleet flow: one owner per ticket. A script carries the ticket, and the PM only decides.
+
+  fleet flow start <T> [<T> ...] [--branch B] [--base REF] [--kind K] [--attack auto|yes|no]
+                   [--owner exe:model[@effort]] [--tester ...] [--reviewer ...] [--from build|check]
+        queue tickets in this order and make sure the dispatcher runs
+  fleet flow wait [--timeout SEC]       block until a ticket needs the PM or has passed, then print it (exit 0);
+                                        exit 5 when the time is up, 4 when nothing is queued or running
+  fleet flow show [<T>] [--json]        every ticket in the flow, or one with its steps
+  fleet flow decide <T> --text "..." [--then attack|build|check|fix]
+                                        the PM's ruling: saved for every later brief, and the ticket goes on
+  fleet flow accept <T> --text "why"    the open findings become follow-ups and the ticket passes. Refused for a
+                                        P1 and for money, stock, data, access or a demo difference
+  fleet flow stop <T> [--text "why"]    stop a ticket and its lanes; its branch and worktree stay
+  fleet flow stats [--since ISO]        sessions, agent time, rounds and time to merge per ticket
+  fleet flow run <T> | serve            what the dispatcher runs; not for the PM
+
+Steps of one ticket:
+  attack   a second model attacks the plan, read only. Runs when the ticket is risky (fleet.flow.risk_rx)
+  build    ONE owner plans, builds, tests, reviews and pushes
+  check    a tester in the running app and a reviewer in the code, on the same commit, at the same time.
+           Neither runs on the owner's model. One merged report (`fleet check merge`)
+  fix      the owner fixes the causes, then the check runs again on the fix
+  passed   `fleet land <T>` merges it
+
+The ticket stops for the PM (needs_pm) only when: the attack asks a real question, the owner asks one, the
+second check fails (the design is wrong, not a line), or three models in a row could not run a step.
+A lane that is out of budget, rate limited or crashed moves to the next model by itself.
+
+Why (2026-12-23, measured on one project): 50 merged tickets built this way took a median of 5 sessions
+and 2.5 h from start to merge over 1,000 lines, against 11 sessions and 11.8 h for the chain of planner,
+test writer, engineer, pre-review, tester and reviewer. The tickets were not matched, so `fleet flow stats`
+keeps measuring it.
+
+Config, all optional: fleet.flow {parallel, worktree_dir, setup, notes_file, risk_rx, attack, plane, branch}.
+Standard library only.
+"""
+import argparse
+import json
+import os
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FLEET = os.path.join(HERE, "fleet")
+BRIEFS = os.path.normpath(os.path.join(HERE, "..", "..", "engineering", "flow"))
+RISK_RX = (r"money|payment|refund|invoice|ledger|payroll|price|stock|inventory|schema|migration|permission|tenant|"
+           r"security|webhook|provider|concurren|idempot|race")
+# `accept` never waves these through: a fault here costs a customer, not a follow-up ticket.
+SERIOUS_RX = (r"money|payment|refund|invoice|ledger|payroll|price|amount|total|stock|inventory|tenant|permission|"
+              r"access|leak|security|data loss|lost data|another business")
+OPEN_STEPS = ("queued", "attack", "build", "check", "fix")
+WAIT_STEPS = ("needs_pm", "passed")
+TRIES = 3
+HELD_MAX = 2 * 3600     # seconds with no model to run on before the PM hears of it
+
+
+class NeedsPM(Exception):
+    def __init__(self, reason, text, resume):
+        super().__init__(text)
+        self.reason, self.text, self.resume = reason, text, resume
+
+
+def fleetctl():
+    sys.path.insert(0, HERE)
+    import fleetctl as fc
+    return fc
+
+
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def sh(argv, cwd=None, timeout=300, env=None):
+    try:
+        r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
+        return r.returncode, r.stdout.strip(), r.stderr.strip()
+    except subprocess.TimeoutExpired:
+        return 124, "", f"timed out after {timeout}s: {' '.join(argv[:4])}"
+    except OSError as e:
+        return 127, "", str(e)
+
+
+# ---------------------------------------------------------------- pure helpers
+def spec_of(text):
+    """'codex:gpt-x@high' -> {executor, model, effort}."""
+    if not text:
+        return None
+    exe, _, rest = text.partition(":")
+    model, _, effort = rest.partition("@")
+    if not exe or not model:
+        raise ValueError(f"write it as executor:model[@effort], not {text!r}")
+    return {"executor": exe, "model": model, "effort": effort or None}
+
+
+def name_of(c):
+    return f"{c['executor']}:{c['model']}" + (f"@{c['effort']}" if c.get("effort") else "")
+
+
+def demo_of(text):
+    """The demo a ticket must match, or None. A `Demo:` line decides; without one, a named demo file does."""
+    m = re.search(r"(?im)^[\s\W]*(?:approved\s+)?demo[^:\n]{0,30}:\s*(.+)$", text or "")
+    if m:
+        v = m.group(1).strip().strip("*").strip()
+        return None if re.match(r"(?i)(none|no\b|n/a|not needed|does not apply|-$)", v) else v
+    m = re.search(r"[\w./-]*demo[\w.-]*\.html[^\s,;)]*", text or "", re.I)
+    return m.group(0) if m else None
+
+
+def demo_pairs(pack):
+    """(complete pairs, names with one side missing) in <pack>/demo-compare."""
+    d = os.path.join(pack, "demo-compare")
+    names = os.listdir(d) if os.path.isdir(d) else []
+    side = lambda s: {n[:-len(s)] for n in names if n.endswith(s)}
+    a, b = side("-demo.png"), side("-built.png")
+    return sorted(a & b), sorted(a ^ b)
+
+
+def section(text, name):
+    """The lines under one ALL-CAPS heading of a lane's final message, `none` read as empty."""
+    m = re.search(rf"(?ms)^\W*{name}\W*:?[ \t]*(.*?)(?=^\W*[A-Z][A-Z ]{{2,}}\W*:|\Z)", text or "")
+    body = (m.group(1) if m else "").strip().strip("*`").strip()
+    return "" if re.match(r"(?i)^[-*\s]*(none|no\b|n/a|nothing)", body) or not body else body
+
+
+def parse_check(text):
+    """(verdict, [finding lines], [untagged findings made `diff`]) from a checker's final message."""
+    import fleetrework
+    m = re.search(r"(?im)^\W*VERDICT\W*:\W*(PASS|REWORK)", text or "")
+    found, fixed = [], []
+    # OLDER lists faults that are not this ticket's, in the same shape: stop before it
+    for line in re.split(r"(?m)^\W*OLDER\b", text or "")[0].splitlines():
+        s = re.sub(r"^\s*(?:[-*]|\d+[.)])?\s*(?:(?:\*\*)?FINDING(?:\*\*)?\s*:?\s*)?", "", line).strip().strip("`")
+        if not re.match(r"P[0-3]\b", s):
+            continue
+        if fleetrework.parse_finding(s):
+            found.append(s)
+        else:
+            sev, rest = s[:2], re.sub(r"^\W+", "", s[2:])
+            found.append(f"{sev} diff: {rest}")
+            fixed.append(s)
+    return (m.group(1).upper() if m else None), found, fixed
+
+
+def is_risky(text, rx=RISK_RX):
+    return re.search(rf"\b(?:{rx})", text or "", re.I) is not None
+
+
+def cannot_accept(blocking):
+    """Why these open findings may not become follow-ups, or None."""
+    for f in blocking:
+        if f.get("sev") == "P1":
+            return f"P1: {f.get('text')}"
+        if f.get("tag") == "demo":
+            return f"differs from the approved demo: {f.get('text')}"
+        if re.search(rf"\b(?:{SERIOUS_RX})", f.get("text") or "", re.I):
+            return f"touches money, stock, data or access: {f.get('text')}"
+    return None
+
+
+def fill(name, **kw):
+    with open(os.path.join(BRIEFS, name)) as f:
+        text = f.read()
+    return re.sub(r"\{([a-z_]+)\}", lambda m: str(kw[m.group(1)]) if m.group(1) in kw else m.group(0), text)
+
+
+# ---------------------------------------------------------------- state
+class Flow:
+    """One project's flow: where its state lives and what its config says."""
+
+    def __init__(self, cwd=None):
+        self.fc = fc = fleetctl()
+        cwd = os.path.abspath(cwd or os.getcwd())
+        common = fc.git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        if not common:
+            raise SystemExit(f"fleet flow: {cwd} is not a git repository")
+        self.repo = os.path.dirname(common.rstrip("/"))
+        self.cfg = fc.project_config(self.repo) or {}
+        self.reg = fc.load_registry(self.repo)
+        self.project = self.reg.get("_project") or "default"
+        self.fleet = self.cfg.get("fleet") or {}
+        self.f = self.fleet.get("flow") or {}
+        g = self.cfg.get("git") or {}
+        self.remote, self.trunk = g.get("remote") or "origin", g.get("trunk") or "main"
+        self.log_path = fc.state_file("flow", self.project)
+        self.locks = os.path.join(fc.STATE_HOME, "locks")
+
+    # one small JSON file per ticket; the log keeps every event
+    def pack(self, t):
+        return os.path.join(self.fc.STATE_HOME, "packs", self.project, t)
+
+    def path(self, t):
+        return os.path.join(self.pack(t), "flow.json")
+
+    def load(self, t):
+        return self.fc.read_json(self.path(t))
+
+    def save(self, st, event=None, **data):
+        st["updated"] = now()
+        p = self.path(st["ticket"])
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        tmp = f"{p}.{os.getpid()}"
+        with open(tmp, "w") as f:
+            json.dump(st, f, indent=2, ensure_ascii=False)
+        os.replace(tmp, p)
+        if event:
+            self.fc.add_jsonl(self.log_path, {"ts": now(), "project": self.project, "ticket": st["ticket"], "event": event, **data})
+
+    def all(self):
+        seen = {r["ticket"] for r in self.fc.read_jsonl(self.log_path) if r.get("ticket")}
+        out = [s for s in (self.load(t) for t in sorted(seen)) if s]
+        return sorted(out, key=lambda s: s.get("order") or 0)
+
+    # ---- locks: a directory holding the pid that owns it
+    def take(self, name):
+        d = os.path.join(self.locks, name)
+        os.makedirs(self.locks, exist_ok=True)
+        for _ in range(2):
+            try:
+                os.mkdir(d)
+                with open(os.path.join(d, "pid"), "w") as f:
+                    f.write(str(os.getpid()))
+                return True
+            except FileExistsError:
+                try:
+                    pid = open(os.path.join(d, "pid")).read()
+                except OSError:
+                    pid = None
+                    if time.time() - os.path.getmtime(d) < 30:
+                        return False    # its owner is about to write the pid
+                if pid and alive(pid):
+                    return False
+                self.drop(name)
+        return False
+
+    def drop(self, name):
+        import shutil
+        shutil.rmtree(os.path.join(self.locks, name), ignore_errors=True)
+
+    def slots(self):
+        s = self.fleet.get("slots") or {}
+        return [k for k, v in s.items() if k != "shared" and isinstance(v, dict) and "never assign" not in str(v.get("note", "")).lower()]
+
+    def lane_slots(self):
+        """Slots a running lane outside this flow was given (the role-chain tickets use the same slots)."""
+        out = set()
+        d = os.path.join(self.fc.STATE_HOME, "lanes")
+        for n in sorted(os.listdir(d))[-60:] if os.path.isdir(d) else []:
+            r = self.fc.read_json(os.path.join(d, n), {}) or {}
+            if r.get("status") == "running" and alive(r.get("pid")):
+                try:
+                    m = re.search(r"(?m)^\s*-?\s*Slot:\s*([A-Za-z0-9]+)\s*$", open(os.path.join(r["out"], "prompt.md")).read())
+                except (OSError, KeyError):
+                    continue
+                if m:
+                    out.add(m.group(1))
+        return out
+
+    def take_slot(self, say):
+        names = self.slots()
+        if not names:
+            return None
+        told = False
+        while True:
+            busy = self.lane_slots()
+            for s in names:
+                if s in busy or not self.take(f"slot-{self.project}-{s}"):
+                    continue
+                if sh([FLEET, "slot", "verify-clean", s, "--cwd", self.repo], timeout=90)[0] == 0 or \
+                   sh([FLEET, "slot", "release", s, "--cwd", self.repo], timeout=180)[0] == 0:
+                    return s
+                self.drop(f"slot-{self.project}-{s}")
+            if not told:
+                say("waiting for a free slot")
+                told = True
+            time.sleep(45)
+
+    def drop_slot(self, s):
+        if s:
+            self.drop(f"slot-{self.project}-{s}")
+
+
+# ---------------------------------------------------------------- one ticket
+class Run:
+    def __init__(self, flow, ticket):
+        self.fl, self.t = flow, ticket
+        self.st = flow.load(ticket)
+        if not self.st:
+            raise SystemExit(f"fleet flow: {ticket} is not in the flow; add it with `fleet flow start {ticket}`")
+        self.pack = flow.pack(ticket)
+
+    def say(self, text):
+        print(f"{time.strftime('%H:%M')} {self.t} {text}", flush=True)
+
+    # ---- inputs
+    def ticket_text(self):
+        p = os.path.join(self.pack, "ticket.md")
+        if not os.path.exists(p):
+            code, out, err = sh([FLEET, "plane", "workitem", json.dumps({"action": "body", "workitem_identifier": self.t, "chars": 0})], timeout=90)
+            try:
+                d = json.loads(out)
+                if isinstance(d.get("result"), str):
+                    d = json.loads(d["result"])
+                text = f"# {self.t}: {d['name']}\n\n{d.get('text') or ''}\n"
+            except (ValueError, KeyError, TypeError, AttributeError):
+                raise NeedsPM("ticket", f"could not read {self.t} from Plane ({(err or out)[-200:]}). Save the ticket as {p}", "attack")
+            os.makedirs(self.pack, exist_ok=True)
+            with open(p, "w") as f:
+                f.write(text)
+        text = open(p).read()
+        if len(re.sub(r"\s+", " ", text)) < 200:
+            raise NeedsPM("ticket", f"the ticket is too short to build from. Write the rule, where it applies, two examples and "
+                                    f"what must not happen in {p}", "attack")
+        return text
+
+    def notes(self):
+        p = self.fl.f.get("notes_file")
+        if not p:
+            packs = {x.get("file"): x.get("glob") for x in self.fl.fleet.get("stack_packs") or [] if x.get("file")}
+            return "" if not packs else self.packs_line()
+        try:
+            text = open(os.path.expanduser(p)).read().strip()
+        except OSError as e:
+            raise NeedsPM("config", f"fleet.flow.notes_file cannot be read: {e}", self.st["step"])
+        return "\nProject rules:\n" + text + "\n" + self.packs_line()
+
+    def packs_line(self):
+        by = {}
+        for x in self.fl.fleet.get("stack_packs") or []:
+            by.setdefault(x.get("file"), []).append(x.get("glob"))
+        return "".join(f"\nRead `{f}` before you touch {', '.join(g)}." for f, g in by.items() if f) + ("\n" if by else "")
+
+    def demo(self):
+        return demo_of(open(os.path.join(self.pack, "ticket.md")).read())
+
+    def demo_block(self):
+        d = self.demo()
+        return fill("demo.md", demo_line=d, pack=self.pack) if d else ""
+
+    # ---- git
+    def git(self, *a, cwd=None):
+        return self.fl.fc.git(cwd or self.fl.repo, *a)
+
+    def fetch(self):
+        sh(["git", "fetch", "-q", self.fl.remote], cwd=self.fl.repo, timeout=180)
+
+    def worktree(self, name, ref, branch=None):
+        d = os.path.join(self.fl.repo, self.fl.f.get("worktree_dir") or ".claude/worktrees", name)
+        if not os.path.isdir(d):
+            os.makedirs(os.path.dirname(d), exist_ok=True)
+            sh(["git", "worktree", "prune"], cwd=self.fl.repo)
+            if not branch:
+                argv = ["git", "worktree", "add", "-q", "--detach", d, ref]
+            elif self.git("rev-parse", "--verify", "-q", f"refs/heads/{branch}"):
+                argv = ["git", "worktree", "add", "-q", d, branch]
+            else:
+                on_remote = self.git("rev-parse", "--verify", "-q", f"refs/remotes/{self.fl.remote}/{branch}")
+                argv = ["git", "worktree", "add", "-q", "-b", branch, d, f"{self.fl.remote}/{branch}" if on_remote else ref]
+            code, _, err = sh(argv, cwd=self.fl.repo, timeout=300)
+            if code:
+                raise NeedsPM("git", f"cannot make the worktree {d}: {err[-300:]}", self.st["step"])
+            setup = self.fl.f.get("setup")
+            if setup:
+                code, out, err = sh(["bash", "-lc", setup], cwd=d, timeout=1200)
+                if code:
+                    raise NeedsPM("setup", f"fleet.flow.setup failed in {d}: {(err or out)[-300:]}", self.st["step"])
+        elif not branch:
+            code, _, err = sh(["git", "checkout", "-q", "--detach", ref], cwd=d)
+            if code:    # a checker left scratch files; they are its own, in its own detached copy
+                sh(["git", "stash", "-q", "-u"], cwd=d)
+                code, _, err = sh(["git", "checkout", "-q", "--detach", ref], cwd=d)
+            if code:
+                raise NeedsPM("git", f"cannot move {d} to {ref[:9]}: {err[-300:]}", self.st["step"])
+        return d
+
+    # ---- models
+    def budget(self, c):
+        _, txt, _ = sh([FLEET, "budget", "check", c["executor"], "--model", c["model"], "--json", "--cwd", self.fl.repo], timeout=60)
+        try:
+            d = json.loads(txt)
+            # a hold for a rate limit is a stop; a hold for pace is only advice
+            return "pace" if d.get("state") == "hold" and str(d.get("note")).startswith("ahead of pace") else d.get("state") or "ok"
+        except ValueError:
+            return "ok"
+
+    def family(self, exe, model):
+        c = {"executor": exe, "model": model}
+        return self.fl.fc.family(self.fl.reg, c)
+
+    def choices(self, role, avoid, unlike=None):
+        """Models for this role, best first: what `fleet pick` says, then the configured list, then the fallback.
+        Leaves out models in `avoid` and executors that are disabled or may not run the role."""
+        fl, out = self.fl, []
+        import fleetmodels
+        fleetmodels.ensure(fl.reg, fl.fc.STATE_HOME)
+        fl.reg = fl.fc.load_registry(fl.repo)       # a runner lives for hours: see what is offered now
+        pinned = self.st.get("pins", {}).get({"engineer": "owner"}.get(role, role))
+        if pinned:
+            out.append(pinned)
+        code, txt, _ = sh([FLEET, "pick", "--role", role, "--kind", self.st.get("kind") or "feature", "--ticket", self.t, "--cwd", fl.repo], timeout=60)
+        try:
+            p = json.loads(txt)
+            if p.get("executor") and p.get("model"):
+                out.append({"executor": p["executor"], "model": p["model"], "effort": p.get("effort")})
+        except ValueError:
+            pass
+        c = (fl.reg.get("candidates") or {}).get(role) or {}
+        out += [{"executor": x["executor"], "model": x["model"], "effort": x.get("effort")} for x in c.get(self.st.get("kind")) or c.get("*") or []]
+        fb = (fl.reg.get("fallback") or {}).get(role)
+        if fb:
+            out.append({"executor": fb["executor"], "model": fb.get("model"), "effort": fb.get("effort")})
+        allowed = ((fl.reg.get("roles") or {}).get(role) or {}).get("executors")
+        seen, keep = set(), []
+        for x in out:
+            key = f"{x['executor']}:{x['model']}"
+            if key in seen or key in avoid or ((fl.reg.get("executors") or {}).get(x["executor"]) or {}).get("disabled") \
+                    or (allowed and x["executor"] not in allowed):
+                continue
+            seen.add(key)
+            keep.append(x)
+        if unlike:      # another vendor's eyes first; a pinned model keeps its place
+            head = keep[:1] if pinned else []
+            keep = head + sorted(keep[len(head):], key=lambda x: self.family(x["executor"], x["model"]) == unlike)
+        return keep
+
+    def lane(self, step, role, brief, cwd, avoid=(), sandbox=None, accept=None, unlike=None):
+        """Run one lane to a usable answer. A held budget, a rate limit or a crash moves to the next model;
+        a full machine waits. `accept(message)` says what is wrong with an answer, or None."""
+        n = len([x for x in os.listdir(os.path.join(self.pack, "flow")) if x.startswith(step)]) if os.path.isdir(os.path.join(self.pack, "flow")) else 0
+        avoid, tried, held_since = set(avoid), [], None
+        while True:
+            left = self.choices(role, avoid, unlike)
+            if not left or len(tried) >= TRIES:
+                raise NeedsPM("lane", f"no model finished the {step} step. Tried: {'; '.join(tried) or 'none is enabled for ' + role}", self.st["step"])
+            states = {f"{x['executor']}:{x['model']}": self.budget(x) for x in left}
+            key = lambda x: f"{x['executor']}:{x['model']}"
+            # "pace" is the pacer asking to slow down: such a model is a later choice, not a reason to stand still.
+            # For a second opinion another vendor slowed down still beats the builder's own with budget.
+            can = [x for x in left if states[key(x)] in ("ok", "pace")]
+            if not can:
+                if not held_since:
+                    self.say(f"{step}: every model is out of budget, waiting")
+                    held_since = time.time()
+                    self.st["held"] = {"step": step, "since": now(), "models": sorted(states)}
+                    self.fl.save(self.st, "held", step=step, models=sorted(states))
+                if time.time() - held_since > HELD_MAX:
+                    raise NeedsPM("budget", f"no model has had budget for the {step} step for {HELD_MAX // 60} min: {', '.join(sorted(states))}", self.st["step"])
+                time.sleep(300)
+                continue
+            self.st.pop("held", None)
+            c = sorted(can, key=lambda x: (unlike is not None and self.family(x["executor"], x["model"]) == unlike, states[key(x)] == "pace"))[0]
+            n += 1
+            out = os.path.join(self.pack, "flow", f"{step}-{n}")
+            os.makedirs(out, exist_ok=True)
+            bp = os.path.join(out, "brief.md")
+            with open(bp, "w") as f:
+                f.write("<!-- fleet start file: one-owner flow -->\n" + brief)
+            argv = [FLEET, c["executor"], "--model", c["model"], "--role", role, "--ticket", self.t, "--cwd", cwd, "--brief", bp, "--out", out]
+            if sandbox:
+                argv += ["--sandbox", sandbox]
+            if c.get("effort"):
+                argv += ["--effort", c["effort"]]
+            self.say(f"{step}: {name_of(c)}")
+            self.log_row(role, c, "spawn", step)
+            env = dict(os.environ, FLEET_FLOW=self.t, FLEET_PACE_OK="1", FLEET_OWNER_MODEL=f"{c['executor']}:{c['model']}")
+            with open(os.path.join(out, "lane.log"), "w") as lf:
+                rc = subprocess.run(argv, cwd=cwd, stdout=lf, stderr=subprocess.STDOUT, env=env).returncode
+            res = self.fl.fc.read_json(os.path.join(out, "result.json"), {}) or {}
+            msg = res.get("lastMessage") or ""
+            mins = round((res.get("durationMs") or 0) / 60000, 1)
+            if rc == 75 and not res.get("rateLimited") and not res.get("budget") and "at capacity" not in (res.get("error") or ""):
+                time.sleep(60)      # the machine or the slot is full: same model again
+                continue
+            bad = None if rc == 0 else (res.get("error") or res.get("status") or f"exit {rc}")
+            if rc == 0 and accept:
+                bad = accept(msg)
+            self.st.setdefault("lanes", []).append({"step": step, "role": role, "model": name_of(c), "minutes": mins, "ok": not bad,
+                                                    "usage": res.get("usage"), "out": out, "at": now()})
+            self.fl.save(self.st, "lane", step=step, role=role, model=name_of(c), minutes=mins, ok=not bad, usage=res.get("usage"),
+                         why=str(bad)[:300] if bad else None)
+            if not bad:
+                return c, msg, out
+            self.say(f"{step}: {name_of(c)} did not finish: {str(bad)[:160]}")
+            self.log_row(role, c, "lane_failed", step, os.path.join(out, "result.json"), str(bad)[:200])
+            tried.append(f"{name_of(c)} ({str(bad)[:120]})")
+            avoid.add(f"{c['executor']}:{c['model']}")
+
+    def log_row(self, role, c, outcome, step, result=None, reason=None, extra=()):
+        argv = [FLEET, "log", "add", "--ticket", self.t, "--role", role, "--kind", self.st.get("kind") or "feature", "--executor", c["executor"],
+                "--model", c["model"], "--outcome", outcome, "--cwd", self.fl.repo, "--force", *extra]
+        if reason or outcome == "spawn":
+            argv += ["--reason", reason or f"flow: {step}"]
+        if result and os.path.exists(result):
+            argv += ["--from-result", result]
+        code, _, err = sh(argv, timeout=60)
+        if code:
+            self.say(f"outcome log: {err[-160:]}")
+
+    def plane(self, state):
+        """Move the ticket on the board, through the same Plane MCP server. Never stops the flow."""
+        if self.fl.f.get("plane") is False:
+            return
+        name = ((self.fl.cfg.get("plane") or {}).get("states") or {}).get(state) or \
+            {"in_progress": "In Progress", "testing": "Testing", "rework": "Rework", "approved": "Approved"}[state]
+        code, out, err = sh([FLEET, "plane", "workitem", json.dumps({"action": "update", "workitem_identifier": self.t, "state": name})], timeout=90)
+        if code or '"error"' in out[:200].lower():
+            self.say(f"Plane: could not set {name}: {(err or out)[-160:]}")
+
+    # ---- steps
+    def base(self):
+        return self.st.get("base") or f"{self.fl.remote}/{self.fl.trunk}"
+
+    def common(self, **kw):
+        scfg = self.fl.fleet.get("size") or {}
+        size = f"{scfg.get('ceiling_lines', 2000):,} code lines in {scfg.get('ceiling_files', 20)} files"
+        return dict(ticket=self.t, pack=self.pack, base=self.base(), branch=self.st["branch"], fleet=FLEET, notes=self.notes(), size=size,
+                    demo=self.demo_block(), previous="", **kw)
+
+    def attack(self):
+        text = self.ticket_text()
+        mode = self.st.get("attack") or self.fl.f.get("attack") or "auto"
+        self.st["risky"] = is_risky(text, self.fl.f.get("risk_rx") or RISK_RX)
+        if mode == "no" or (mode == "auto" and not self.st["risky"]):
+            return "build"
+        # The attack runs on another vendor than the likely owner when one can run.
+        owner = (self.choices("engineer", ()) or [{}])[0]
+        mine = self.family(owner.get("executor"), owner.get("model"))
+        ok = lambda m: None if re.search(r"(?m)^\W*MUST\b", m) else "no MUST section in the answer"
+        c, msg, _ = self.lane("attack", "planner", fill("attack.md", **self.common()), self.fl.repo, sandbox="read-only", accept=ok, unlike=mine)
+        with open(os.path.join(self.pack, "attack.md"), "w") as f:
+            f.write(msg + "\n")
+        self.log_row("planner", c, "done", "attack", os.path.join(self.st["lanes"][-1]["out"], "result.json"))
+        ask = section(msg, "ASK")
+        if ask:
+            raise NeedsPM("ask", f"the attack asks: {ask[:1500]}", "build")
+        return "build"
+
+    def owner_lane(self, step, template, **kw):
+        """The owner's session, until the branch is pushed, clean and, with a demo, has its picture pairs."""
+        self.ticket_text()
+        self.fetch()
+        wt = self.worktree(self.t, self.base(), self.st["branch"])
+        before = self.git("rev-parse", "HEAD", cwd=wt)
+        if self.st.get("owner") and "owner" not in self.st.setdefault("pins", {}):
+            self.st["pins"]["owner"] = self.st["owner"]     # the same model keeps the ticket
+        slot = self.fl.take_slot(self.say)
+        self.st["slot"] = slot
+        try:
+            for turn in range(3):
+                dirty = self.git("status", "--porcelain", cwd=wt)
+                previous = "An earlier session left work here: read `git log`, `git status` and `git diff` before you start." \
+                    if dirty or self.git("rev-list", "--count", f"{self.base()}..HEAD", cwd=wt) not in ("0", None) else ""
+                args = {**self.common(), "slot": slot or "none", "previous": previous, **kw}
+                c, msg, out = self.lane(step, "engineer", fill(template, **args), wt)
+                self.st["owner"] = {k: c.get(k) for k in ("executor", "model", "effort")}
+                self.fetch()
+                missing = self.missing(wt, before if step == "fix" else None)
+                q = section(msg, "QUESTION")
+                self.log_row("engineer", c, "pr_opened" if not missing else "blocked", step, os.path.join(out, "result.json"),
+                             None if not missing else "; ".join(missing)[:200])
+                if q:
+                    raise NeedsPM("question", f"the owner asks: {q[:1500]}", "check" if not missing else step)
+                if not missing or (step == "fix" and section(msg, "REFUTED") and not [m for m in missing if "no new commit" not in m]):
+                    self.st["head"] = self.git("rev-parse", f"{self.fl.remote}/{self.st['branch']}")
+                    return "check"
+                self.say(f"{step}: not finished: {'; '.join(missing)}")
+                template, kw = "finish.md", {**kw, "missing": "\n".join(f"- {m}" for m in missing)}
+            raise NeedsPM("unfinished", f"three sessions did not finish the {step}: {'; '.join(missing)}", step)
+        finally:
+            self.fl.drop_slot(slot)
+
+    def missing(self, wt, before=None):
+        out = []
+        head = self.git("rev-parse", "HEAD", cwd=wt)
+        remote = self.git("rev-parse", "--verify", "-q", f"refs/remotes/{self.fl.remote}/{self.st['branch']}")
+        if self.git("status", "--porcelain", "--untracked-files=no", cwd=wt):
+            out.append("uncommitted changes in the worktree: commit them, or undo what is not wanted")
+        if not remote:
+            out.append(f"branch {self.st['branch']} is not pushed")
+        elif head != remote:
+            out.append(f"the worktree is at {str(head)[:9]} but {self.fl.remote}/{self.st['branch']} is at {remote[:9]}: push it")
+        elif self.git("rev-list", "--count", f"{self.base()}..{remote}") == "0":
+            out.append("the branch has no commit of its own")
+        elif before and remote == before:
+            out.append("no new commit since the check")
+        if self.demo():
+            pairs, half = demo_pairs(self.pack)
+            if not pairs:
+                out.append(f"no demo picture pairs in {self.pack}/demo-compare: the ticket cannot pass without them")
+            elif half:
+                out.append(f"demo pictures with one side missing: {', '.join(half)}")
+        return out
+
+    def build(self):
+        self.plane("in_progress")
+        return self.owner_lane("build", "owner.md")
+
+    def fix(self):
+        self.plane("rework")
+        return self.owner_lane("fix", "fix.md", report=self.st.get("report") or "(no report)", round_no=self.st.get("round", 1))
+
+    def half(self, role, head, owner, other, result):
+        """One half of the check, in its own process, so both halves run at once."""
+        avoid = {owner} | ({other} if other else set())
+        if not self.choices(role, avoid):
+            avoid = {owner}
+        slot = None
+        try:
+            wt = self.worktree(f"check-{self.t}-{role}", head)
+            slot = self.fl.take_slot(self.say) if role == "tester" else None
+            args = self.common(half=role, head=head, slot=slot or "none", slot_line=f"- Slot: {slot}\n" if slot else "", round="")
+            args["work"] = fill(f"work-{role}.md", **args)
+            if args["demo"]:
+                args["demo"] = (f"\nThe approved demo: {self.demo()}. Open each case yourself, and the pairs in `{self.pack}/demo-compare/`. " +
+                                ("Compare the running screen with the case directly, at both widths; do not trust the builder's pictures. " if role == "tester"
+                                 else "Check that the code uses the shared components the case shows. ") +
+                                "Every visible difference that rulings.md does not allow is a P2 with the tag demo.\n")
+            if self.st.get("report") and self.st.get("checked_head"):
+                args["round"] = "\n" + fill("recheck.md", old_head=self.st["checked_head"], report=self.st["report"], head=head)
+
+            def ok(m):
+                v, found, _ = parse_check(m)
+                return "no VERDICT line in the answer" if not v else "REWORK without a finding" if v == "REWORK" and not found else None
+            c, msg, out = self.lane(f"check-{role}", role, fill("check.md", **args), wt, avoid=avoid, accept=ok, unlike=self.family(*owner.split(":", 1)))
+            result.update(model=name_of(c), executor=c["executor"], model_id=c["model"], msg=msg, out=out)
+        except NeedsPM as e:
+            result.update(error=e.text, reason=e.reason)
+        finally:
+            self.fl.drop_slot(slot)
+
+    def check(self):
+        self.fetch()
+        head = self.git("rev-parse", f"{self.fl.remote}/{self.st['branch']}")
+        if not head:
+            raise NeedsPM("git", f"{self.fl.remote}/{self.st['branch']} does not exist", "build")
+        self.st["head"] = head
+        self.plane("testing")
+        o = self.st.get("owner") or {}
+        owner = f"{o.get('executor')}:{o.get('model')}"
+        first = (self.choices("reviewer", {owner}, self.family(*owner.split(":", 1))) or [{}])[0]
+        reviewer = f"{first.get('executor')}:{first.get('model')}"
+        kids = {}
+        for role in ("reviewer", "tester"):
+            rp = os.path.join(self.pack, f".half-{role}.json")
+            if os.path.exists(rp):
+                os.remove(rp)
+            pid = os.fork()
+            if pid == 0:
+                res, code = {}, 1
+                try:
+                    self.st["lanes"] = []
+                    # a half never writes the ticket's own state: two would overwrite each other
+                    self.fl.save = lambda st, event=None, **d: event and self.fl.fc.add_jsonl(
+                        self.fl.log_path, {"ts": now(), "project": self.fl.project, "ticket": self.t, "event": event, **d})
+                    self.half(role, head, owner, reviewer if role == "tester" else None, res)
+                    res["lanes"] = self.st["lanes"]
+                    code = 0
+                except BaseException as e:      # the parent must always learn why
+                    res["error"] = f"{type(e).__name__}: {e}"
+                finally:
+                    with open(rp, "w") as f:
+                        json.dump(res, f)
+                    os._exit(code)
+            kids[role] = (pid, rp)
+        halves = {}
+        for role, (pid, rp) in kids.items():
+            os.waitpid(pid, 0)
+            halves[role] = self.fl.fc.read_json(rp, {"error": "the check process died"})
+            self.st.setdefault("lanes", []).extend(halves[role].get("lanes") or [])
+        for role, r in halves.items():
+            if r.get("error"):
+                raise NeedsPM(r.get("reason") or "lane", f"{role}: {r['error']}", "check")
+        import fleetjoint
+        import fleetrework
+        for role, r in halves.items():
+            verdict, found, loose = parse_check(r["msg"])
+            argv = [self.t, "--role", role, "--head", head, "--cwd", self.fl.repo, "--executor", r["executor"], "--model", r["model_id"]]
+            argv += [x for f in found for x in ("--finding", f)] if found else ["--pass"]
+            code = fleetrework.run_verdict(argv)
+            extra = ["--cause", "missed"] if code == 3 else []
+            self.log_row(role, {"executor": r["executor"], "model": r["model_id"]}, "verify_fail" if code == 3 else "verify_pass", "check",
+                         os.path.join(r["out"], "result.json"), "blocking findings" if code == 3 else None, extra)
+            if loose:
+                self.say(f"{role}: {len(loose)} finding(s) had no tag and count as `diff`")
+        rc = fleetjoint.run_merge(self.fl.fc, self.fl.cfg, self.fl.project, self.t, head, False, quiet=True, cwd=self.fl.repo)
+        self.st.update(report=os.path.join(self.pack, f"joint-{head[:7]}.md"), checked_head=head)
+        if rc == 0:
+            return "passed"
+        self.st["round"] = self.st.get("round", 0) + 1
+        self.st["blocking"] = self.open_findings(head)
+        self.say(f"check: round {self.st['round']}, {len(self.st['blocking'])} blocking, {self.st['report']}")
+        if self.st["round"] >= 2:
+            raise NeedsPM("design", f"check {self.st['round']} failed too: {self.st['report']}. Do not send one more line fix. Read the causes. "
+                                    f"Then either write the states and a closed list of cases (`fleet flow decide {self.t} --text \"...\"`), "
+                                    f"or let the small ones go as follow-ups (`fleet flow accept {self.t} --text \"why\"`)", "fix")
+        return "fix"
+
+    def open_findings(self, head):
+        import fleetjoint
+        rows = [r for r in self.fl.fc.read_jsonl(self.fl.fc.state_file("verdict", self.fl.project))
+                if r.get("ticket") == self.t and fleetjoint.same_head(r.get("head"), head)]
+        return [f for f in fleetjoint.merge_findings({r["role"]: r for r in rows}) if f["blocking"]]
+
+    def go(self):
+        st = self.st
+        if not self.fl.take(f"flow-{self.fl.project}-{self.t}"):
+            print(f"{self.t} already runs")
+            return 0
+        st["pid"] = os.getpid()
+        try:
+            if st["step"] == "queued":
+                st["step"] = st.pop("enter", None) or "attack"
+                st.setdefault("started", now())
+            while st["step"] in ("attack", "build", "check", "fix"):
+                self.fl.save(st, "step", step=st["step"])
+                self.say(st["step"])
+                try:
+                    st["step"] = getattr(self, st["step"])()
+                except NeedsPM as e:
+                    st["waiting"] = {"reason": e.reason, "text": e.text, "resume": e.resume, "since": now(), "told": False}
+                    st["step"] = "needs_pm"
+            if st["step"] == "passed":
+                st["passed"] = now()
+                st["waiting"] = {"reason": "passed", "text": f"passed at {st['head'][:9]}: fleet land {self.t}", "since": now(), "told": False}
+                self.plane("approved")
+            st.pop("pid", None)
+            self.fl.save(st, st["step"], **{k: v for k, v in (st.get("waiting") or {}).items() if k in ("reason", "text")})
+            self.say(f"{st['step']}: {(st.get('waiting') or {}).get('text', '')[:300]}")
+        except Exception as e:
+            st.pop("pid", None)
+            st["waiting"] = {"reason": "crash", "text": f"fleet flow crashed in {st['step']}: {type(e).__name__}: {e}", "resume": st["step"],
+                             "since": now(), "told": False}
+            st["step"] = "needs_pm"
+            self.fl.save(st, "crash", text=st["waiting"]["text"])
+            raise
+        finally:
+            self.fl.drop(f"flow-{self.fl.project}-{self.t}")
+        return 0
+
+
+# ---------------------------------------------------------------- dispatcher
+def parallel(fl):
+    n = fl.f.get("parallel") or fl.fleet.get("parallel_workers") or 3
+    slots = len(fl.slots())
+    return max(1, min(int(n), slots) if slots else int(n))
+
+
+def spawn_detached(argv, log, cwd):
+    os.makedirs(os.path.dirname(log), exist_ok=True)
+    with open(log, "a") as f:
+        return subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True).pid
+
+
+def ensure_serving(fl):
+    lock = os.path.join(fl.locks, f"flow-serve-{fl.project}", "pid")
+    try:
+        if alive(open(lock).read()):
+            return False
+    except OSError:
+        pass
+    spawn_detached([sys.executable, os.path.abspath(__file__), "serve", "--cwd", fl.repo],
+                   os.path.join(fl.fc.STATE_HOME, "flow-logs", f"{fl.project}.log"), fl.repo)
+    return True
+
+
+def running(fl, states):
+    return [s for s in states if s.get("pid") and alive(s["pid"])]
+
+
+def serve(fl):
+    """Start queued tickets in order while there is room. Ends when nothing is queued or running."""
+    name = f"flow-serve-{fl.project}"
+    if not fl.take(name):
+        return 0
+    kids = {}
+    try:
+        while True:
+            for t, p in list(kids.items()):
+                if p.poll() is not None:
+                    kids.pop(t)
+            states = fl.all()
+            live = {s["ticket"] for s in running(fl, states)} | set(kids)
+            for s in states:        # a runner that died (reboot, kill) goes back to its step
+                if s["step"] in OPEN_STEPS and s["step"] != "queued" and s["ticket"] not in live:
+                    s.update(enter=s["step"], step="queued")
+                    s.pop("pid", None)
+                    fl.save(s, "requeued", text="its runner had died")
+            queue = [s for s in fl.all() if s["step"] == "queued" and s["ticket"] not in live]
+            if not queue and not live:
+                return 0
+            for s in queue[:max(0, parallel(fl) - len(live))]:
+                log = open(os.path.join(fl.pack(s["ticket"]), "flow.log"), "a")
+                kids[s["ticket"]] = subprocess.Popen([sys.executable, os.path.abspath(__file__), "run", s["ticket"], "--cwd", fl.repo],
+                                                     cwd=fl.repo, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+                time.sleep(5)
+            time.sleep(10)
+    finally:
+        fl.drop(name)
+
+
+# ---------------------------------------------------------------- the PM's commands
+def slug(text):
+    return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")[:40].strip("-")
+
+
+def start(fl, tickets, a):
+    order = max([s.get("order") or 0 for s in fl.all()] or [0])
+    pins = {k: spec_of(v) for k, v in (("owner", a.owner), ("tester", a.tester), ("reviewer", a.reviewer)) if v}
+    for t in tickets:
+        st = fl.load(t)
+        if st and st["step"] not in ("stopped", "landed"):
+            print(f"{t}: already in the flow, step {st['step']}")
+            continue
+        order += 1
+        st = {"ticket": t, "project": fl.project, "step": "queued", "order": order, "added": now(), "kind": a.kind or "feature",
+              "branch": a.branch or (fl.f.get("branch") or "feat/{ticket}").replace("{ticket}", t), "pins": pins, "round": 0}
+        if a.base:
+            st["base"] = a.base
+        if a.attack:
+            st["attack"] = a.attack
+        if a.enter:
+            st["enter"] = a.enter
+        fl.save(st, "queued", branch=st["branch"])
+        print(f"{t}: queued on {st['branch']}")
+    if ensure_serving(fl):
+        print(f"dispatcher started, up to {parallel(fl)} at once. Next: fleet flow wait")
+    return 0
+
+
+def line(s):
+    lanes = s.get("lanes") or []
+    mins = sum(x.get("minutes") or 0 for x in lanes)
+    w = s.get("waiting") or {}
+    tail = f" · {w.get('reason')}: {w.get('text')}" if s["step"] in WAIT_STEPS and w else ""
+    if s.get("held") and s["step"] in OPEN_STEPS:
+        tail += f" · WAITING FOR BUDGET since {s['held']['since'][11:16]}Z: {', '.join(s['held']['models'])}"
+    return (f"{s['ticket']} · {s['step']} · round {s.get('round', 0)} · {len(lanes)} session(s), {mins:.0f} min"
+            + (f" · owner {name_of(s['owner'])}" if s.get("owner") else "") + tail)
+
+
+def wait(fl, timeout):
+    end = time.time() + timeout
+    while True:
+        states = fl.all()
+        due = [s for s in states if s["step"] in WAIT_STEPS and not (s.get("waiting") or {}).get("told")]
+        if due:
+            for s in due:
+                print(line(s))
+                s["waiting"]["told"] = True
+                fl.save(s)
+            return 0
+        if not [s for s in states if s["step"] in OPEN_STEPS]:
+            print("nothing is queued or running")
+            return 4
+        ensure_serving(fl)
+        if time.time() >= end:
+            print("still working: " + "; ".join(f"{s['ticket']} {s['step']}" for s in states if s["step"] in OPEN_STEPS))
+            return 5
+        time.sleep(10)
+
+
+def add_ruling(fl, t, text):
+    p = os.path.join(fl.pack(t), "rulings.md")
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "a") as f:
+        f.write(f"- {now()[:16]}Z PM: {text.strip()}\n")
+
+
+def decide(fl, t, text, then):
+    st = fl.load(t)
+    if not st or st["step"] not in ("needs_pm", "stopped", "passed"):
+        print(f"{t}: nothing to decide (step {st['step'] if st else 'none'})", file=sys.stderr)
+        return 2
+    add_ruling(fl, t, text)
+    nxt = then or (st.get("waiting") or {}).get("resume") or "build"
+    st.update(step="queued", enter=nxt)
+    st.pop("waiting", None)
+    fl.save(st, "decided", text=text, then=nxt)
+    ensure_serving(fl)
+    print(f"{t}: ruling saved, goes on with {nxt}")
+    return 0
+
+
+def accept(fl, t, text):
+    st = fl.load(t)
+    if not st or st["step"] != "needs_pm" or not st.get("blocking") or st.get("checked_head") != st.get("head"):
+        print(f"{t}: there is no failed check to accept (step {st['step'] if st else 'none'})", file=sys.stderr)
+        return 2
+    why = cannot_accept(st["blocking"])
+    if why:
+        print(f"{t}: REFUSED. {why}\nThis one is fixed before the merge: fleet flow decide {t} --text \"<states and closed case list>\"", file=sys.stderr)
+        return 3
+    import fleetjoint
+    import fleetrework
+    for role in sorted({r for f in st["blocking"] for r in f["found_by"]}):
+        fleetrework.run_verdict([t, "--role", role, "--head", st["head"], "--cwd", fl.repo, "--pass", "--ruling", f"follow-ups: {text}"])
+    for f in st["blocking"]:
+        fl.fc.add_jsonl(fl.fc.state_file("followups", fl.project), {"ts": now(), "project": fl.project, "ticket": t, "head": st["head"], "accepted": text,
+                                                                  **{k: f.get(k) for k in ("sev", "tag", "ref", "text")}})
+    if fleetjoint.run_merge(fl.fc, fl.cfg, fl.project, t, st["head"], False, quiet=True, cwd=fl.repo) != 0:
+        print(f"{t}: the check still blocks: {st.get('report')}", file=sys.stderr)
+        return 3
+    add_ruling(fl, t, f"accepted {len(st['blocking'])} open finding(s) as follow-ups: {text}")
+    st.update(step="passed", passed=now(), waiting={"reason": "passed", "text": f"accepted by the PM: fleet land {t}", "since": now(), "told": True})
+    fl.save(st, "accepted", text=text, findings=len(st["blocking"]))
+    print(f"{t}: passed. {len(st['blocking'])} follow-up(s) to file:")
+    for f in st["blocking"]:
+        print(f"  {f['sev']} {f['text']}")
+    return 0
+
+
+def stop(fl, t, text):
+    st = fl.load(t)
+    if not st:
+        print(f"{t}: not in the flow", file=sys.stderr)
+        return 2
+    pid = st.get("pid")
+    if pid and alive(pid):
+        try:
+            os.killpg(os.getpgid(int(pid)), signal.SIGTERM)     # the runner and its lanes share one group
+        except OSError:
+            pass
+    st.update(step="stopped")
+    st.pop("pid", None)
+    st.pop("waiting", None)
+    fl.save(st, "stopped", text=text)
+    print(f"{t}: stopped. Its branch {st['branch']} and worktree stay.")
+    return 0
+
+
+def median(v):
+    v = sorted(v)
+    return None if not v else v[len(v) // 2] if len(v) % 2 else (v[len(v) // 2 - 1] + v[len(v) // 2]) / 2
+
+
+def hours(a, b):
+    p = lambda s: time.mktime(time.strptime(s, "%Y-%m-%dT%H:%M:%SZ"))
+    return (p(b) - p(a)) / 3600
+
+
+def stats(fl, since=None):
+    rows = [s for s in fl.all() if not since or (s.get("added") or "") >= since]
+    done = [s for s in rows if s["step"] == "landed"]
+    out = [f"one-owner flow · {fl.project} · {len(rows)} ticket(s), {len(done)} landed"]
+    f = lambda v, u="": "-" if v is None else f"{v:.1f}{u}"
+    if done:
+        out.append(f"  median per landed ticket: {f(median([len(s.get('lanes') or []) for s in done]))} sessions · "
+                   f"{f(median([sum(x.get('minutes') or 0 for x in s.get('lanes') or []) / 60 for s in done]), ' h')} agent time · "
+                   f"{f(median([hours(s['started'], s['landed']) for s in done if s.get('started') and s.get('landed')]), ' h')} start to merge")
+        r = [s.get("round", 0) for s in done]
+        out.append(f"  failed checks: none on {r.count(0)}, one on {r.count(1)}, more on {len([x for x in r if x > 1])}")
+    pm = [r for r in fl.fc.read_jsonl(fl.log_path) if r.get("event") == "needs_pm" and (not since or r.get("ts", "") >= since)]
+    if pm:
+        by = {}
+        for r in pm:
+            by[r.get("reason")] = by.get(r.get("reason"), 0) + 1
+        out.append("  stops for the PM: " + ", ".join(f"{k} {v}" for k, v in sorted(by.items(), key=lambda kv: -kv[1])))
+    return "\n".join(out)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="fleet flow")
+    ap.add_argument("action", choices=["start", "wait", "show", "decide", "accept", "stop", "stats", "run", "serve", "selftest"])
+    ap.add_argument("tickets", nargs="*")
+    ap.add_argument("--cwd")
+    ap.add_argument("--branch")
+    ap.add_argument("--base")
+    ap.add_argument("--kind")
+    ap.add_argument("--attack", choices=["auto", "yes", "no"])
+    ap.add_argument("--owner")
+    ap.add_argument("--tester")
+    ap.add_argument("--reviewer")
+    ap.add_argument("--from", dest="enter", choices=["attack", "build", "check"])
+    ap.add_argument("--text")
+    ap.add_argument("--then", choices=["attack", "build", "check", "fix"])
+    ap.add_argument("--timeout", type=float, default=3300)
+    ap.add_argument("--since")
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args(argv)
+    if a.action == "selftest":
+        return run_selftest()
+    fl = Flow(a.cwd)
+    tickets = [t.strip().upper() for t in a.tickets]
+    for t in tickets:
+        if not fl.fc.TICKET_RE.fullmatch(t):
+            ap.error(f"{t} is not a ticket id")
+    if a.action in ("decide", "accept", "stop", "run") and len(tickets) != 1:
+        ap.error(f"flow {a.action} takes one ticket")
+    if a.action in ("decide", "accept") and not (a.text or "").strip():
+        ap.error(f"flow {a.action} needs --text")
+    if a.action == "start":
+        if not tickets:
+            ap.error("flow start needs at least one ticket")
+        if a.branch and len(tickets) > 1:
+            ap.error("--branch goes with one ticket")
+        return start(fl, tickets, a)
+    if a.action == "serve":
+        return serve(fl)
+    if a.action == "run":
+        return Run(fl, tickets[0]).go()
+    if a.action == "wait":
+        return wait(fl, a.timeout)
+    if a.action == "decide":
+        return decide(fl, tickets[0], a.text, a.then)
+    if a.action == "accept":
+        return accept(fl, tickets[0], a.text)
+    if a.action == "stop":
+        return stop(fl, tickets[0], a.text)
+    if a.action == "stats":
+        print(stats(fl, a.since))
+        return 0
+    states = [s for s in (fl.all() if not tickets else [fl.load(t) for t in tickets]) if s]
+    if a.json:
+        print(json.dumps(states, indent=2, ensure_ascii=False))
+        return 0
+    if not states:
+        print("no ticket is in the flow")
+        return 0
+    for s in states if tickets else [s for s in states if s["step"] not in ("landed", "stopped")]:
+        print(line(s))
+        if tickets:
+            for x in s.get("lanes") or []:
+                print(f"  {x['at'][5:16]} {x['step']:<15} {x['model']:<34} {x['minutes']:>6} min {'' if x['ok'] else 'FAILED '}{x['out']}")
+    return 0
+
+
+# ---------------------------------------------------------------- selftest
+def run_selftest():
+    ok = [True]
+
+    def check(name, got, want):
+        ok[0] &= got == want
+        print(f"{'ok  ' if got == want else 'FAIL'} {name}: {got!r}" + ("" if got == want else f" (want {want!r})"))
+    selftest(check)
+    print("selftest passed" if ok[0] else "selftest FAILED")
+    return 0 if ok[0] else 1
+
+
+FAKE_FLEET = r'''#!/usr/bin/env python3
+"""A stand-in for the `fleet` command: lanes answer from a script, everything else says ok."""
+import json, os, re, subprocess, sys
+a = sys.argv[1:]
+home = os.environ["PLANE_FLEET_HOME"]
+opt = lambda k: a[a.index(k) + 1] if k in a else None
+if a[0] == "pick":
+    print("{}"); sys.exit(0)
+if a[:2] == ["budget", "check"]:
+    f = os.path.join(home, "held-" + a[2])
+    w = (open(f).read() or "stop") if os.path.exists(f) else "ok"
+    print(json.dumps({"state": "hold", "note": "ahead of pace (35% allowed now)"} if w == "pace" else {"state": w})); sys.exit(0)
+if a[0] in ("slot", "log", "plane", "slot-template"):
+    open(os.path.join(home, "calls.txt"), "a").write(" ".join(a) + "\n"); sys.exit(0)
+out, cwd, role, brief = opt("--out"), opt("--cwd"), opt("--role"), open(opt("--brief")).read()
+step = os.path.basename(out).rsplit("-", 1)[0]
+open(os.path.join(home, "lanes.txt"), "a").write(f"{step} {a[0]}:{opt('--model')} flow={os.environ.get('FLEET_FLOW')}\n")
+plan = json.load(open(os.path.join(home, "plan.json")))
+acts = plan.get(step) or [{}]
+nfile = os.path.join(home, "n-" + step)
+n = int(open(nfile).read()) if os.path.exists(nfile) else 0
+open(nfile, "w").write(str(n + 1))
+act = acts[min(n, len(acts) - 1)]
+for f in act.get("write") or []:
+    p = os.path.join(cwd, f) if not f.startswith("/") else f
+    os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "a").write(f"{step} {n}\n")
+if act.get("commit"):
+    g = lambda *x: subprocess.run(["git", *x], cwd=cwd, check=True, capture_output=True)
+    open(os.path.join(cwd, "code.txt"), "a").write(f"{step} {n}\n"); g("add", "-A"); g("commit", "-qm", step)
+    if act.get("push", True): g("push", "-q", "origin", "HEAD")
+rc = act.get("rc", 0)
+json.dump({"status": "completed" if rc == 0 else "failed", "error": act.get("error"), "rateLimited": act.get("limited", False),
+           "lastMessage": act.get("say", ""), "durationMs": 60000, "usage": {"output_tokens": 1}}, open(os.path.join(out, "result.json"), "w"))
+sys.exit(rc)
+'''
+
+
+def selftest(check):
+    import shutil
+    import tempfile
+    global FLEET
+    check("flow: a model spec", spec_of("codex:gpt-x@high"), {"executor": "codex", "model": "gpt-x", "effort": "high"})
+    check("flow: a Demo line", demo_of("Rule\n**Demo:** docs/a-demo.html, cases A2 and A4\n"), "docs/a-demo.html, cases A2 and A4")
+    check("flow: Demo none wins over a mention", demo_of("Demo: none\nsee docs/a-demo.html"), None)
+    check("flow: a demo file without a line", demo_of("built from docs/design/x-demo.html."), "docs/design/x-demo.html.")
+    check("flow: no demo", demo_of("nothing here"), None)
+    check("flow: ASK none is empty", section("MUST: 1. a\nASK: none", "ASK"), "")
+    check("flow: ASK is read to the next heading", section("ASK:\n1. keep it? yes\nLATER: x: y", "ASK"), "1. keep it? yes")
+    v, found, loose = parse_check('VERDICT: REWORK\nFINDING: P2 diff: [late reply] a.ts:3 wrong\n- P1 · b.ts:9 loses a row\nOLDER: none\n- P1 old one')
+    check("flow: verdict and findings", (v, found, len(loose)), ("REWORK", ["P2 diff: [late reply] a.ts:3 wrong", "P1 diff: b.ts:9 loses a row"], 1))
+    check("flow: risky words", (is_risky("adds a migration"), is_risky("rename a label")), (True, False))
+    check("flow: a small P2 can wait", cannot_accept([{"sev": "P2", "tag": "diff", "text": "a.ts:1 long name is cut"}]), None)
+    check("flow: money cannot", "money" in cannot_accept([{"sev": "P2", "tag": "diff", "text": "payment shown twice"}]), True)
+    check("flow: a demo difference cannot", "demo" in cannot_accept([{"sev": "P2", "tag": "demo", "text": "no footer"}]), True)
+    left = [n for n in sorted(os.listdir(BRIEFS)) if n.endswith(".md")]
+    check("flow: every brief is there", left, sorted(["README.md", "attack.md", "check.md", "demo.md", "finish.md", "fix.md", "owner.md",
+                                                      "recheck.md", "work-reviewer.md", "work-tester.md"]))
+    fc = fleetctl()
+    d = tempfile.mkdtemp(prefix="fleetflow-")
+    keep = (fc.STATE_HOME, fc.load_registry, FLEET, os.environ.get("PLANE_FLEET_HOME"), time.sleep)
+    try:
+        home = os.path.join(d, "home")
+        os.makedirs(home)
+        fc.STATE_HOME = os.environ["PLANE_FLEET_HOME"] = home
+        FLEET = os.path.join(d, "fleet")
+        with open(FLEET, "w") as f:
+            f.write(FAKE_FLEET)
+        os.chmod(FLEET, 0o755)
+        clock = [0.0]
+        time.sleep = lambda s: clock.__setitem__(0, clock[0] + s)
+        real_time = time.time
+        time.time = lambda: real_time() + clock[0]
+        g = lambda *x, cwd=None: subprocess.run(["git", *x], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+        bare, repo = os.path.join(d, "origin.git"), os.path.join(d, "app")
+        g("init", "-q", "--bare", "-b", "main", bare)
+        g("clone", "-q", bare, repo)
+        g("config", "user.email", "t@example.com", cwd=repo)
+        g("config", "user.name", "t", cwd=repo)
+        os.makedirs(os.path.join(repo, ".plane"))
+        with open(os.path.join(repo, ".plane", "config.json"), "w") as f:
+            json.dump({"git": {"trunk": "main"}, "fleet": {"slots": {"shared": {}, "A": {"db": "a"}, "B": {"db": "b"}}}}, f)
+        with open(os.path.join(repo, ".gitignore"), "w") as f:
+            f.write(".claude/\n")
+        g("add", "-A", cwd=repo)
+        g("commit", "-qm", "first", cwd=repo)
+        g("push", "-q", "origin", "HEAD:main", cwd=repo)
+        c = lambda e, m: {"executor": e, "model": m}
+        fc.load_registry = lambda cwd=None, project=None: {
+            "_project": "app", "log": {"path": os.path.join(home, "log.jsonl")}, "executors": {"x": {}, "y": {}, "z": {}, "off": {"disabled": True}}, "roles": {},
+            "candidates": {"engineer": {"*": [c("off", "0"), c("x", "1"), c("y", "1")]}, "planner": {"*": [c("x", "1"), c("y", "1")]},
+                           "reviewer": {"*": [c("x", "1"), c("y", "1"), c("z", "1")]}, "tester": {"*": [c("x", "1"), c("y", "1"), c("z", "1")]}}}
+        good = "MUST:\n1. a.ts:1 lock it\nASK: none"
+        PASS = "VERDICT: PASS\nOLDER: none\nCHECKED: all"
+        bad = "VERDICT: REWORK\nFINDING: P2 diff: [long name] a.ts:2 a long name is cut at 360"
+        body = "The rule: every order keeps its owner. Applies on the list and the detail. Example one, example two. Must not happen: an empty owner. " * 3
+
+        def case(t, plan, text=body, **kw):
+            for n in os.listdir(home):
+                if n.startswith(("n-", "lanes.txt", "held-")):
+                    os.remove(os.path.join(home, n))
+            for h in kw.pop("held", []):
+                name, _, state = h.partition("=")
+                with open(os.path.join(home, "held-" + name), "w") as f:
+                    f.write(state)
+            with open(os.path.join(home, "plan.json"), "w") as f:
+                json.dump(plan, f)
+            fl = Flow(repo)
+            os.makedirs(fl.pack(t), exist_ok=True)
+            with open(os.path.join(fl.pack(t), "ticket.md"), "w") as f:
+                f.write(text)
+            if not fl.load(t):
+                fl.save({"ticket": t, "project": "app", "step": "queued", "order": 1, "added": now(), "kind": "feature", "branch": f"feat/{t}",
+                         "pins": {}, "round": 0, **kw}, "queued")
+            return fl, again(fl, t)
+
+        def again(fl, t):
+            sys.stdout.flush()
+            keep_out = os.dup(1)
+            null = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(null, 1)
+            try:
+                Run(fl, t).go()
+            finally:
+                sys.stdout.flush()
+                os.dup2(keep_out, 1)
+                os.close(null)
+                os.close(keep_out)
+            return fl.load(t)
+        lanes = lambda: [l.split() for l in open(os.path.join(home, "lanes.txt")).read().splitlines()]
+        steps = lambda: sorted(l[0] for l in lanes())
+        both = {"check-tester": [{"say": PASS}], "check-reviewer": [{"say": PASS}]}
+
+        fl, st = case("AB-1", {"build": [{"commit": 1, "say": "HEAD: x\nQUESTION: none"}], **both})
+        check("flow: a plain ticket is built, checked and passed", (st["step"], steps()), ("passed", ["build", "check-reviewer", "check-tester"]))
+        by = {l[0]: l[1] for l in lanes()}
+        check("flow: nobody checks their own work, and the halves differ", (by["build"], len(set(by.values()))), ("x:1", 3))
+        check("flow: the lanes know they are in the flow", {l[2] for l in lanes()}, {"flow=AB-1"})
+        check("flow: the sessions of both halves are kept", len(st["lanes"]), 3)
+        check("flow: the locks are gone", os.listdir(fl.locks), [])
+
+        fl, st = case("AB-2", {"attack": [{"say": good}], "build": [{"commit": 1}], "fix": [{"commit": 1}],
+                               "check-tester": [{"say": bad}, {"say": PASS}], "check-reviewer": [{"say": PASS}]}, body + "It adds a migration.")
+        check("flow: a risky ticket is attacked, and one failed check is fixed without the PM",
+              (st["step"], st["round"], steps()), ("passed", 1, ["attack", "build", "check-reviewer", "check-reviewer", "check-tester", "check-tester", "fix"]))
+        check("flow: the attack runs on another vendor than the owner", [l[1] for l in lanes() if l[0] == "attack"], ["y:1"])
+        check("flow: the attack is saved for the owner", os.path.exists(os.path.join(fl.pack("AB-2"), "attack.md")), True)
+        recheck = open(os.path.join(fl.pack("AB-2"), "flow", "check-tester-2", "brief.md")).read()
+        check("flow: the second check is a recheck of the fix", ("This is a recheck" in recheck, "{" in recheck.split("Final message")[0]), (True, False))
+
+        fl, st = case("AB-3", {"build": [{"commit": 1}], "fix": [{"commit": 1}], "check-tester": [{"say": bad}], "check-reviewer": [{"say": PASS}]})
+        check("flow: a second failed check stops for the PM", (st["step"], st["waiting"]["reason"], st["waiting"]["resume"]), ("needs_pm", "design", "fix"))
+        check("flow: small open findings can go as follow-ups", (quiet(accept, fl, "AB-3", "polish"), fl.load("AB-3")["step"]), (0, "passed"))
+
+        worse = "VERDICT: REWORK\nFINDING: P2 diff: [double post] a.ts:2 the payment is posted twice"
+        fl, st = case("AB-4", {"build": [{"commit": 1}], "fix": [{"commit": 1}], "check-tester": [{"say": worse}], "check-reviewer": [{"say": PASS}]})
+        check("flow: a money fault cannot be waved through", (quiet(accept, fl, "AB-4", "later"), fl.load("AB-4")["step"]), (3, "needs_pm"))
+
+        fl, st = case("AB-5", {"attack": [{"say": "MUST:\n1. x\nASK:\n1. Keep the old total? I recommend yes."}], "build": [{"commit": 1}], **both},
+                      body, attack="yes")
+        check("flow: a real question stops before the build", (st["step"], st["waiting"]["reason"], steps()), ("needs_pm", "ask", ["attack"]))
+        serving, globals()["ensure_serving"] = ensure_serving, lambda fl: False
+        try:
+            check("flow: a ruling sends it on", (quiet(decide, fl, "AB-5", "keep it", None), fl.load("AB-5")["enter"]), (0, "build"))
+            check("flow: wait prints what is due once", (quiet(decide, fl, "AB-1", "again", "check"), quiet(wait, fl, 0)), (0, 0))
+        finally:
+            globals()["ensure_serving"] = serving
+        check("flow: the ruling reaches the briefs", "keep it" in open(os.path.join(fl.pack("AB-5"), "rulings.md")).read(), True)
+        st = again(fl, "AB-5")
+        check("flow: and the ticket finishes", st["step"], "passed")
+
+        fl, st = case("AB-6", {"build": [{"rc": 1, "error": "429", "limited": True}, {"commit": 1}], **both})
+        check("flow: a rate limit moves to the next model", (st["step"], [l[1] for l in lanes() if l[0] == "build"]), ("passed", ["x:1", "y:1"]))
+        fl, st = case("AB-7", {"build": [{"commit": 1}], **both}, held=["x"])
+        check("flow: a held budget moves on without a try", (st["step"], [l[1] for l in lanes() if l[0] == "build"]), ("passed", ["y:1"]))
+        fl, st = case("AB-12", {"build": [{"commit": 1}], **both}, held=["x", "y=pace", "z=hold"])
+        check("flow: a pace hold is a later choice, not a stop: the builder never checks itself, and a rate limit is a stop",
+              (st["step"], st["waiting"]["reason"], [l[1] for l in lanes() if l[0] == "build"]), ("needs_pm", "budget", ["y:1"]))
+        fl, st = case("AB-8", {"build": [{"rc": 1, "error": "boom"}]})
+        check("flow: when no model can, the PM hears why", (st["step"], st["waiting"]["reason"], "boom" in st["waiting"]["text"]), ("needs_pm", "lane", True))
+
+        pics = [os.path.join(home, "packs", "app", "AB-9", "demo-compare", f"a-360-{s}.png") for s in ("demo", "built")]
+        fl, st = case("AB-9", {"build": [{"commit": 1}, {"write": pics}], **both}, body + "\nDemo: docs/x-demo.html case A1\n")
+        check("flow: a missing demo pair sends the owner back, then passes", (st["step"], steps().count("build")), ("passed", 2))
+        fl, st = case("AB-10", {"build": [{"commit": 1, "push": False}]})
+        check("flow: work that is never pushed stops after three sessions", (st["waiting"]["reason"], steps()), ("unfinished", ["build"] * 3))
+        fl, st = case("AB-11", {}, "too short")
+        check("flow: a thin ticket is not built", (st["step"], st["waiting"]["reason"]), ("needs_pm", "ticket"))
+        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 12 ticket(s), 0 landed")
+    finally:
+        fc.STATE_HOME, fc.load_registry, FLEET, old_home, time.sleep = keep
+        time.time = real_time
+        os.environ.pop("PLANE_FLEET_HOME", None)
+        if old_home:
+            os.environ["PLANE_FLEET_HOME"] = old_home
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def quiet(fn, *a):
+    import contextlib
+    import io
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        return fn(*a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
