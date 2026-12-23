@@ -12,7 +12,7 @@ For each blocking finding:
 3. Fix them all in one design, with a test for each that fails before the fix. When one function or component can hold the rule, move the rule there and send every place through it.
 4. A finding you can show is wrong: say why, with the lines, under REFUTED. Do not change code for it.
 Do not touch anything the findings do not need. Follow-ups in the report are not yours.
-Then run the repo's pre-push checks, push, and run `{fleet} prereview run {ticket} --base {base}` once. Fix what it blocks on, and push.
+Then push (the repo's hook runs its checks; by hand only where no hook does), and run `{fleet} prereview run {ticket} --base {base}` once. Fix what it blocks on, and push.
 {notes}
 Final message, only this:
 HEAD: <sha you pushed>

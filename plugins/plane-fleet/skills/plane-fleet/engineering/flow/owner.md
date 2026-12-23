@@ -10,9 +10,9 @@ Read first, in `{pack}/`: `rulings.md` (decisions, these win over everything), `
 {demo}
 1. **Say so when the ticket is wrong.** If the code or the data shows that the request would break something or miss its own goal, do the part that is right, and put the rest under QUESTION with what you recommend. Never build something you can show is wrong.
 2. **Plan for yourself** in `{pack}/proof.md`, at most 80 lines: every place the rule touches (search for every reader, writer, route, role and caller), and one row per example, per "must not happen" and per MUST point of the attack that the ticket needs. Prove or refute each attack point in the code. Simplify the design first when that removes cases. Always three more rows: rows stored before the deploy, a business that is suspended or another tenant's, and two servers at once. Write "does not apply" where that is true.
-3. **Build in thin slices.** Write the test, see it fail, write the code, see it pass, commit. Put each test at the layer of its change, as the repo's test rules say.
+3. **Build in thin slices.** Write the test, see it fail, write the code, see it pass, commit. Put each test at the layer of its change, as the repo's test rules say. Run the test files your change can reach, never a whole suite: the trunk's own full run does that. Name what you left to it under LEFT OUT.
 4. **Use the screen** when one changes: on your slot, as the people who use it, in the default language first, at phone and desktop width. Look at it.
-5. **Fill in every row** of proof.md with the test that proves it, or file:line. Then run the repo's pre-push checks and push.
+5. **Fill in every row** of proof.md with the test that proves it, or file:line. Then push: the repo's hook runs its checks. Run them by hand only where no hook does, never both.
 6. **Have it reviewed** by another model: `{fleet} prereview run {ticket} --base {base}`. For each finding name its cause, find every other place with the same cause, and fix them all together with a test each. Push and run it again until nothing blocks, 3 reviews at most.
 7. **Write the pull request text** to `{pack}/pr.md`: the title on line 1, in the repo's commit style and ending with ({ticket}), then the body in plain words.
 
