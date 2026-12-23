@@ -132,7 +132,7 @@ by key; lists and plain values replace.
       { "name": "uptime", "command": "node tools/uptime/incidents.mjs", "max_per_run": 3,
         "resolve_command": "node tools/uptime/close.mjs" }
     ],
-    "test_rounds_max": 2,                // OPTIONAL. Failed test rounds per ticket before the owner must allow more
+    "test_rounds_max": 2,                // OPTIONAL. Failed test rounds per ticket before the PM must rule on one more
                                          // (`fleet rounds allow`); the usage-pacer hook refuses the rework spawn. 0 = off
     "session_soft_cap": 300,             // OPTIONAL. Tool calls after which an engineer or tester stops and reports
     "client_engines": ["chromium"],      // OPTIONAL. Browser engines UI proofs and case-list grids run on; a project
@@ -244,8 +244,27 @@ by key; lists and plain values replace.
       "compare_runs": 5,                 // runs shown side by side, and the runs the last one is judged against
       "change_pct": 10                   // a metric that moved more than this against their median is called better or worse
     },
-    "pm": {                              // OPTIONAL, `fleet pm`
-      "autocompact": "150k"              // the PM session's auto-compact window; `fleet status` warns above it
+    "pm": {                              // OPTIONAL, `fleet pm` (core/scripts/fleetpm.py)
+      "autocompact": "200k",             // the PM session's auto-compact window; `fleet status` warns above it
+      "model": "",                       // empty = the CLI's own default
+      "args": [],                        // more claude arguments, e.g. ["--permission-mode", "bypassPermissions"]
+      "serve_hours": 8                   // how long `fleet pm serve` runs
+    },
+    "flow": {                            // OPTIONAL, 5.0. One owner per ticket (`fleet flow`, `fleet land`)
+      "parallel": 3,                     // tickets at once; default parallel_workers, never more than the slots
+      "worktree_dir": ".claude/worktrees",
+      "setup": "pnpm install --frozen-lockfile",   // run once in each new worktree
+      "notes_file": "~/.config/plane-fleet/flow/app.md",   // project rules added to every brief; keep it short
+      "attack": "auto",                  // auto: a second model attacks the plan of a risky ticket; yes, no
+      "risk_rx": "payment|migration",    // which ticket text is risky; the default covers money, stock, data, access
+      "branch": "feat/{ticket}",
+      "plane": true,                     // false: do not move the ticket on the board
+      "gate_cmd": "pnpm quality:pre-push",       // `fleet land`: run after the trunk is merged in
+      "trunk_workflow": "nightly-full.yml",      // `fleet land`: when its last run on the trunk failed, nothing lands
+                                         // but the ticket that repairs it. Point it at the full daily test run
+      "trunk_event": "schedule",         // count only runs started this way; a push run that skipped the suites proves nothing
+      "pr_labels": [], "merge_subject": "{title} (#{pr})",
+      "deploy_env": "dev"                // `fleet land` deploys here after each merge; empty = no deploy
     },
     "size": {                            // OPTIONAL, `fleet size` and the size gate (fleetsize.py). Defaults shown
       "ceiling_lines": 2000,             // code lines (tests, docs, lock files, snapshots counted apart)
@@ -282,13 +301,14 @@ by key; lists and plain values replace.
       "gates": false,                    // true: the engineer pushes a branch and opens no PR; `fleet check merge`
                                          // decides; after reread_after failed checks the engineer waits for a Reread
       "reread_after": 2,                 // failed joint checks before the Reread; 0 = never
+      "demo_pairs": true,                // 5.0: a ticket that names a demo needs demo/built picture pairs to pass
       "angles": {}                       // OPTIONAL. {"client": ["apps/web/**"], "server": [...], "data": [...]}:
                                          // globs that pick the reviewer's angles; empty = built-in path rules
     },
     "prereview": {                       // OPTIONAL, 4.2. Only with joint_check.gates on (core/scripts/fleetprereview.py)
       "gate": true,                      // false: the tester and reviewer no longer wait for a clean prereview
-      "executors": [                     // first one that finishes wins; default antigravity gemini-4-neon, then codex
-        {"exe": "antigravity", "model": "gemini-4-neon", "effort": "high"}
+      "executors": [                     // first one that finishes wins; a level, never a model version (`fleet models`)
+        {"exe": "antigravity", "level": "strong", "effort": "high"}
       ],
       "timeout_sec": 2400
     },

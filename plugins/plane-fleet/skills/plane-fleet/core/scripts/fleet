@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Entry point for fleet lanes and the executor tools.
-#   fleet <codex|opencode|antigravity|claude-ollama> --model <m> --role <role> --ticket <ID> --cwd <dir> \
+#   --- 5.0 one owner per ticket (fleetflow.py, fleetland.py): the default way to work a ticket ---
+#   fleet flow start <T> ... | wait | show [T] | decide <T> --text "..." | accept <T> --text "why" | stop <T> | stats
+#                                       a script carries each ticket: attack, build, check, fix; the PM only decides
+#   fleet land <T> [--fixes-trunk] [--deploy ENV] [--dry-run]   merge one passed ticket into the trunk
+#   fleet <claude|codex|opencode|antigravity|claude-ollama> --model <m> --role <role> --ticket <ID> --cwd <dir> \
 #               --brief <file> --out <dir> [--sandbox restricted|full|read-only] \
 #               [--timeout <sec>] [--effort <level>] [--dry-run] [--ignore-budget]
 #   fleet pick   --role <role> [--kind K] [--ticket T] [--text] [--triggers a,b] [--urgent] [--attempt N] [--pair-with exe:model]
@@ -9,7 +13,7 @@
 #   fleet log    add|backfill ... [--set k=v ...] [--from-result <out>/result.json] [--picked exe:model [--override "why"]]
 #   fleet stats  [--role R] [--project P]   fleet report --project P --since ISO   fleet selftest
 #   fleet cost   [--since ISO] [--ticket T] [--json] [--backfill]   real spend and time per ticket
-#   fleet apply  [--dry-run]           fleet seed       fleet models
+#   fleet apply  [--dry-run]           fleet seed       fleet models [<executor>] [--refresh]   what can run now, live
 #   fleet free-models [list|refresh]    the free models opencode serves today
 #   fleet status [--json]               budget, slots, lanes, open PRs and CI in one call
 #   fleet held set T --blocked-by A[,B] | clear T | list   Todo tickets skipped for their blockers
@@ -113,6 +117,10 @@ case "${1:-}" in
   # 4.0 plan first and joint check (ATK-61, ATK-62)
   pack) shift; exec python3 "$here/fleetpack.py" "$@" ;;
   check) shift; exec python3 "$here/fleetjoint.py" "$@" ;;
+  models) shift; exec python3 "$here/fleetmodels.py" "$@" ;;
+  # 5.0 one owner per ticket
+  flow) shift; exec python3 "$here/fleetflow.py" "$@" ;;
+  land) shift; exec python3 "$here/fleetland.py" "$@" ;;
   # 4.0 one spawn gate for every executor (ATK-67)
   gates) shift; exec python3 "$here/fleetgates.py" "$@" ;;
   # end 4.0 plan first and joint check
