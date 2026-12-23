@@ -201,6 +201,8 @@ def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print, again=Fals
     red = None if fixes_trunk else trunk_red(fl)
     if red:
         raise Stop(f"{t}: {red}")
+    # like every fleet session: a gate or a push hook that calls Nx would leave its daemon running after the worktree is gone
+    os.environ.setdefault("NX_DAEMON", "false")
     run = ff.Run(fl, t)
     run.fetch()
     wt = run.worktree(t, run.base(), st["branch"])
@@ -351,6 +353,7 @@ def selftest(check):
     try:
         RETRY_WAIT = 0
         os.environ["LAND_TEST"] = d
+        os.environ.pop("NX_DAEMON", None)
         fc.STATE_HOME = os.path.join(d, "home")
         os.makedirs(fc.STATE_HOME)
         fc.load_registry = lambda cwd=None, project=None: {"_project": "app"}
@@ -439,7 +442,7 @@ def selftest(check):
         def red(times):         # a push hook that fails this many times, then lets everything through
             open(mark, "w").write(str(times))
             with open(flaky, "w") as f:
-                f.write(f'#!/bin/sh\nn=$(cat {mark})\n[ "$n" -gt 0 ] || exit 0\necho $((n - 1)) > {mark}\necho timed out >&2\nexit 1\n')
+                f.write(f'#!/bin/sh\necho "$NX_DAEMON" > {mark}-daemon\nn=$(cat {mark})\n[ "$n" -gt 0 ] || exit 0\necho $((n - 1)) > {mark}\necho timed out >&2\nexit 1\n')
             os.chmod(flaky, 0o755)
         ticket("LD-10", "j.txt", "j\n")
         ticket("LD-11", "k.txt", "k\n")
@@ -448,6 +451,7 @@ def selftest(check):
         red(1)
         check("land: a push that is red once lands on the second try, and the log says so",
               (go("LD-10")[0], [r["event"] for r in fc.read_jsonl(ff.Flow(repo).log_path) if r["ticket"] == "LD-10"].count("flaky_gate")), (0, 1))
+        check("land: a push hook starts no Nx daemon", open(f"{mark}-daemon").read().strip(), "false")
         red(2)
         code, why = go("LD-11")
         check("land: red twice goes back to its owner", (code, "push hook" in why, ff.Flow(repo).load("LD-11")["step"]), (4, True, "queued"))
