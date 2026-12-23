@@ -1,36 +1,25 @@
 {
   "$comment": "Fleet executor registry, neutral defaults. Read with executors.md. Layers, later wins: this file, the user override {state_home}/executors.json (promotions write there), its projects.<repo> block, then <repo>/.plane/config.json fleet.executors. Objects merge key by key; lists and scalars replace.",
   "version": 2,
-  "updated": "2026-10-16",
+  "updated": "2026-12-23",
   "executors": {
     "claude": {
+      "level_aliases": {"top": "fable", "strong": "opus", "light": "sonnet", "cheap": "haiku"},
       "kind": "claude",
-      "invocation": "Agent tool: Agent(description, model, run_in_background: true, prompt: 'Invoke the <role skill> skill for <TICKET>. ...')",
-      "models": [
-        "opus",
-        "sonnet",
-        "haiku",
-        "fable"
-      ],
-      "default_model": "sonnet",
-      "notes": "Today's behaviour and the fallback for every lane. Always pass an explicit model (`core/pm/skills/spawn.md` §3). Gated by the usage pacer hook."
+      "invocation": "core/scripts/fleet claude --model <m> --role <role> --ticket <ID> --cwd <repo> --brief <file> --out <dir>, or the Agent tool from a PM session",
+      "notes": "5.0: runs as a lane on the user's own login (claude -p), so `fleet flow` can use it next to the other CLIs. lane_agent keeps the start small. The Agent tool still works; the usage pacer hook gates it.",
+      "binary": "claude",
+      "permission_profiles": {"full": {"args": ["--dangerously-skip-permissions"], "use_for": "engineer and tester: both commit and push"}, "read-only": {"args": ["--permission-mode", "default", "--allowedTools", "Read", "Grep", "Glob", "Bash", "mcp__plane__*", "--disallowedTools", "Edit", "Write", "NotebookEdit"], "use_for": "scans, triage, review", "note": "Tested 2026-10-16: plan mode blocks MCP calls even with an allow rule, so read-only is a tool list instead. Edit tools are denied; Bash is allowed and is not sandboxed, like opencode's plan agent. The brief forbids writes and Plane changes."}},
+      "mcp_servers": ["plane"],
+      "mcp_source": "~/.claude.json",
+      "lane_agent": {"description": "One fleet lane.", "prompt": "You are one worker of a software fleet. Your brief is in the user message: do what it says, in the repo you are in, and end with the final message it asks for. Work until it is done: nobody answers questions during the lane.", "tools": ["Bash", "Read", "Write", "Edit", "Grep", "Glob", "Monitor", "TaskStop", "ToolSearch", "mcp__plane"]}
     },
     "codex": {
+      "list_models": {"args": ["debug", "models"], "format": "codex", "ranked": true},
       "kind": "codex",
       "invocation": "core/scripts/fleet codex --model <m> --role <role> --ticket <ID> --cwd <repo> --brief <file> --out <dir>",
       "binary": "codex",
       "tested_version": "codex-cli 0.161.0",
-      "models": [
-        "gpt-5.6-sol",
-        "gpt-6.1-sol",
-        "gpt-6-sol",
-        "gpt-6-astra",
-        "gpt-6-luna",
-        "gpt-5.6-terra",
-        "gpt-5.6-luna"
-      ],
-      "models_source": "Codex models cache (visibility=list), 2026-10-09",
-      "default_model": "gpt-5.6-sol",
       "efforts": [
         "low",
         "medium",
@@ -39,7 +28,7 @@
         "max",
         "ultra"
       ],
-      "efforts_note": "gpt-6-luna and gpt-5.6-luna stop at max. Omit --effort to use the config default (medium).",
+      "efforts_note": "Not every model takes every effort: `fleet models codex --json` lists them. Omit --effort to use the config default (medium).",
       "disable_mcp": [],
       "mcp_approve": [
         "plane"
@@ -79,6 +68,7 @@
       "notes": "Opt-in. Needs the codex CLI and the two profile files from core/references/codex-profiles/. Add codex candidates in your user override."
     },
     "opencode": {
+      "list_models": {"args": ["models"], "format": "lines"},
       "kind": "opencode",
       "invocation": "core/scripts/fleet opencode --model <m> --role <role> --ticket <ID> --cwd <repo> --brief <file> --out <dir>",
       "binary": "opencode",
@@ -87,30 +77,6 @@
       "provider": "ollama-cloud",
       "provider_config": "~/.config/opencode/opencode.json -> provider.ollama-cloud (OpenAI-compatible, baseURL https://ollama.com/v1, apiKey {env:OLLAMA_API_KEY})",
       "key_source": "env_names from the environment, else env_file when the user override sets one. Values never reach argv, logs or stdout.",
-      "models": [
-        "kimi-k2.7-code",
-        "kimi-k3",
-        "kimi-k2.6",
-        "glm-5.3",
-        "glm-5.3-flash",
-        "glm-5.2",
-        "deepseek-v4-pro:0813",
-        "deepseek-v4.1-flash",
-        "minimax-m3",
-        "minimax-m2.7",
-        "mistral-large-4",
-        "mistral-large-3:675b",
-        "nemotron-3-ultra",
-        "nemotron-3-super",
-        "nemotron-3-nano:30b",
-        "gpt-oss:120b",
-        "gpt-oss:20b",
-        "gemma4:31b",
-        "muse-spark-open",
-        "clef:27b"
-      ],
-      "models_source": "GET https://ollama.com/v1/models with the key, 2026-10-16 (20 models). opencode's built-in catalog also lists older ids that the API no longer returns; trust this list.",
-      "default_model": "kimi-k2.7-code",
       "agents": {
         "read-only": {
           "args": [
@@ -143,7 +109,6 @@
         "OLLAMA_API_KEY"
       ],
       "notes": "Opt-in. Needs the opencode CLI and an ollama-cloud provider in its config (see executors.md).",
-      "default_model_why": "A code-specialised model built for tool use; a read-only scan is mostly file reads and greps.",
       "providers": {
         "$comment": "A model id without a provider/ prefix uses `provider` above. Pass provider/model for the others.",
         "ollama-cloud": "Ollama Cloud plan (OLLAMA_API_KEY). Same plan as the claude-ollama executor.",
@@ -170,31 +135,6 @@
       "base_url": "https://ollama.com",
       "auth_env": "OLLAMA_API_KEY",
       "provider_note": "Ollama Cloud speaks the Anthropic Messages API at https://ollama.com/v1/messages, so Claude Code runs on it unchanged. The runner sets ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN for the child only and maps every model alias (opus, sonnet, haiku, subagents) to the lane's model, so nothing in the lane reaches Anthropic.",
-      "models": [
-        "kimi-k2.7-code",
-        "kimi-k3",
-        "kimi-k2.6",
-        "glm-5.3",
-        "glm-5.3-flash",
-        "glm-5.2",
-        "deepseek-v4-pro:0813",
-        "deepseek-v4.1-flash",
-        "minimax-m3",
-        "minimax-m2.7",
-        "mistral-large-4",
-        "mistral-large-3:675b",
-        "nemotron-3-ultra",
-        "nemotron-3-super",
-        "nemotron-3-nano:30b",
-        "gpt-oss:120b",
-        "gpt-oss:20b",
-        "gemma4:31b",
-        "muse-spark-open",
-        "clef:27b"
-      ],
-      "models_source": "GET https://ollama.com/v1/models with the key, 2026-10-16 (20 models). opencode's built-in catalog also lists older ids that the API no longer returns; trust this list.",
-      "default_model": "kimi-k2.7-code",
-      "default_model_why": "Only what `fleet models` prints. No role uses this executor unless a candidates list names it.",
       "permission_profiles": {
         "full": {
           "args": [
@@ -234,26 +174,18 @@
       "notes": "Opt-in. Same harness, skills, hooks and CLAUDE.md as a Claude lane, with an open model behind it. Not in any candidates list by default."
     },
     "antigravity": {
+      "list_models": {"args": ["models"], "format": "effort-suffix", "ranked": true}, "level_vendor": "google",
       "kind": "antigravity",
       "invocation": "core/scripts/fleet antigravity --model <m> --role <role> --ticket <ID> --cwd <repo> --brief <file> --out <dir>",
       "binary": "agy",
       "install": "Antigravity CLI (agy), signed in with the Google account that holds the AI Pro plan",
       "tested_version": "1.3.1",
-      "models": [
-        "gemini-4-argon",
-        "gemini-3.8-flash",
-        "claude-opus-5-5",
-        "claude-sonnet-5-5",
-        "gpt-oss-120b"
-      ],
-      "models_source": "`agy models`, 2026-10-26. It lists each model per effort (gemini-3.8-flash-high, ...); the runner passes the base id and --effort, which agy accepts.",
-      "default_model": "gemini-3.8-flash",
       "efforts": [
         "low",
         "medium",
         "high"
       ],
-      "efforts_note": "agy --effort takes low|medium|high|xhigh|max, but `agy models` lists only low, medium and high (gpt-oss-120b: medium only).",
+      "efforts_note": "agy --effort takes low|medium|high|xhigh|max, but `agy models` lists what each model takes.",
       "permission_profiles": {
         "full": {
           "args": [
@@ -646,31 +578,17 @@
     "min_context": 128000,
     "require_toolcall": true
   },
+  "model_levels": {
+    "$comment": "What a level in a candidates list means: the lowest output price in USD per 1M tokens. `fleet models` puts every live model in one. The newest model of a level is used.",
+    "top": 25, "strong": 8, "light": 1.5, "cheap": 0,
+    "max_age_hours": 6,
+    "price_providers": ["anthropic", "openai", "google", "opencode"]
+  },
   "prices": {
     "$comment": "USD per 1M tokens, for `cost` only: API list prices to compare options. Plans (Claude Max, ChatGPT, Ollama Cloud) bill differently. A model id matches its exact key, else the longest key it starts with. cache_read defaults to 0.1 x input when absent. Add other executors' models in the user override; a model with no price shows tokens only, never a guessed dollar figure. A model may carry its own `source` and a `valid_until` date; `cost` names a price whose date has passed.",
-    "source": "Anthropic API list prices, cached 2026-10-06",
+    "source": "none here: `fleet models` reads them live. The owner's own prices go in the user override, under prices.models",
     "cache_write_multiplier": { "5m": 1.25, "1h": 2.0 },
-    "models": {
-      "claude-fable-5-1": { "input": 10, "output": 50, "cache_read": 0.25 },
-      "claude-fable-5": { "input": 10, "output": 50 },
-      "claude-opus-5-5": { "input": 4, "output": 20, "cache_read": 0.2 },
-      "claude-opus-5": { "input": 5, "output": 25 },
-      "claude-opus-4-8": { "input": 5, "output": 25 },
-      "claude-opus-4-7": { "input": 5, "output": 25 },
-      "claude-opus-4-6": { "input": 5, "output": 25 },
-      "claude-sonnet-5-5": { "input": 2, "output": 10, "cache_read": 0.2 },
-      "claude-sonnet-5": { "input": 2, "output": 10 },
-      "claude-sonnet-4-6": { "input": 3, "output": 15 },
-      "claude-haiku-5-5": { "input": 0.1, "output": 0.5, "$comment": "cache_read not published in the source; 0.1 x input assumed" },
-      "claude-haiku-4-5": { "input": 1, "output": 5 },
-      "gpt-6.1-sol": { "input": 2, "output": 10, "cache_read": 0.1, "source": "OpenAI API pricing, standard tier, short context (up to 272K input), read 2026-12-01 from developers.openai.com/api/docs/pricing" },
-      "gpt-6-sol": { "input": 2, "output": 10, "cache_read": 0.2, "source": "OpenAI API pricing, standard tier, short context (up to 272K input), read 2026-12-01 from developers.openai.com/api/docs/pricing" },
-      "gpt-6.1-terra": { "input": 1, "output": 5, "cache_read": 0.05, "source": "OpenAI API pricing, standard tier, short context (up to 272K input), read 2026-12-01 from developers.openai.com/api/docs/pricing" },
-      "gpt-6.2-astra": { "input": 8, "output": 40, "cache_read": 0.4, "source": "OpenAI API pricing, standard tier, short context (up to 272K input), read 2026-12-01 from developers.openai.com/api/docs/pricing" },
-      "gpt-6-astra": { "input": 10, "output": 50, "cache_read": 1, "source": "OpenAI API pricing, standard tier, short context (up to 272K input), read 2026-12-01 from developers.openai.com/api/docs/pricing" },
-      "gpt-5.6-terra": { "input": 2, "output": 12, "cache_read": 0.2, "source": "OpenAI API pricing, standard tier, short context (up to 272K input), read 2026-12-01 from developers.openai.com/api/docs/pricing" },
-      "gpt-5.6-sol": { "input": 5, "output": 30, "cache_read": 0.5, "source": "OpenAI API pricing, standard tier, short context (up to 272K input), read 2026-12-01 from developers.openai.com/api/docs/pricing. The promotional 4 / 0.4 / 20 ended 2026-11-30; older runs are priced at this list price too, so runs compare on one price" }
-    }
+    "models": {}
   },
   "budget": {
     "$comment": "Same shape for every executor. Override per user in {state_home}/budget.json. Switch files in {state_home}: pacer-off / pace-off (all executors) or pacer-off-<executor> / pace-off-<executor>. pace-off skips the pace rule and keeps the hard stop.",
@@ -710,7 +628,6 @@
         "pools": {
           "$comment": "Model id prefix -> the /usage bucket ids it draws on; the longest prefix wins. From `agy -p /usage --output-format json`, 2026-10-26, Pro plan: Argon has its own weekly limit there.",
           "gemini": ["gemini-weekly", "gemini-5h"],
-          "gemini-4-argon": ["gemini-argon-wtu-weekly"],
           "claude": ["3p-weekly", "3p-5h"],
           "gpt": ["3p-weekly", "3p-5h"]
         },
