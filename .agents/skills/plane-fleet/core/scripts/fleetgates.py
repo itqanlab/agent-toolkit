@@ -448,6 +448,7 @@ echo '{{"event":"result","result":{{"status":"ERROR","response":"half a report",
     res, up = lane("left-own", wt)
     check("lane leftovers: its server is stopped in its own worktree, a fleet script is not", up, (False, True))
     check("lane leftovers: the result names what was stopped", (len(res.get("stoppedLeftovers") or []), res.get("leftovers")), (1, []))
+    check("lane quota: the reason is the quota, not a missing message", (res.get("error") or "")[:40], "out of quota: Third-party quota reached.")
     res, up = lane("left-main", os.path.realpath(repo))
     check("lane leftovers: in the main checkout they are only listed", (up, len(res.get("leftovers") or []), res.get("stoppedLeftovers")),
           ((True, True), 1, []))

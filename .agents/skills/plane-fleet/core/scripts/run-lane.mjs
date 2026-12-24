@@ -963,6 +963,8 @@ async function run(opts) {
     const evAll = existsSync(paths.events) ? readFileSync(paths.events, "utf8").slice(-20000) : "";
     capacity = /"type":"(error|turn\.failed)"[^\n]*(at capacity|try a different model|model is overloaded|overloaded_error)/i.test(evAll);
   } catch {}
+  // agy can also end by itself and say so in its result ("Third-party quota reached. ... Resets in 158h15m25s.")
+  const agyQuota = agyResult && agyResult.status !== "SUCCESS" && RATE_RE.test(agyResult.error || "") ? String(agyResult.error).slice(0, 400) : null;
   const exitedOk = code === 0 || (endedAfterResult && agyResult?.status === "SUCCESS");
   const ok = reason === null && exitedOk && lastMessage.length > 0;
   const status = reason ?? (ok ? "completed" : capacity ? "deferred" : "failed");
@@ -980,7 +982,7 @@ async function run(opts) {
     ...(agyResult && agyResult.status !== "SUCCESS" ? { agyStatus: agyResult.status, agyError: agyResult.error || null } : {}),
     ...(status !== "completed" ? { stderrTail, error: status === "failed" && !lastMessage ? "no final message from the executor" : undefined } : {}),
     // after the generic error, so it is not overwritten
-    ...(quotaError ? { error: `out of quota: ${quotaError}` } : {}),
+    ...(quotaError || agyQuota ? { error: `out of quota: ${quotaError || agyQuota}` } : {}),
     ...(capacity ? { error: `NOT DONE: ${model} was at capacity at the provider and the run stopped. It may have left ` +
                             `uncommitted work in its worktree: check it, then respawn on another model (\`fleet pick\`).` } : {}),
   });
