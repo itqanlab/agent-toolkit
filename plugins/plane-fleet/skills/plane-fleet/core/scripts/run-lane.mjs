@@ -84,7 +84,8 @@ function projectOf(cwd) {
   return top ? top.split("/").pop() : null;
 }
 // Processes still alive after the lane, started during it, whose working directory is inside the
-// lane's cwd (its worktrees included). Read-only: the PM or the next lane decides what to stop.
+// lane's cwd (its worktrees included). `full` is the whole command: the match below needs it, a long
+// path does not fit in the 160 characters that are shown.
 function etimeSec(t) {
   const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(t.trim());
   if (!m) return Infinity;
@@ -94,14 +95,14 @@ function laneLeftovers(cwd, laneMs) {
   try {
     const ps = spawnSync("ps", ["-axo", "pid=,ppid=,etime=,command="], { encoding: "utf8", timeout: 10000 });
     const all = (ps.stdout || "").split("\n").map((l) => /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(l)).filter(Boolean)
-      .map((m) => ({ pid: +m[1], ppid: +m[2], age: etimeSec(m[3]), command: m[4].slice(0, 160) }));
+      .map((m) => ({ pid: +m[1], ppid: +m[2], age: etimeSec(m[3]), command: m[4].slice(0, 160), full: m[4] }));
     const byPid = new Map(all.map((p) => [p.pid, p]));
     // Orphaned: the chain of parents reaches pid 1 through processes started during the lane. A
     // live lane's children end at its run-lane process and the session that spawned it instead.
     // Another lane started after this one is detached too (its run-lane's parent is pid 1), so a
     // chain that passes through any run-lane process belongs to that lane, not to this one. The
     // fleet's own launchers (fleetprereview.py and friends) detach the same way and are live work.
-    const otherLane = (q) => q.pid !== process.pid && /run-lane\.mjs|plane-fleet\/core\/scripts\//.test(q.command);
+    const otherLane = (q) => q.pid !== process.pid && /run-lane\.mjs|plane-fleet\/core\/scripts\//.test(q.full);
     const orphaned = (p) => { for (let q = p, n = 0; q && n < 50; q = byPid.get(q.ppid), n++) {
       if (q.age > laneMs / 1000 + 5 || q.pid === process.pid || otherLane(q)) return false; if (q.ppid === 1) return true; } return false; };
     const young = all.filter((p) => p.pid !== process.pid && orphaned(p));
@@ -115,6 +116,38 @@ function laneLeftovers(cwd, laneMs) {
     return young.filter((p) => { const d = cwdOf.get(p.pid); return d && (d === cwd || d.startsWith(root)); })
       .map((p) => ({ pid: p.pid, command: p.command, cwd: cwdOf.get(p.pid) }));
   } catch { return []; }
+}
+// May this lane stop what it left? Only in a linked worktree that no other running lane uses. In the
+// main checkout the list above also holds other people's work (their worktrees lie inside it).
+function ownsWorktree(cwd) {
+  const r = spawnSync("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], { encoding: "utf8" });
+  const [dir, common] = (r.stdout || "").trim().split("\n");
+  if (r.status !== 0 || !dir || !common || dir === common) return false;
+  const ps = spawnSync("ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8", timeout: 10000 });
+  if (ps.status !== 0) return false;
+  const all = (ps.stdout || "").split("\n").map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter(Boolean);
+  const parent = new Map(all.map((m) => [+m[1], +m[2]]));
+  const mine = new Set(); for (let p = process.pid, n = 0; p > 1 && n < 50; p = parent.get(p), n++) mine.add(p);
+  return !all.some((m) => !mine.has(+m[1]) && /run-lane\.mjs/.test(m[3]) && `${m[3]} `.includes(`${cwd} `));
+}
+// One for the whole machine, whichever lane happened to start it; git ends its own housekeeping.
+const SHARED_RE = /(^|\/)adb( |$)|\/?git (maintenance|gc|rerere)\b/;
+// Stop them, so the next lane finds the slot's ports free. Two rounds: a stopped parent can leave a child.
+async function stopLeftovers(cwd, laneMs) {
+  const stopped = new Map();
+  let left = laneLeftovers(cwd, laneMs());
+  if (!left.length || !ownsWorktree(cwd)) return { left, stopped: [] };
+  const mayStop = (p) => !SHARED_RE.test(p.command);
+  const alive = (p) => { try { process.kill(p.pid, 0); return true; } catch { return false; } };
+  for (const sig of ["SIGTERM", "SIGKILL"]) {
+    const now = left.filter(mayStop);
+    if (!now.length) break;
+    for (const p of now) { try { process.kill(p.pid, sig); stopped.set(p.pid, p); } catch {} }
+    for (let i = 0; i < 40 && now.some(alive); i++) await new Promise((r) => setTimeout(r, 200));
+    left = laneLeftovers(cwd, laneMs());      // read again: a number is never signalled on an old list
+  }
+  const still = new Set(left.map((p) => p.pid));
+  return { left, stopped: [...stopped.values()].filter((p) => !still.has(p.pid)) };
 }
 
 function loadRegistry(cwd) {
@@ -862,8 +895,13 @@ async function run(opts) {
   if (reason === "timeout" || reason === "aborted") killTree("SIGKILL"); // sweep stragglers in the group
   // A server the lane started in its own process group outlives the group kill and holds the
   // slot's ports and DB connections, so the next lane on that slot is refused (2026-12-05: e1-1862
-  // left its API server and nx serve; e2-1862 ended "slot not clean"). List them; never kill.
-  const leftovers = laneLeftovers(cwd, Date.now() - startedAt.getTime());
+  // left its API server and nx serve; e2-1862 ended "slot not clean"). In the lane's own worktree
+  // they are stopped, elsewhere only listed (2026-12-24: a check ran out of quota, its two servers
+  // stayed, and the next model waited for the slot until someone stopped them by hand).
+  const { left: leftovers, stopped: stoppedLeftovers } = await stopLeftovers(cwd, () => Date.now() - startedAt.getTime());
+  if (stoppedLeftovers.length) {
+    try { appendFileSync(paths.stderr, `[run-lane] stopped ${stoppedLeftovers.length} process(es) the lane left running: ${stoppedLeftovers.map((p) => `${p.pid} ${p.command}`).join(" | ")}\n`); } catch {}
+  }
   if (leftovers.length) {
     try { appendFileSync(paths.stderr, `[run-lane] ${leftovers.length} process(es) left running in the lane's folders: ${leftovers.map((p) => `${p.pid} ${p.command}`).join(" | ")}\n`); } catch {}
   }
@@ -925,13 +963,15 @@ async function run(opts) {
     const evAll = existsSync(paths.events) ? readFileSync(paths.events, "utf8").slice(-20000) : "";
     capacity = /"type":"(error|turn\.failed)"[^\n]*(at capacity|try a different model|model is overloaded|overloaded_error)/i.test(evAll);
   } catch {}
+  // agy can also end by itself and say so in its result ("Third-party quota reached. ... Resets in 158h15m25s.")
+  const agyQuota = agyResult && agyResult.status !== "SUCCESS" && RATE_RE.test(agyResult.error || "") ? String(agyResult.error).slice(0, 400) : null;
   const exitedOk = code === 0 || (endedAfterResult && agyResult?.status === "SUCCESS");
   const ok = reason === null && exitedOk && lastMessage.length > 0;
   const status = reason ?? (ok ? "completed" : capacity ? "deferred" : "failed");
   const exitCode = status === "timeout" ? 124 : status === "aborted" ? 130 : ok ? 0 : status === "deferred" ? 75 : (code && code !== 0 ? code : 1);
   const stderrTail = (() => { try { return readFileSync(paths.stderr, "utf8").split("\n").filter((l) => l.trim()).slice(-15); } catch { return []; } })();
   finish({
-    status, exitCode, childExitCode: code, signal: signal || null, lastMessage, timeoutExtensions: extensions, leftovers,
+    status, exitCode, childExitCode: code, signal: signal || null, lastMessage, timeoutExtensions: extensions, leftovers, stoppedLeftovers,
     threadId, sessionId, usage: tokenUsage, rateLimited,
     // agy soft-denies a tool it may not use and carries on: say which, so a read-only lane's gaps show
     ...(agyResult?.denied_actions?.length ? { deniedActions: agyResult.denied_actions.map((d) => d.action) } : {}),
@@ -942,7 +982,7 @@ async function run(opts) {
     ...(agyResult && agyResult.status !== "SUCCESS" ? { agyStatus: agyResult.status, agyError: agyResult.error || null } : {}),
     ...(status !== "completed" ? { stderrTail, error: status === "failed" && !lastMessage ? "no final message from the executor" : undefined } : {}),
     // after the generic error, so it is not overwritten
-    ...(quotaError ? { error: `out of quota: ${quotaError}` } : {}),
+    ...(quotaError || agyQuota ? { error: `out of quota: ${quotaError || agyQuota}` } : {}),
     ...(capacity ? { error: `NOT DONE: ${model} was at capacity at the provider and the run stopped. It may have left ` +
                             `uncommitted work in its worktree: check it, then respawn on another model (\`fleet pick\`).` } : {}),
   });

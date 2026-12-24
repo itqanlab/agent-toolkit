@@ -381,10 +381,77 @@ def selftest_roles(check, d, repo, env):
     check("lane effort: the level's own, by model and by level name", (effort(alias["strong"]), effort("strong")), ("medium", "medium"))
     check("lane effort: --effort wins", effort(alias["strong"], "--effort", "high"), "high")
     check("lane effort: a level without one keeps the CLI's default", effort(alias["light"]), None)
+    selftest_leftovers(check, d, repo, env, override)
     if kept is None:
         os.remove(override)
     else:
         open(override, "w").write(kept)
+
+
+def selftest_leftovers(check, d, repo, env, override):
+    """What a lane leaves running is stopped in its own worktree, only listed in the main checkout; a fleet
+    script is never touched. The worker is a fake agy that starts two sleepers and ends on its quota."""
+    import shutil
+    import signal
+    import subprocess
+    if os.name == "nt" or not shutil.which("lsof"):
+        return
+    wt = os.path.join(os.path.realpath(d), "wt")
+    git = ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+    subprocess.run([*git, "worktree", "add", "-q", "--detach", wt], check=True)
+    deep = os.path.join(os.path.realpath(d), "a-long-folder-name-" * 9, "plane-fleet", "core", "scripts")
+    os.makedirs(deep)
+    open(os.path.join(deep, "helper.py"), "w").write("import time\ntime.sleep(120)\n")
+    open(os.path.join(os.path.realpath(d), "server.py"), "w").write("import time\ntime.sleep(120)\n")
+    home = os.path.join(d, "home")
+    os.makedirs(os.path.join(home, ".gemini", "config", "plugins"))
+    os.symlink(os.path.realpath(os.path.join(HERE, "..", "references", "antigravity-plugin")), os.path.join(home, ".gemini", "config", "plugins", "plane-fleet-lanes"))
+    agy = os.path.join(d, "agy")
+    with open(agy, "w") as fh:
+        fh.write(f"""#!/bin/sh
+case "$*" in *--version*) echo 1.0; exit 0;; *--help*) echo help; exit 0;; esac
+cat > /dev/null
+: > "$PIDS"
+for f in "{os.path.realpath(d)}/server.py" "{deep}/helper.py"; do
+  nohup "{sys.executable}" "$f" > /dev/null 2>&1 < /dev/null &
+  echo $! >> "$PIDS"
+done
+echo '{{"event":"result","result":{{"status":"ERROR","response":"half a report","error":"Third-party quota reached. Resets in 158h15m25s."}}}}'
+""")
+    os.chmod(agy, 0o755)
+    with open(override, "w") as fh:
+        json.dump({"executors": {"antigravity": {"binary": agy, "mcp_servers": []}}}, fh)
+
+    def alive(pid):
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+
+    def lane(name, cwd):
+        pids = os.path.join(d, name + ".pids")
+        r = subprocess.run(["node", os.path.join(HERE, "run-lane.mjs"), "antigravity", "--model", "claude-x", "--role", "scanner", "--ticket", "GT-2",
+                            "--cwd", cwd, "--brief", os.path.join(d, "start-scanner.md"), "--out", os.path.join(d, name),
+                            "--ignore-resources", "--ignore-budget"], capture_output=True, text=True, env={**env, "HOME": home, "PIDS": pids})
+        try:
+            res = json.load(open(os.path.join(d, name, "result.json")))
+            server, helper = [int(x) for x in open(pids).read().split()]
+        except (OSError, ValueError) as e:
+            return {"error": f"{(r.stderr or r.stdout)[-300:]} {e}"}, (None, None)
+        up = (alive(server), alive(helper))
+        for pid in (server, helper):
+            if alive(pid):
+                os.kill(pid, signal.SIGKILL)
+        return res, up
+    res, up = lane("left-own", wt)
+    check("lane leftovers: its server is stopped in its own worktree, a fleet script is not", up, (False, True))
+    check("lane leftovers: the result names what was stopped", (len(res.get("stoppedLeftovers") or []), res.get("leftovers")), (1, []))
+    check("lane quota: the reason is the quota, not a missing message", (res.get("error") or "")[:40], "out of quota: Third-party quota reached.")
+    res, up = lane("left-main", os.path.realpath(repo))
+    check("lane leftovers: in the main checkout they are only listed", (up, len(res.get("leftovers") or []), res.get("stoppedLeftovers")),
+          ((True, True), 1, []))
 
 
 if __name__ == "__main__":
