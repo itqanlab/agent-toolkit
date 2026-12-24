@@ -445,8 +445,13 @@ async function run(opts) {
   const timeoutSec = Number(opts.timeout || role.timeout_sec || 3600);
   if (!Number.isFinite(timeoutSec) || timeoutSec <= 0) usage("--timeout must be a positive number of seconds");
 
+  // Without --effort a CLI takes the user's own default, and that changes when they pick another effort in one of
+  // their sessions. `level_effort` keeps a lane's effort apart from it. The log keeps the plain executor:model key.
+  const level = Object.entries(exe.level_aliases || {}).find(([, m]) => m === model)?.[0];
+  const defaultEffort = opts.effort ? null : exe.level_effort?.[level] || null;
+
   mkdirSync(out, { recursive: true });
-  const o = { executor, kind, model, role: opts.role, ticket: opts.ticket, cwd, brief, sandbox, effort: opts.effort, allow: exe.lane_guard?.read_only_commands };
+  const o = { executor, kind, model, role: opts.role, ticket: opts.ticket, cwd, brief, sandbox, effort: opts.effort || defaultEffort, allow: exe.lane_guard?.read_only_commands };
   const paths = {
     prompt: join(out, "prompt.md"), events: join(out, "events.jsonl"), stderr: join(out, "stderr.log"),
     final: join(out, "last-message.txt"), result: join(out, "result.json"), started: join(out, "started.json"),
@@ -566,7 +571,7 @@ async function run(opts) {
   const before = snapshot(cwd);
   const base = {
     schema: "fleet-lane.result.v1", executor, kind, model, role: opts.role, ticket: opts.ticket, cwd, sandbox,
-    effort: opts.effort || null, timeoutSec, executorVersion: version, registry: source, modelWarning,
+    effort: opts.effort || null, defaultEffort, timeoutSec, executorVersion: version, registry: source, modelWarning,
     startedAt: startedAt.toISOString(), promptPath: paths.prompt, logPath: paths.events, stderrPath: paths.stderr,
   };
   // One small file per lane under {state_home}/lanes, so a status view can list live lanes

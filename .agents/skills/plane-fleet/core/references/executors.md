@@ -111,6 +111,12 @@ entry everywhere: `codex:<model>@low` and `codex:<model>@high` are scored, explo
 promoted separately. `pick` returns the effort; pass it to the lane with `--effort`, or to a
 Claude spawn as the `Agent` call's `effort`. A candidate without `"effort"` runs at the
 executor's default and keeps the plain `executor:model` key, so older rows still count for it.
+
+That default is the user's own for the Claude CLI: the effort they last picked in one of their
+sessions. `executors.claude.level_effort` in the user override keeps the lanes apart from it, for
+example `{"executors": {"claude": {"level_effort": {"strong": "medium"}}}}`. It is not part of the
+candidate, `--effort` wins over it, and `result.json` names it as `defaultEffort`.
+
 To compare efforts, list the same level twice with different efforts:
 
 ```json

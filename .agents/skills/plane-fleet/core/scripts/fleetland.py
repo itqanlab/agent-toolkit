@@ -111,6 +111,24 @@ def send_back(fl, st, title, detail):
     raise Stop(f"{st['ticket']}: {title}. Sent back to its owner ({p}); it is checked again after the fix", 4)
 
 
+FAILED = re.compile(r"\s*(?:[●✘✖✗✕×]|FAIL(?:ED)?\b|not ok\b|\[?ERROR\b|error TS\d+|\d+\) \[)")
+
+
+def digest(text, tail=4000):
+    """What an owner needs of a long log: the lines that name a failure, each with the line after it, then the end. A push
+    hook runs many suites, and the one that failed is seldom the last to print: a report showed 1,630 passed tests and not
+    the one that failed (2026-12-24)."""
+    text = re.sub(r"\x1b\[[0-9;]*m", "", text)
+    lines = [ln.rstrip()[:300] for ln in text.splitlines() if ln.strip()]
+    hits = []
+    for i, ln in enumerate(lines):
+        if FAILED.match(ln):
+            hits += [x for x in lines[i:i + 2] if x not in hits]
+    end = text[-tail:]
+    hits = [x for x in hits if x not in end][:40]
+    return ("Failures in the whole log:\n" + "\n".join(hits) + "\n\nThe end of the log:\n" if hits else "") + end
+
+
 def came_in(run, head, trunk, output):
     """One line per file that the failing output names, that came in with the trunk and that this ticket never changed. Often
     the fault of a ticket that landed before: one went back to its owner for two lines of the ticket before it (2026-12-23). It
@@ -252,7 +270,7 @@ def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print, again=Fals
         def once():
             with open(log, "w") as f:
                 rc = subprocess.run(["bash", "-lc", cmd.replace("{trunk}", trunk)], cwd=wt, stdout=f, stderr=subprocess.STDOUT).returncode
-            return rc == 0, "".join(open(log, errors="replace").readlines()[-60:])
+            return rc == 0, digest(open(log, errors="replace").read())
         ok, tail = twice(fl, st, f"the {name}", once, say)
         if ok:
             return
@@ -279,12 +297,15 @@ def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print, again=Fals
     if behind != "0":
         def push():
             code, out, err = ff.sh(["git", "push", "-q", fl.remote, f"HEAD:{st['branch']}"], cwd=wt, timeout=3600)
-            return code == 0, (out + chr(10) + err)[-4000:]
+            with open(push_log, "w") as f:
+                f.write(out + chr(10) + err)
+            return code == 0, digest(out + chr(10) + err)
+        push_log = os.path.join(fl.pack(t), "land-push.log")
         ok, tail = twice(fl, st, "the push", push, say)
         if not ok:
             ff.sh(["git", "reset", "-q", "--keep", remote], cwd=wt)
             short, long = blame(run, fl, remote, trunk, tail)
-            send_back(fl, st, f"the push hook fails once {fl.trunk} is merged in{short}", f"{long}```\n{tail}\n```")
+            send_back(fl, st, f"the push hook fails once {fl.trunk} is merged in{short}", f"{long}Log: {push_log}\n\n```\n{tail}\n```")
         sha = run.git("rev-parse", "HEAD", cwd=wt)
         st["head"] = sha
         fl.save(st, "trunk_merged", head=sha)
@@ -496,7 +517,8 @@ def selftest(check):
         def red(times):         # a push hook that fails this many times, then lets everything through
             open(mark, "w").write(str(times))
             with open(flaky, "w") as f:
-                f.write(f'#!/bin/sh\necho "$NX_DAEMON" > {mark}-daemon\nn=$(cat {mark})\n[ "$n" -gt 0 ] || exit 0\necho $((n - 1)) > {mark}\necho "timed out: l.txt:3 and k.txt:1" >&2\nexit 1\n')
+                f.write(f'#!/bin/sh\necho "$NX_DAEMON" > {mark}-daemon\nn=$(cat {mark})\n[ "$n" -gt 0 ] || exit 0\necho $((n - 1)) > {mark}\necho "timed out: l.txt:3 and k.txt:1" >&2\n'
+                        'printf "\\033[1m  ● sweep › reads a folder\\033[0m\\n\\n    EISDIR: read\\n" >&2\nseq 1 2000 >&2\necho "timed out: l.txt:3 and k.txt:1" >&2\nexit 1\n')
             os.chmod(flaky, 0o755)
         cfg["fleet"]["flow"]["build_cmd"] = "echo {trunk} > built.log; test ! -e big.scss"
         cfg["fleet"]["flow"]["deploy_env"] = "dev"
@@ -540,6 +562,11 @@ def selftest(check):
         check("land: red twice goes back to its owner", (code, "push hook" in why, ff.Flow(repo).load("LD-11")["step"]), (4, True, "queued"))
         check("land: and names the file that came in from the trunk, not the ticket's own",
               ("l.txt (last changed by: pr)" in why, "k.txt (last" in why, "Find out first" in open(ff.Flow(repo).load("LD-11")["report"]).read()), (True, False, True))
+        rep = open(ff.Flow(repo).load("LD-11")["report"]).read()
+        check("land: the report names the test that failed long before the end of the log, and where the whole log is",
+              ("● sweep › reads a folder\n    EISDIR: read" in rep, "\x1b[" in rep, "land-push.log" in rep and "\n7\n" in open(os.path.join(ff.Flow(repo).pack("LD-11"), "land-push.log")).read(), "\n7\n" in rep),
+              (True, False, True, False))
+        check("land: a short log is reported as it is", digest("FAIL a\nend"), "FAIL a\nend")
         check("land: and does not land by itself", go("LD-11")[0], 3)
         fl = ff.Flow(repo)
         st = fl.load("LD-11")

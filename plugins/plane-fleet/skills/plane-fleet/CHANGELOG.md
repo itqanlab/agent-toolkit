@@ -4,6 +4,16 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [5.0.5] - 2026-12-24
+
+### Changed
+- `fleet land`: the report of a red build, gate or push starts with the lines of the whole log that name a failure, and says where the log is (`land-push.log` is kept now too). Why: a push hook ran 13 suites, the failing one was not the last to print, and the report held 1,630 passed tests and not the name of the one that failed.
+
+## [5.0.4] - 2026-12-24
+
+### Added
+- `executors.claude.level_effort`: the effort of a Claude lane by level, for lanes without `--effort`. Why: a lane took the user's own default, so picking a higher effort in one session made every new worker slower and dearer.
+
 ## [5.0.3] - 2026-12-23
 
 ### Added
