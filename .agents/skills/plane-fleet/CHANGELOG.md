@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [5.0.6] - 2026-12-24
+
+### Changed
+- When a lane ends, for any reason, the runner stops what it left running in its own worktree and names it in `result.json` (`stoppedLeftovers`). In the main checkout, or in a worktree that another lane works in, it still only lists. Why: a checker ran out of quota, its API and web servers stayed up, and the next model was refused the slot until someone stopped them by hand.
+
+### Fixed
+- An Antigravity lane that ends on its quota says `out of quota` and the reset time, not `no final message from the executor`.
+- A fleet script with a long path is no longer listed as something the lane left behind.
+
 ## [5.0.5] - 2026-12-24
 
 ### Changed
