@@ -4,6 +4,12 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [5.0.7] - 2026-12-27
+
+### Fixed
+- One-owner flow: a builder no longer removes the ticket's worktree and local branch after its push. The briefs say that both stay, and the engineer's role, card and `open-pr` step name the exception. Why: two builders followed the clean-up step of their role file, and the flow then crashed on the folder that was gone.
+- One-owner flow: a worktree that is gone anyway no longer crashes the ticket. Pushed work counts as finished, commits that were not pushed are picked up again from the local branch, and the next session gets a new worktree.
+
 ## [5.0.6] - 2026-12-24
 
 ### Changed
