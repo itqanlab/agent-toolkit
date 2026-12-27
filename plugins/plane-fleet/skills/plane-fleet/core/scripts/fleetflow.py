@@ -542,10 +542,11 @@ class Run:
         return sorted(can, key=lambda x: (key(x) in rather_not, unlike is not None and self.family(x["executor"], x["model"]) == unlike,
                                           states[key(x)] == "pace")), states
 
-    def lane(self, step, role, brief, cwd, avoid=(), sandbox=None, accept=None, unlike=None, rather_not=(), or_top=False):
+    def lane(self, step, role, brief, cwd, avoid=(), sandbox=None, accept=None, unlike=None, rather_not=(), or_top=False, renew=None):
         """Run one lane to a usable answer. A held budget, a rate limit or a crash moves to the next model;
         a full machine waits. `accept(message)` says what is wrong with an answer, or None. `or_top`: with every
-        configured model out of budget, the strongest other one takes it."""
+        configured model out of budget, the strongest other one takes it. `renew()` makes the folder again when a
+        session removed it."""
         n = len([x for x in os.listdir(os.path.join(self.pack, "flow")) if x.startswith(step)]) if os.path.isdir(os.path.join(self.pack, "flow")) else 0
         avoid, tried, broke, held_since, went_on = set(avoid), [], [], None, False
         while True:
@@ -585,6 +586,8 @@ class Run:
             if c.get("effort"):
                 argv += ["--effort", c["effort"]]
             env = dict(os.environ, FLEET_FLOW=self.t, FLEET_PACE_OK="1", FLEET_OWNER_MODEL=f"{c['executor']}:{c['model']}")
+            if renew and not os.path.isdir(cwd):
+                cwd = argv[argv.index("--cwd") + 1] = renew()
             before = self.work_in(cwd)
             rc, ran = self.run_lane(argv, cwd, out, env, lambda: self.started(role, c, step))
             res = self.fl.fc.read_json(os.path.join(out, "result.json"), {}) or {}
@@ -710,7 +713,8 @@ class Run:
         """The owner's session, until the branch is pushed, clean and, with a demo, has its picture pairs."""
         self.ticket_text()
         self.fetch()
-        wt = self.worktree(self.t, self.base(), self.st["branch"])
+        home = lambda: self.worktree(self.t, self.base(), self.st["branch"])
+        wt = home()
         before = self.git("rev-parse", "HEAD", cwd=wt)
         if self.st.get("owner") and "owner" not in self.st.setdefault("pins", {}):
             self.st["pins"]["owner"] = self.st["owner"]     # the same model keeps the ticket
@@ -718,11 +722,13 @@ class Run:
         self.st["slot"] = slot
         try:
             for turn in range(3):
+                wt = home()     # the session before may have removed it (2026-12-27, two tickets)
                 dirty = self.git("status", "--porcelain", cwd=wt)
                 previous = "An earlier session left work here: read `git log`, `git status` and `git diff` before you start." \
                     if dirty or self.git("rev-list", "--count", f"{self.base()}..HEAD", cwd=wt) not in ("0", None) else ""
                 args = {**self.common(), "slot": slot or "none", "previous": previous, **kw}
-                c, msg, out = self.lane(step, "engineer", fill(template, **args), wt)
+                c, msg, out = self.lane(step, "engineer", fill(template, **args), wt, renew=home)
+                wt = self.holder(self.st["branch"]) or wt
                 self.st["owner"] = {k: c.get(k) for k in ("executor", "model", "effort")}
                 self.fetch()
                 missing = self.missing(wt, before if step == "fix" else None)
@@ -762,8 +768,12 @@ class Run:
 
     def missing(self, wt, before=None):
         out = []
-        head = self.git("rev-parse", "HEAD", cwd=wt)
         remote = self.git("rev-parse", "--verify", "-q", f"refs/remotes/{self.fl.remote}/{self.st['branch']}")
+        if os.path.isdir(wt):
+            head = self.git("rev-parse", "HEAD", cwd=wt)
+        else:       # removed by the session: what counts is its branch, and without one, what it pushed
+            self.say(f"the session removed its worktree {wt}")
+            head = self.git("rev-parse", "--verify", "-q", f"refs/heads/{self.st['branch']}") or remote
         if self.git("status", "--porcelain", "--untracked-files=no", cwd=wt):
             out.append("uncommitted changes in the worktree: commit them, or undo what is not wanted")
         if not remote:
@@ -1436,6 +1446,12 @@ if act.get("commit"):
     g = lambda *x: subprocess.run(["git", *x], cwd=cwd, check=True, capture_output=True)
     open(os.path.join(cwd, "code.txt"), "a").write(f"{step} {n}\n"); g("add", "-A"); g("commit", "-qm", step)
     if act.get("push", True): g("push", "-q", "origin", "HEAD")
+if act.get("remove"):
+    b, repo = [subprocess.run(["git", "rev-parse", *x], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+               for x in (["--abbrev-ref", "HEAD"], ["--path-format=absolute", "--git-common-dir"])]
+    g = lambda *x: subprocess.run(["git", *x], cwd=os.path.dirname(repo), check=True, capture_output=True)
+    g("worktree", "remove", "--force", cwd)
+    if act["remove"] == "branch": g("branch", "-D", b)
 rc = act.get("rc", 0)
 if rc != 75:
     open(os.path.join(out, "started.json"), "w").write("{}")
@@ -1697,6 +1713,18 @@ def selftest(check):
         check("flow: a long wait for budget is told too", (refused_long(fl, st), "WAITING FOR BUDGET" in line(st)), (True, True))
         fl, st = case("AB-14", {"build": [{"rc": 1, "error": "ReferenceError"}]}, held=["y"])
         check("flow: a crash with no other model to run is not called a budget wait", (st["step"], st["waiting"]["reason"]), ("needs_pm", "crash"))
+        gone = {"commit": 1, "remove": "branch"}
+        fl, st = case("AB-21", {"build": [gone], "fix": [gone], "check-tester": [{"say": bad}, {"say": PASS}], "check-reviewer": [{"say": PASS}]})
+        check("flow: a builder that removes its worktree and branch after the push is finished, in the build and in the fix",
+              (st["step"], steps().count("build"), steps().count("fix")), ("passed", 1, 1))
+        fl, st = case("AB-22", {"build": [{**gone, "push": False, "remove": "tree"}, {"commit": 1}], **both})
+        check("flow: a removed worktree with commits nobody pushed is made again from its branch, and they are kept",
+              (st["step"], steps().count("build"), g("show", "origin/feat/AB-22:code.txt", cwd=repo)), ("passed", 2, "build 0\nbuild 1"))
+        fl, st = case("AB-23", {"build": [{**gone, "rc": 1, "error": "boom"}, {"commit": 1}], **both})
+        check("flow: the next model gets a worktree when the one before it failed and removed it",
+              (st["step"], g("show", "origin/feat/AB-23:code.txt", cwd=repo)), ("passed", "build 0\nbuild 1"))
+        told = [open(os.path.join(BRIEFS, x)).read() for x in ("owner.md", "fix.md", "finish.md")]
+        check("flow: every brief of the owner says that the worktree stays", ["Leave the worktree and the local branch" in x for x in told], [True] * 3)
         fl, st = case("AB-11", {}, "too short")
         check("flow: a thin ticket is not built", (st["step"], st["waiting"]["reason"]), ("needs_pm", "ticket"))
         fl, st = case("AB-40", {"build": [{"commit": 1}], **both})
@@ -1735,7 +1763,7 @@ def selftest(check):
         seen = list_line(fl, [{"ticket": "AB-53", "step": "landed"}, {"ticket": "AB-51", "step": "build"}, {"ticket": "AB-50", "step": "queued"}])
         check("flow: and one line says where it stands", ("1 of 3 landed" in seen, "1 in work" in seen, "not queued: AB-99" in seen, seen.endswith("beside the list: AB-50")), (True,) * 4)
         os.remove(lp)
-        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 23 ticket(s), 0 landed")
+        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 26 ticket(s), 0 landed")
     finally:
         fc.STATE_HOME, fc.load_registry, FLEET, old_home, time.sleep = keep
         time.time = real_time
