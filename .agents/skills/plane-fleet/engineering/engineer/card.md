@@ -45,7 +45,7 @@ is `engineering/engineer/role.md`; open it only when this card does not answer a
   `checklist:` items, `built against ticket updated_at <ts>`.
 - Slot torn down: `<fleet>/scripts/fleet slot verify-clean <slot> --cwd <repo>` passed;
   `fleet watch --stop-prefix <TICKET>-` run and `fleet watch --list` shows none of yours.
-- Worktree removed once the work is pushed.
+- Worktree removed once the work is pushed. In the one-owner flow it stays.
 
 ## Blocked
 

@@ -221,7 +221,8 @@ the session:
    is, and a stale In-Progress ticket becomes head-of-line for every later run.
 3. Report one line to the fleet: `PROJ-134 BLOCKED → Todo · waiting on <what>`.
 
-**Clean up your worktree before you stop, blocked or not** — `git worktree remove --force` once
+**Clean up your worktree before you stop, blocked or not** (in the one-owner flow it stays, the flow
+works on in it) — `git worktree remove --force` once
 anything real is pushed, so a stale worktree never sits in `.claude/worktrees/` looking like
 live work to the next session that runs `git worktree list`.
 

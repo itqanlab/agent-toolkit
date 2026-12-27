@@ -13,6 +13,7 @@ For each blocking finding:
 4. A finding you can show is wrong: say why, with the lines, under REFUTED. Do not change code for it.
 Do not touch anything the findings do not need. Follow-ups in the report are not yours.
 Then push (the repo's hook runs its checks; by hand only where no hook does), and run `{fleet} prereview run {ticket} --base {base}` once. Fix what it blocks on, and push.
+Leave the worktree and the local branch in place when you stop, also after the push: the flow works on in both. This wins over your role file, its skills and the slot's `down` steps.
 {notes}
 Final message, only this:
 HEAD: <sha you pushed>
