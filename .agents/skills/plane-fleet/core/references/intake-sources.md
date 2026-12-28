@@ -88,7 +88,7 @@ source failed for that pass. It never fails the pass or blocks a pick. `resolve_
 | `fleet intake mark <source> <id> --ticket T` | remembers the item was filed, so it is not offered again |
 | `fleet intake resolve <source> <id> --release SHA [--ticket T]` | tells the source the fix shipped. Sentry: resolved in that release, plus a note naming the ticket |
 
-Local memory lives in `{state_home}/state/intake-<project>.json`. The board is still the truth.
+Local memory lives in `{state_home}/state/intake-<project>.json`, with the time of the last pass. The board is still the truth.
 Before filing, the PM checks Plane for the `external_id`, so a lost state file never makes a
 duplicate. An item that was filed, resolved and came back is offered again, with
 `regression_of` set to the old ticket.
@@ -97,8 +97,9 @@ duplicate. An item that was filed, resolved and came back is offered again, with
 
 1. **Run start**, after the config is read: `fleet intake check`. Put each `FAIL` line and any
    `warning:` line in the opening summary. No sources and no warning: skip intake for the run.
-2. **Each pass** (run start, then once per loop before pre-pick triage): `fleet intake`. No
-   items: carry on. Never stop the run over a failed source.
+2. **Each pass**: `fleet intake`. In the one-owner flow once a day, when `fleet flow wait` or
+   `fleet flow show` prints an `intake:` line. In the old chain at run start, then once per loop
+   before pre-pick triage. No items: carry on. Never stop the run over a failed source.
 3. **Dedupe on the board**, one call per item:
    `workitem(action="list", project_id=P, external_source=<src>, external_id=<id>, fields="sequence_id,state")`.
    An open ticket exists: run `fleet intake mark` with it and drop the item. On Plane MCP
