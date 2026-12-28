@@ -4,6 +4,14 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [5.0.9] - 2026-12-28
+
+### Changed
+- One-owner flow: the tester's answer has an `APP` line: used, not needed and why, or not started and why. An answer without the line, or one that says not started, is no finished check: another tester starts over, and what the first one found still goes to the fix. When no tester can start the app, the PM is asked. Why: a check counted although its tester had never opened the app.
+
+### Fixed
+- One-owner flow: every brief with a slot prints the slot's ports and database. Why: they come from two files, the project's config and the user's own project file. Two testers read only the second, did not find their slot there and skipped the app.
+
 ## [5.0.8] - 2026-12-28
 
 ### Changed
