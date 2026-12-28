@@ -4,6 +4,11 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [5.0.12] - 2026-12-28
+
+### Fixed
+- `fleet selftest` can no longer start a real dispatcher. Why: a new case of 5.0.11 called `flow wait` with queued test tickets. That started the real dispatcher in the test's folder, which ran a paid review session for a made-up ticket, tried to move that ticket on the board, and stayed alive after the test had passed.
+
 ## [5.0.11] - 2026-12-28
 
 ### Fixed
