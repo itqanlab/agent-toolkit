@@ -1531,6 +1531,8 @@ def selftest(check):
     fc = fleetctl()
     d = tempfile.mkdtemp(prefix="fleetflow-")
     keep = (fc.STATE_HOME, fc.load_registry, FLEET, os.environ.get("PLANE_FLEET_HOME"), time.sleep)
+    detached, started = spawn_detached, []
+    globals()["spawn_detached"] = lambda argv, log, cwd: started.append(argv[2])     # a real one runs real sessions, and outlives the test
     try:
         home = os.path.join(d, "home")
         os.makedirs(home)
@@ -1853,11 +1855,13 @@ def selftest(check):
         said = lambda: printed(wait, fl, 0).count("Run `fleet intake`")
         check("flow: wait says that the error feeds were not read for a day, until a pass runs",
               (said(), quiet(fleetintake.one_pass, fl.cfg, fl.repo, fc.STATE_HOME, "app") and said()), (1, 0))
+        check("flow: wait would start the dispatcher for queued work, and the selftest never starts a real one", set(started), {"serve"})
         fl.cfg = was
         check("flow: and nothing when the project has no feed", said(), 0)
         check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 31 ticket(s), 0 landed")
     finally:
         fc.STATE_HOME, fc.load_registry, FLEET, old_home, time.sleep = keep
+        globals()["spawn_detached"] = detached
         time.time = real_time
         os.environ.pop("PLANE_FLEET_HOME", None)
         if old_home:
