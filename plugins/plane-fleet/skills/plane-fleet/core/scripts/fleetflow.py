@@ -1621,6 +1621,8 @@ def selftest(check):
               (asked, held), ("question", [(False, False, False), (True, True, False), (True, True, True)]))
         check("flow: a finished fix has used its ruling", (st["step"], st.get("ruled")), ("passed", None))
         check("flow: no gap is left open in a fix brief", [re.findall(r"\{(?!branch)[a-z_]+\}", x) for x in fixes], [[], [], []])
+        one = {x: "runs that file only" in open(os.path.join(BRIEFS, x)).read() for x in ("owner.md", "fix.md", "check.md")}
+        check("flow: the builder and both checkers are told how a single test file is run", one, dict.fromkeys(one, True))
 
         fl, st = case("AB-6", {"build": [{"rc": 1, "error": "429", "limited": True}, {"commit": 1}], **both})
         check("flow: a rate limit moves to the next model", (st["step"], [l[1] for l in lanes() if l[0] == "build"]), ("passed", ["x:1", "y:1"]))

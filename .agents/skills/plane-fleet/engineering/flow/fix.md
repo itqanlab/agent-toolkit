@@ -12,6 +12,7 @@ For each blocking finding:
 3. Fix them all in one design, with a test for each that fails before the fix. When one function or component can hold the rule, move the rule there and send every place through it.
 4. A finding you can show is wrong: say why, with the lines, under REFUTED. Do not change code for it.
 Touch only what the findings and the PM's ruling need. Follow-ups in the report are not yours, unless the ruling asks for them.
+To run one test file, first look up the option in the repo's own runner, and see in its first lines that it runs that file only. If it does not, stop it: a runner that does not know an option may run the whole suite. Jest 30 takes `--testPathPatterns <file>`; the old `--testPathPattern` no longer picks anything.
 Then push (the repo's hook runs its checks; by hand only where no hook does), and run `{fleet} prereview run {ticket} --base {base}` once. Fix what it blocks on, and push.
 Leave the worktree and the local branch in place when you stop, also after the push: the flow works on in both. This wins over your role file, its skills and the slot's `down` steps.
 {notes}

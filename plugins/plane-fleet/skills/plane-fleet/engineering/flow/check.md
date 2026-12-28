@@ -6,6 +6,7 @@
 You did not build this. Someone else checks the same commit; you do not see their list. You are in a detached copy of that commit. Its base is `{base}`.
 Read in `{pack}/`: `rulings.md` (decisions, these win), `ticket.md` (the order). Read `proof.md` last: it is the builder's own claim, so check it, do not trust it. A file that is missing does not apply.
 Change no product code, push nothing, write nothing on Plane, never touch production or a real provider.
+To run one test file, first look up the option in the repo's own runner, and see in its first lines that it runs that file only. If it does not, stop it: a runner that does not know an option may run the whole suite. Jest 30 takes `--testPathPatterns <file>`; the old `--testPathPattern` no longer picks anything.
 
 {work}
 {demo}{round}
