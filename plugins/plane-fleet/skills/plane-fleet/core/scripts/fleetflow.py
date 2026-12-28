@@ -58,6 +58,7 @@ SERIOUS_RX = (r"money|payment|refund|invoice|ledger|payroll|price|amount|total|s
               r"access|leak|security|data loss|lost data|another business")
 OPEN_STEPS = ("queued", "attack", "build", "check", "fix")
 WAIT_STEPS = ("needs_pm", "passed")
+APP_LINE = "APP: used, or not needed, <why nothing in the running app can show this change>, or not started, <what stopped you>\n"
 TRIES = 3
 QUIET_MIN = int(os.environ.get("FLEET_FLOW_QUIET_MIN") or 25)   # minutes without an event before somebody should look
 pause = time.sleep          # the real one: the self-test runs the long waits on its own clock
@@ -207,6 +208,14 @@ def parse_check(text):
             found.append(f"{sev} diff: {rest}")
             fixed.append(s)
     return (m.group(1).upper() if m else None), found, fixed
+
+
+def app_unused(text):
+    """Why a tester's answer is no finished check, or None. A tester that never opened the app passed a ticket on its tests alone."""
+    m = re.search(r"(?im)^\W*APP\W*:\W*(used|not needed|not started)\b(.*)", text or "")
+    if not m:
+        return "no APP line in the answer: did the tester use the app?"
+    return f"the tester did not start the app{m.group(2)[:200]}" if m.group(1).lower() == "not started" else None
 
 
 def is_risky(text, rx=RISK_RX):
@@ -815,11 +824,11 @@ class Run:
     def half(self, role, head, owner, other, result):
         """One half of the check, in its own process, so both halves run at once."""
         avoid = {owner}
-        slot = None
+        slot, early = None, []
         try:
             wt = self.worktree(f"check-{self.t}-{role}", head)
             slot = self.fl.take_slot(self.say) if role == "tester" else None
-            args = self.common(half=role, head=head, slot=slot or "none", round="",
+            args = self.common(half=role, head=head, slot=slot or "none", round="", app_line=APP_LINE if slot else "",
                                slot_line=f"- Slot: {slot}\n- The slot's own ports and database: {self.fl.slot_has(slot)}\n" if slot else "")
             args["work"] = fill(f"work-{role}.md", **args)
             if args["demo"]:
@@ -832,10 +841,15 @@ class Run:
 
             def ok(m):
                 v, found, _ = parse_check(m)
-                return "no VERDICT line in the answer" if not v else "REWORK without a finding" if v == "REWORK" and not found else None
+                if not v or (v == "REWORK" and not found):
+                    return "REWORK without a finding" if v else "no VERDICT line in the answer"
+                why = app_unused(m) if slot else None
+                if why:
+                    early.append(m)     # another tester starts over, and what this one did find still counts
+                return why
             c, msg, out = self.lane(f"check-{role}", role, fill("check.md", **args), wt, avoid=avoid, accept=ok, unlike=self.family(*owner.split(":", 1)),
                                     rather_not={other} if other else (), or_top=True)
-            result.update(model=name_of(c), executor=c["executor"], model_id=c["model"], msg=msg, out=out)
+            result.update(model=name_of(c), executor=c["executor"], model_id=c["model"], msg=msg, out=out, early=early)
         except NeedsPM as e:
             result.update(error=e.text, reason=e.reason)
         finally:
@@ -925,6 +939,9 @@ class Run:
         for role, r in halves.items():
             verdict, found, loose = parse_check(r["msg"])
             self.found(section(r["msg"], "OLDER"))
+            for m in r.get("early") or []:
+                found += [f for f in parse_check(m)[1] if f not in found]
+                self.found(section(m, "OLDER"))
             argv = [self.t, "--role", role, "--head", head, "--cwd", self.fl.repo, "--executor", r["executor"], "--model", r["model_id"]]
             argv += [x for f in found for x in ("--finding", f)] if found else ["--pass"]
             code = fleetrework.run_verdict(argv)
@@ -1531,8 +1548,8 @@ def selftest(check):
             "candidates": {"engineer": {"*": [c("off", "0"), c("x", "1"), c("y", "1")]}, "planner": {"*": [c("x", "1"), c("y", "1")]},
                            "reviewer": {"*": [c("x", "1"), c("y", "1"), c("z", "1")]}, "tester": {"*": [c("x", "1"), c("y", "1"), c("z", "1")]}}}
         good = "MUST:\n1. a.ts:1 lock it\nASK: none"
-        PASS = "VERDICT: PASS\nOLDER: none\nCHECKED: all"
-        bad = "VERDICT: REWORK\nFINDING: P2 diff: [long name] a.ts:2 a long name is cut at 360"
+        PASS = "VERDICT: PASS\nAPP: used\nOLDER: none\nCHECKED: all"
+        bad = "VERDICT: REWORK\nAPP: used\nFINDING: P2 diff: [long name] a.ts:2 a long name is cut at 360"
         body = "The rule: every order keeps its owner. Applies on the list and the detail. Example one, example two. Must not happen: an empty owner. " * 3
 
         def case(t, plan, text=body, **kw):
@@ -1594,7 +1611,7 @@ def selftest(check):
         check("flow: a second failed check stops for the PM", (st["step"], st["waiting"]["reason"], st["waiting"]["resume"]), ("needs_pm", "design", "fix"))
         check("flow: small open findings can go as follow-ups", (quiet(accept, fl, "AB-3", "polish"), fl.load("AB-3")["step"]), (0, "passed"))
 
-        worse = "VERDICT: REWORK\nFINDING: P2 diff: [double post] a.ts:2 the payment is posted twice"
+        worse = "VERDICT: REWORK\nAPP: used\nFINDING: P2 diff: [double post] a.ts:2 the payment is posted twice"
         fl, st = case("AB-4", {"build": [{"commit": 1}], "fix": [{"commit": 1}], "check-tester": [{"say": worse}], "check-reviewer": [{"say": PASS}]})
         check("flow: a money fault cannot be waved through", (quiet(accept, fl, "AB-4", "later"), fl.load("AB-4")["step"]), (3, "needs_pm"))
 
@@ -1757,6 +1774,25 @@ def selftest(check):
         fl, st = case("AB-23", {"build": [{**gone, "rc": 1, "error": "boom"}, {"commit": 1}], **both})
         check("flow: the next model gets a worktree when the one before it failed and removed it",
               (st["step"], g("show", "origin/feat/AB-23:code.txt", cwd=repo)), ("passed", "build 0\nbuild 1"))
+        blind = "VERDICT: PASS\nAPP: not started, no ports for slot A\nOLDER: none\nCHECKED: unit tests"
+        fl, st = case("AB-25", {"build": [{"commit": 1}], "check-tester": [{"say": blind}, {"say": PASS}], "check-reviewer": [{"say": PASS}]})
+        who = [x["model"] for x in st["lanes"] if x["step"] == "check-tester"]
+        check("flow: a tester that did not start the app has not checked, and another one does", (st["step"], len(who), len(set(who))), ("passed", 2, 2))
+        fl, st = case("AB-26", {"build": [{"commit": 1}], "check-tester": [{"say": blind}], "check-reviewer": [{"say": PASS}]})
+        check("flow: with no tester that can start the app the PM is asked, and told why",
+              (st["step"], st["waiting"]["reason"], "no ports for slot A" in st["waiting"]["text"]), ("needs_pm", "lane", True))
+        fl, st = case("AB-27", {"build": [{"commit": 1}], "fix": [{"commit": 1}], "check-reviewer": [{"say": PASS}],
+                                "check-tester": [{"say": bad.replace("used", "not started, port taken")}, {"say": PASS}]})
+        check("flow: what a tester found before it gave up on the app still goes to the fix", (st["step"], st["round"], steps().count("fix")), ("passed", 1, 1))
+        fl, st = case("AB-28", {"build": [{"commit": 1}], "check-tester": [{"say": PASS.replace("APP: used\n", "")}, {"say": PASS.replace("used", "not needed, only a script")}],
+                                "check-reviewer": [{"say": PASS.replace("APP: used\n", "")}]})
+        check("flow: a tester must say it, may say why no app was needed, and the reviewer is not asked",
+              (st["step"], steps().count("check-tester"), steps().count("check-reviewer")), ("passed", 2, 1))
+        brief = lambda t, n: open(os.path.join(fl.pack(t), "flow", n, "brief.md")).read()
+        texts = [brief("AB-27", n) for n in ("build-1", "fix-1", "check-tester-1")]
+        check("flow: each brief with a slot prints its ports and database, and leaves no gap",
+              [("ports and database: db a" in x, re.findall(r"\{[a-z_]+\}", x)) for x in texts], [(True, [])] * 3)
+        check("flow: only the tester is asked about the app", ["\nAPP: used" in brief("AB-27", f"check-{r}-1") for r in ("tester", "reviewer")], [True, False])
         told = [open(os.path.join(BRIEFS, x)).read() for x in ("owner.md", "fix.md", "finish.md")]
         check("flow: every brief of the owner says that the worktree stays", ["Leave the worktree and the local branch" in x for x in told], [True] * 3)
         fl, st = case("AB-11", {}, "too short")
@@ -1797,7 +1833,7 @@ def selftest(check):
         seen = list_line(fl, [{"ticket": "AB-53", "step": "landed"}, {"ticket": "AB-51", "step": "build"}, {"ticket": "AB-50", "step": "queued"}])
         check("flow: and one line says where it stands", ("1 of 3 landed" in seen, "1 in work" in seen, "not queued: AB-99" in seen, seen.endswith("beside the list: AB-50")), (True,) * 4)
         os.remove(lp)
-        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 27 ticket(s), 0 landed")
+        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 31 ticket(s), 0 landed")
     finally:
         fc.STATE_HOME, fc.load_registry, FLEET, old_home, time.sleep = keep
         time.time = real_time
