@@ -190,7 +190,9 @@ report. Only a clean report gets a PR, which the PM opens as a draft. So in this
    other push; waiting for it inside your session re-serializes the work. The tester starts on
    your PR now, and the manager checks CI in the merge queue.
 
-6. **Remove your worktree and your local branch** once the branch is pushed. The PR lives on
+6. **Remove your worktree and your local branch** once the branch is pushed. Not in the
+   one-owner flow (your start file says so on its first line): there both stay, because the
+   flow works on in them. Elsewhere the PR lives on
    the remote, and a rework engineer starts from `origin/<branch>`:
    ```bash
    cd <repo-root> && git worktree remove .claude/worktrees/<slug> --force
