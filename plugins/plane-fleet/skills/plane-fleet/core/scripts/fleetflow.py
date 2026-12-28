@@ -308,6 +308,11 @@ class Flow:
         s = self.fleet.get("slots") or {}
         return [k for k, v in s.items() if k != "shared" and isinstance(v, dict) and "never assign" not in str(v.get("note", "")).lower()]
 
+    def slot_has(self, s):
+        """A slot's ports and database for a brief. They come from two files, and a session that read one missed the other's slots."""
+        v = (self.fleet.get("slots") or {}).get(s) or {}
+        return ", ".join(f"{k} {x if isinstance(x, (str, int)) else json.dumps(x)}" for k, x in v.items() if k != "note") or "none"
+
     def lane_slots(self):
         """Slots a running lane outside this flow was given (the role-chain tickets use the same slots)."""
         out = set()
@@ -726,7 +731,7 @@ class Run:
                 dirty = self.git("status", "--porcelain", cwd=wt)
                 previous = "An earlier session left work here: read `git log`, `git status` and `git diff` before you start." \
                     if dirty or self.git("rev-list", "--count", f"{self.base()}..HEAD", cwd=wt) not in ("0", None) else ""
-                args = {**self.common(), "slot": slot or "none", "previous": previous, **kw}
+                args = {**self.common(), "slot": slot or "none", "slot_has": self.fl.slot_has(slot), "previous": previous, **kw}
                 c, msg, out = self.lane(step, "engineer", fill(template, **args), wt, renew=home)
                 wt = self.holder(self.st["branch"]) or wt
                 self.st["owner"] = {k: c.get(k) for k in ("executor", "model", "effort")}
@@ -814,7 +819,8 @@ class Run:
         try:
             wt = self.worktree(f"check-{self.t}-{role}", head)
             slot = self.fl.take_slot(self.say) if role == "tester" else None
-            args = self.common(half=role, head=head, slot=slot or "none", slot_line=f"- Slot: {slot}\n" if slot else "", round="")
+            args = self.common(half=role, head=head, slot=slot or "none", round="",
+                               slot_line=f"- Slot: {slot}\n- The slot's own ports and database: {self.fl.slot_has(slot)}\n" if slot else "")
             args["work"] = fill(f"work-{role}.md", **args)
             if args["demo"]:
                 args["demo"] = (f"\nThe approved demo: {self.demo()}. Open each case yourself, and the pairs in `{self.pack}/demo-compare/`. " +
