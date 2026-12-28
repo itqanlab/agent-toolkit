@@ -2,6 +2,7 @@
 
 - Branch: {branch}
 - Slot: {slot}
+- The slot's own ports and database: {slot_has}
 
 You plan it, build it, write its tests, review it and push it. Nobody hands you a test list. Two others check it after you, in the running app and in the code, and they do not see your notes until they have looked themselves.
 You are in the ticket's own worktree, on its branch, cut from `{base}`. {previous}

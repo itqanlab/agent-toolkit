@@ -2,6 +2,7 @@
 
 - Branch: {branch}
 - Slot: {slot}
+- The slot's own ports and database: {slot_has}
 
 You own this ticket. The check found faults: `{report}`. You are in its worktree, on its branch. {previous}
 Read `{pack}/rulings.md` first (decisions, these win), then the report, then `{pack}/proof.md` and `{pack}/ticket.md`.

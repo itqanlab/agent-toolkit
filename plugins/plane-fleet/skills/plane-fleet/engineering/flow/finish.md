@@ -2,6 +2,7 @@
 
 - Branch: {branch}
 - Slot: {slot}
+- The slot's own ports and database: {slot_has}
 
 The last session stopped before the ticket was ready. You are in its worktree, on its branch. {previous}
 Still missing:
