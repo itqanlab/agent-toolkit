@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [5.0.8] - 2026-12-28
+
+### Changed
+- One-owner flow: the brief of a fix holds the PM's ruling and says that every point of it is part of the round. The recheck looks at those points too. Why: the brief spoke of the findings only, and rows that a ruling had added were left out.
+- One-owner flow: the briefs of the builder and both checkers say how to run a single test file, with the option that Jest 30 takes. Why: the old option is ignored, so the whole suite ran, seven times in three days.
+
+### Fixed
+- A lane is no longer counted as rate limited because of the runner's own note. That note quotes the commands a lane left running, and one of them held the words `--no-rate-limit`.
+
 ## [5.0.7] - 2026-12-27
 
 ### Fixed

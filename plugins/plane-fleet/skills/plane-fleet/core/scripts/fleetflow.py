@@ -798,7 +798,14 @@ class Run:
 
     def fix(self):
         self.plane("rework")
-        return self.owner_lane("fix", "fix.md", report=self.st.get("report") or "(no report)", round_no=self.st.get("round", 1))
+        step = self.owner_lane("fix", "fix.md", report=self.st.get("report") or "(no report)", round_no=self.st.get("round", 1), ruling=self.ruling())
+        self.st.pop("ruled", None)
+        return step
+
+    def ruling(self):
+        """What the PM decided for this fix. The report does not hold it, so four of its rows were left out (2026-12-26)."""
+        said = "\n".join(f"- {x}" for x in self.st.get("ruled") or [])
+        return said and f"\nThe PM's ruling for this round. Every point of it is part of this round, also what the report does not name:\n{said}\n"
 
     def half(self, role, head, owner, other, result):
         """One half of the check, in its own process, so both halves run at once."""
@@ -1235,6 +1242,8 @@ def decide_locked(fl, t, text, then):
     nxt = then or (st.get("waiting") or {}).get("resume") or st.get("enter") or ("attack" if st["step"] == "queued" else "build")
     st.update(step="queued", enter=nxt)
     st.pop("waiting", None)
+    if nxt == "fix":
+        st.setdefault("ruled", []).append(text.strip())     # kept until a fix is finished: a question may stop it in between
     fl.save(st, "decided", text=text, then=nxt)
     ensure_serving(fl)
     print(f"{t}: ruling saved, goes on with {nxt}")
@@ -1596,6 +1605,25 @@ def selftest(check):
         st = again(fl, "AB-5")
         check("flow: and the ticket finishes", st["step"], "passed")
 
+        fl, st = case("AB-24", {"build": [{"commit": 1}], "fix": [{"commit": 1}, {"commit": 1, "say": "QUESTION: which date?"}, {"commit": 1}],
+                                "check-tester": [{"say": bad}, {"say": bad}, {"say": PASS}], "check-reviewer": [{"say": PASS}]})
+        serving, globals()["ensure_serving"] = ensure_serving, lambda fl: False
+        try:
+            quiet(decide, fl, "AB-24", "add the {branch} row to the export", None)
+            asked = again(fl, "AB-24")["waiting"]["reason"]
+            quiet(decide, fl, "AB-24", "the order date", None)
+            st = again(fl, "AB-24")
+        finally:
+            globals()["ensure_serving"] = serving
+        fixes = [open(os.path.join(fl.pack("AB-24"), "flow", f"fix-{i}", "brief.md")).read() for i in (1, 2, 3)]
+        held = [("The PM's ruling for this round" in x, "- add the {branch} row to the export" in x, "- the order date" in x) for x in fixes]
+        check("flow: a fix after a ruling names every point of it as part of the round, also after a question",
+              (asked, held), ("question", [(False, False, False), (True, True, False), (True, True, True)]))
+        check("flow: a finished fix has used its ruling", (st["step"], st.get("ruled")), ("passed", None))
+        check("flow: no gap is left open in a fix brief", [re.findall(r"\{(?!branch)[a-z_]+\}", x) for x in fixes], [[], [], []])
+        one = {x: "runs that file only" in open(os.path.join(BRIEFS, x)).read() for x in ("owner.md", "fix.md", "check.md")}
+        check("flow: the builder and both checkers are told how a single test file is run", one, dict.fromkeys(one, True))
+
         fl, st = case("AB-6", {"build": [{"rc": 1, "error": "429", "limited": True}, {"commit": 1}], **both})
         check("flow: a rate limit moves to the next model", (st["step"], [l[1] for l in lanes() if l[0] == "build"]), ("passed", ["x:1", "y:1"]))
         fl, st = case("AB-7", {"build": [{"commit": 1}], **both}, held=["x"])
@@ -1763,7 +1791,7 @@ def selftest(check):
         seen = list_line(fl, [{"ticket": "AB-53", "step": "landed"}, {"ticket": "AB-51", "step": "build"}, {"ticket": "AB-50", "step": "queued"}])
         check("flow: and one line says where it stands", ("1 of 3 landed" in seen, "1 in work" in seen, "not queued: AB-99" in seen, seen.endswith("beside the list: AB-50")), (True,) * 4)
         os.remove(lp)
-        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 26 ticket(s), 0 landed")
+        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 27 ticket(s), 0 landed")
     finally:
         fc.STATE_HOME, fc.load_registry, FLEET, old_home, time.sleep = keep
         time.time = real_time

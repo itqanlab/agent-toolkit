@@ -926,11 +926,12 @@ async function run(opts) {
   try {
     const tail = (p) => { const t = readFileSync(p, "utf8"); return t.slice(-200000); };
     // stderr: drop the log timestamps ("00:40:33.429138Z" is not a 429) and MCP transport
-    // lines (a tool server dying is not the model's quota).
+    // lines (a tool server dying is not the model's quota). This runner's own notes go too: they
+    // quote command lines, and a leftover started with --no-rate-limit held Claude for 30 min (2026-12-24).
     const errText = existsSync(paths.stderr)
       ? tail(paths.stderr).split("\n")
           .filter((l) => !/rmcp::|mcp_server|transport/i.test(l))
-          .map((l) => l.replace(/^\S*\d{2}:\d{2}:\d{2}(\.\d+)?Z?\s*/, ""))
+          .map((l) => l.replace(/\[run-lane\] .*$/, "").replace(/^\S*\d{2}:\d{2}:\d{2}(\.\d+)?Z?\s*/, ""))
           .join("\n")
       : "";
     // events: only the error events themselves, and only their message, never a tool's

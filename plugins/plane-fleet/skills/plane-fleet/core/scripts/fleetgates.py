@@ -390,7 +390,8 @@ def selftest_roles(check, d, repo, env):
 
 def selftest_leftovers(check, d, repo, env, override):
     """What a lane leaves running is stopped in its own worktree, only listed in the main checkout; a fleet
-    script is never touched. The worker is a fake agy that starts two sleepers and ends on its quota."""
+    script is never touched. The worker is a fake agy that starts two sleepers and ends on its quota, or, for
+    the note that names them, ends well: their command holds the words of a rate limit."""
     import shutil
     import signal
     import subprocess
@@ -414,9 +415,10 @@ case "$*" in *--version*) echo 1.0; exit 0;; *--help*) echo help; exit 0;; esac
 cat > /dev/null
 : > "$PIDS"
 for f in "{os.path.realpath(d)}/server.py" "{deep}/helper.py"; do
-  nohup "{sys.executable}" "$f" > /dev/null 2>&1 < /dev/null &
+  nohup "{sys.executable}" "$f" --no-rate-limit > /dev/null 2>&1 < /dev/null &
   echo $! >> "$PIDS"
 done
+if [ -n "$ENDS_WELL" ]; then echo '{{"event":"result","result":{{"status":"SUCCESS","response":"done"}}}}'; exit 0; fi
 echo '{{"event":"result","result":{{"status":"ERROR","response":"half a report","error":"Third-party quota reached. Resets in 158h15m25s."}}}}'
 """)
     os.chmod(agy, 0o755)
@@ -430,11 +432,11 @@ echo '{{"event":"result","result":{{"status":"ERROR","response":"half a report",
         except OSError:
             return False
 
-    def lane(name, cwd):
+    def lane(name, cwd, **more):
         pids = os.path.join(d, name + ".pids")
         r = subprocess.run(["node", os.path.join(HERE, "run-lane.mjs"), "antigravity", "--model", "claude-x", "--role", "scanner", "--ticket", "GT-2",
                             "--cwd", cwd, "--brief", os.path.join(d, "start-scanner.md"), "--out", os.path.join(d, name),
-                            "--ignore-resources", "--ignore-budget"], capture_output=True, text=True, env={**env, "HOME": home, "PIDS": pids})
+                            "--ignore-resources", "--ignore-budget"], capture_output=True, text=True, env={**env, "HOME": home, "PIDS": pids, **more})
         try:
             res = json.load(open(os.path.join(d, name, "result.json")))
             server, helper = [int(x) for x in open(pids).read().split()]
@@ -452,6 +454,11 @@ echo '{{"event":"result","result":{{"status":"ERROR","response":"half a report",
     res, up = lane("left-main", os.path.realpath(repo))
     check("lane leftovers: in the main checkout they are only listed", (up, len(res.get("leftovers") or []), res.get("stoppedLeftovers")),
           ((True, True), 1, []))
+    for name, cwd in (("well-own", wt), ("well-main", os.path.realpath(repo))):
+        res, up = lane(name, cwd, ENDS_WELL="1")
+        noted = "--no-rate-limit" in open(os.path.join(d, name, "stderr.log")).read()
+        check(f"lane rate limit: the runner's own note about what was left is not one ({name})", (res.get("status"), noted, res.get("rateLimited")),
+              ("completed", True, False))
 
 
 if __name__ == "__main__":
