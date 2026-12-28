@@ -4,6 +4,11 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [5.0.10] - 2026-12-28
+
+### Fixed
+- `fleet land`: when a push, gate or build is red once and passes the second time, the event and the screen name the test that failed. The first log stays beside the second one, as `land-push-first.log`. Why: the second try wrote over the log, and the event kept only its end. Three pushes were red once, and nobody could say which test it was.
+
 ## [5.0.9] - 2026-12-28
 
 ### Changed

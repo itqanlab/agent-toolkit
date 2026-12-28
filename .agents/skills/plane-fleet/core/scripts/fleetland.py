@@ -114,18 +114,23 @@ def send_back(fl, st, title, detail):
 FAILED = re.compile(r"\s*(?:[●✘✖✗✕×]|FAIL(?:ED)?\b|not ok\b|\[?ERROR\b|error TS\d+|\d+\) \[)")
 
 
-def digest(text, tail=4000):
-    """What an owner needs of a long log: the lines that name a failure, each with the line after it, then the end. A push
-    hook runs many suites, and the one that failed is seldom the last to print: a report showed 1,630 passed tests and not
-    the one that failed (2026-12-24)."""
-    text = re.sub(r"\x1b\[[0-9;]*m", "", text)
+def failures(text):
+    """The lines that name a failure, each with the line after it."""
     lines = [ln.rstrip()[:300] for ln in text.splitlines() if ln.strip()]
     hits = []
     for i, ln in enumerate(lines):
         if FAILED.match(ln):
             hits += [x for x in lines[i:i + 2] if x not in hits]
+    return hits
+
+
+def digest(text, tail=4000):
+    """What an owner needs of a long log: the lines that name a failure, each with the line after it, then the end. A push
+    hook runs many suites, and the one that failed is seldom the last to print: a report showed 1,630 passed tests and not
+    the one that failed (2026-12-24)."""
+    text = re.sub(r"\x1b\[[0-9;]*m", "", text)
     end = text[-tail:]
-    hits = [x for x in hits if x not in end][:40]
+    hits = [x for x in failures(text) if x not in end][:40]
     return ("Failures in the whole log:\n" + "\n".join(hits) + "\n\nThe end of the log:\n" if hits else "") + end
 
 
@@ -149,18 +154,22 @@ def blame(run, fl, head, trunk, output):
             "Find out first whose fault it is. Repair it here only when a ruling says so or the two changes do not fit together.\n\n")
 
 
-def twice(fl, st, what, step, say):
+def twice(fl, st, what, step, say, log):
     """(ok, output) of step(). Red once is not a fault yet: five browser tests ran out of time in a push hook at load
-    36, four minutes after the same gate had passed, and the ticket went back to a model for nothing (2026-12-23)."""
+    36, four minutes after the same gate had passed, and the ticket went back to a model for nothing (2026-12-23). The first
+    log is kept and its failures are saved: three pushes were red once, and nobody could say which test (2026-12-27)."""
     ok, out = step()
     if ok:
         return ok, out
     say(f"{st['ticket']}: {what} failed, once more in {RETRY_WAIT} s")
+    first, kept = out, log[:-len(".log")] + "-first.log"
+    os.replace(log, kept)       # the second try writes the same file
     ff.pause(RETRY_WAIT)
-    first = out
     ok, out = step()
     if ok:
-        fl.save(st, "flaky_gate", text=what, tail=first[-1500:])
+        red = failures(first)
+        fl.save(st, "flaky_gate", text=what, tail="\n".join(red)[:1500] or first[-1500:], log=kept)
+        say(f"{st['ticket']}: {what} passed the second time. The first failed at: {red[0].strip() if red else 'no line names it'} ({kept})")
     return ok, out
 
 
@@ -271,7 +280,7 @@ def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print, again=Fals
             with open(log, "w") as f:
                 rc = subprocess.run(["bash", "-lc", cmd.replace("{trunk}", trunk)], cwd=wt, stdout=f, stderr=subprocess.STDOUT).returncode
             return rc == 0, digest(open(log, errors="replace").read())
-        ok, tail = twice(fl, st, f"the {name}", once, say)
+        ok, tail = twice(fl, st, f"the {name}", once, say, log)
         if ok:
             return
         ff.sh(["git", "reset", "-q", "--keep", remote], cwd=wt)     # our own merge commit, never pushed
@@ -301,7 +310,7 @@ def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print, again=Fals
                 f.write(out + chr(10) + err)
             return code == 0, digest(out + chr(10) + err)
         push_log = os.path.join(fl.pack(t), "land-push.log")
-        ok, tail = twice(fl, st, "the push", push, say)
+        ok, tail = twice(fl, st, "the push", push, say, push_log)
         if not ok:
             ff.sh(["git", "reset", "-q", "--keep", remote], cwd=wt)
             short, long = blame(run, fl, remote, trunk, tail)
@@ -556,6 +565,12 @@ def selftest(check):
         red(1)
         check("land: a push that is red once lands on the second try, and the log says so",
               (go("LD-10")[0], [r["event"] for r in fc.read_jsonl(ff.Flow(repo).log_path) if r["ticket"] == "LD-10"].count("flaky_gate")), (0, 1))
+        event = [r for r in fc.read_jsonl(ff.Flow(repo).log_path) if r["event"] == "flaky_gate"][-1]
+        check("land: and names the test that failed the first time, and keeps that log beside the second one",
+              ("● sweep › reads a folder" in event["tail"], "\n7\n" in event["tail"], os.path.basename(event.get("log") or ""),
+               [("EISDIR" in open(p).read()) if os.path.exists(p) else None
+                for p in (os.path.join(ff.Flow(repo).pack("LD-10"), n) for n in ("land-push-first.log", "land-push.log"))]),
+              (True, False, "land-push-first.log", [True, False]))
         check("land: a push hook starts no Nx daemon", open(f"{mark}-daemon").read().strip(), "false")
         red(2)
         code, why = go("LD-11")
