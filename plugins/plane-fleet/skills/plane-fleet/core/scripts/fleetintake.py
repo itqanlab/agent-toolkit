@@ -389,6 +389,36 @@ def collect(cfg, top, state, sentry_fetch=None, runner=None, now=None):
     return result
 
 
+PASS_KEY = "_last_pass"         # in the state file, beside the sources
+PASS_HOURS = 24
+
+
+def one_pass(cfg, top, home, project, **kw):
+    """collect(), and remember that it ran. The state is read again after the network: a mark may have been written meanwhile."""
+    res = collect(cfg, top, read_state(home, project), **kw)
+    if sources_of(cfg):
+        st = read_state(home, project)
+        st[PASS_KEY] = (kw.get("now") or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        write_state(home, project, st)
+    return res
+
+
+def due(cfg, home, project, now=None):
+    """The line `fleet flow wait` and `flow show` print when no pass ran for a day; None when all is well. The step stood
+    in the PM's old rules only, and a project's errors were not read for five weeks (2026-12-26)."""
+    if not sources_of(cfg):
+        return None
+    last = read_state(home, project).get(PASS_KEY)
+    try:
+        at = datetime.strptime(last or "", "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        at = None
+    if at and (now or datetime.now(timezone.utc)) - at < timedelta(hours=PASS_HOURS):
+        return None
+    return (f"intake: {'the last pass was ' + at.strftime('%Y-%m-%d %H:%MZ') if at else 'no pass on record'}. "
+            "Run `fleet intake` and file what is new (core/references/intake-sources.md, \"The PM's loop\")")
+
+
 # ---------------------------------------------------------------- cli
 def cmd_check(cfg, top, sentry_fetch=None, runner=None, out=print):
     srcs = sources_of(cfg)
@@ -478,7 +508,7 @@ def main(argv=None):
         return 0
     if a.action == "resolve":
         return cmd_resolve(cfg, top, home, project, a.source, a.external_id, a.release, a.ticket)
-    print(json.dumps(collect(cfg, top, read_state(home, project)), indent=2, ensure_ascii=False))
+    print(json.dumps(one_pass(cfg, top, home, project), indent=2, ensure_ascii=False))
     return 0
 
 
@@ -596,6 +626,14 @@ def selftest(check):
     put = next((b for m, p, b in calls if m == "PUT"), None)
     check("intake: resolve sends resolved in the release", (rc, put), (0, {"status": "resolved", "statusDetails": {"inRelease": "abc123"}}))
     check("intake: resolve records state", read_state(home, "proj")["sentry"]["3"]["status"], "resolved")
+    later = lambda h: datetime(2026, 11, 20, 12 + h, tzinfo=timezone.utc)
+    check("intake: no pass on record is due, and no source is never due",
+          ("fleet intake" in (due(cfg, home, "proj", now) or ""), due({}, home, "proj", now)), (True, None))
+    one_pass(ccfg, top, home, "proj", runner=runner_of(3, ""), now=now)
+    check("intake: a pass is remembered beside the filed items, also when a source failed",
+          (read_state(home, "proj")["sentry"]["3"]["status"], due(cfg, home, "proj", later(11))), ("resolved", None))
+    check("intake: a day later the next pass is due, and the line says when the last one was",
+          "2026-11-20 12:00Z" in (due(cfg, home, "proj", now + timedelta(hours=24)) or ""), True)
     lines = []
     cmd_check(cfg, top, sentry_fetch=fetch, out=lines.append)
     check("intake: check names org, projects and env", lines[0].startswith("ok   sentry acme/web,api env=prod"), True)

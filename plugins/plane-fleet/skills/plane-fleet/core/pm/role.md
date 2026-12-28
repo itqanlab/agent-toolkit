@@ -61,6 +61,9 @@ or the user says stop. A question from the owner is not a stop order: answer it 
 
 `accept` refuses a P1, a difference from the demo, and anything about money, stock, data or access. Do not look for a way round.
 
+An `intake:` line under it, or in `fleet flow show`: nobody read the project's error feeds (Sentry or another) for a day.
+Run `fleet intake` and follow "The PM's loop" in `core/references/intake-sources.md`. A source that fails goes to the owner.
+
 ## Landing
 
 - `fleet land <T>`: merges the trunk in when needed, runs the gate, opens and merges the pull request at the checked

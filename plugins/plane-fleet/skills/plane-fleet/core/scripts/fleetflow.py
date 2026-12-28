@@ -1201,7 +1201,20 @@ def line(s, fl=None):
             + (f" · owner {name_of(s['owner'])}" if s.get("owner") else "") + tail)
 
 
+def intake_line(fl):
+    """One line when the project's error feeds were not read for a day, else ''."""
+    import fleetintake
+    return fleetintake.due(fl.cfg, fl.fc.STATE_HOME, fl.fc.project_of(fl.repo)) or ""
+
+
 def wait(fl, timeout):
+    code = wait_for_event(fl, timeout)
+    if intake_line(fl):
+        print(intake_line(fl))
+    return code
+
+
+def wait_for_event(fl, timeout):
     end = time.time() + timeout
     while True:
         states = fl.all()
@@ -1423,6 +1436,8 @@ def main(argv=None):
         return 0
     if not tickets and list_line(fl, states):
         print(list_line(fl, states))
+    if not tickets and intake_line(fl):
+        print(intake_line(fl))
     if not states:
         print("no ticket is in the flow")
         return 0
@@ -1833,6 +1848,13 @@ def selftest(check):
         seen = list_line(fl, [{"ticket": "AB-53", "step": "landed"}, {"ticket": "AB-51", "step": "build"}, {"ticket": "AB-50", "step": "queued"}])
         check("flow: and one line says where it stands", ("1 of 3 landed" in seen, "1 in work" in seen, "not queued: AB-99" in seen, seen.endswith("beside the list: AB-50")), (True,) * 4)
         os.remove(lp)
+        import fleetintake
+        was, fl.cfg = fl.cfg, {**fl.cfg, "fleet": {**fl.fleet, "intake_sources": [{"name": "uptime", "command": "true"}]}}
+        said = lambda: printed(wait, fl, 0).count("Run `fleet intake`")
+        check("flow: wait says that the error feeds were not read for a day, until a pass runs",
+              (said(), quiet(fleetintake.one_pass, fl.cfg, fl.repo, fc.STATE_HOME, "app") and said()), (1, 0))
+        fl.cfg = was
+        check("flow: and nothing when the project has no feed", said(), 0)
         check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 31 ticket(s), 0 landed")
     finally:
         fc.STATE_HOME, fc.load_registry, FLEET, old_home, time.sleep = keep
@@ -1846,6 +1868,14 @@ def selftest(check):
 def open_told(fl, s):
     with open(os.path.join(fl.pack(s["ticket"]), "flow", "refused-told"), "w") as f:
         f.write(s["refused"]["since"])
+
+
+def printed(fn, *a):
+    import contextlib
+    import io
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        fn(*a)
+    return out.getvalue()
 
 
 def quiet(fn, *a):

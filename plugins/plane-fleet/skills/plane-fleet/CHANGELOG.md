@@ -4,6 +4,11 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [5.0.11] - 2026-12-28
+
+### Fixed
+- `fleet flow wait` and `fleet flow show` print an `intake:` line when no `fleet intake` pass ran for 24 hours and the project has a Sentry block or another feed. The PM's role says what to do with it. Why: the step stood in the old chain's rules only, so the one-owner flow never read the errors. In one project nobody had read them for five weeks.
+
 ## [5.0.10] - 2026-12-28
 
 ### Fixed
