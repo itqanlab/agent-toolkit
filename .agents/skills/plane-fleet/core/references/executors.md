@@ -341,6 +341,30 @@ read-only `ls` in the smoke test. Only give opencode read-only roles until that 
 - antigravity: see "Antigravity" below.
 - All: `NX_DAEMON=false` in the child environment.
 
+### Ending processes by name
+
+A lane once ran `pkill -f <pattern> -n` and ended programs of other sessions. So a lane has its own `pkill` and
+`killall` (`core/lane-bin`, rules in `core/scripts/fleetkill.py`), first in its PATH:
+
+- They find programs the way the real ones do and end only those the lane started. That includes a server that
+  runs on after its shell ended: it is known by the lane's number in its environment. macOS hides the environment
+  of its own programs (`sleep`, `sh`), so one of those that lost its parent is left alone.
+- The agent, its MCP servers and the lane's runner are never ended. What matched and was left alone is counted in
+  the message, with a few of the numbers.
+- An option after the pattern is refused: on macOS it counts as one more pattern.
+- Outside a lane they hand over to the next `pkill` in PATH.
+
+| CLI | How it gets them | Text of the command checked |
+|---|---|---|
+| Claude | `CLAUDE_ENV_FILE` puts the folder first again after Claude Code restores its own PATH | yes, by a hook in `--settings` |
+| Codex | `allow_login_shell=false`, a login shell would put other folders in front | no |
+| Antigravity | its shell keeps the lane's PATH | yes, in the lane guard |
+| OpenCode | the PATH only, not measured | no |
+
+The text check refuses `/usr/bin/pkill`, killing the hits of a search by name (`kill $(pgrep node)`,
+`ps ... | xargs kill`) and `kill -9 -1`. Killing by number or by port stays free. All of this stops mistakes. It does
+not stop a script that calls kill itself. Not on Windows. Switch: `fleet.lane_kill_guard`.
+
 ### Antigravity
 
 Measured 2026-10-26 on agy 1.3.1, Google AI Pro plan.

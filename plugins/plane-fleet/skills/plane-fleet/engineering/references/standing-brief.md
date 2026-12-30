@@ -42,6 +42,7 @@ decisions) comes in the brief itself.
 - After starting your API, confirm it listens on YOUR slot's api port (`lsof -iTCP:<api>
   -sTCP:LISTEN`). If it bound the shared row's port instead, the port env wasn't exported: kill
   it at once. Stop processes only by your own ports, never `pkill -f`/`killall`.
+  In a lane those two end only what the lane started; that is a safety net, not a way to work.
 - A cached result is keyed on the inputs Nx tracks, so it is a real result for lint, unit tests
   and build. Re-run with `--skipNxCache` only when a result looks wrong for the change (a
   typecheck green after you changed a shared contract another lib reads, a red you cannot
