@@ -229,8 +229,9 @@ def cannot_accept(blocking):
             return f"P1: {f.get('text')}"
         if f.get("tag") == "demo":
             return f"differs from the approved demo: {f.get('text')}"
-        if re.search(rf"\b(?:{SERIOUS_RX})", f.get("text") or "", re.I):
-            return f"touches money, stock, data or access: {f.get('text')}"
+        m = re.search(rf"\b(?:{SERIOUS_RX})\w*", f.get("text") or "", re.I)
+        if m:
+            return f"names \"{m.group(0)}\", a word for money, stock, data or access. This is a word match, so read what the finding is about: {f.get('text')}"
     return None
 
 
@@ -1524,6 +1525,7 @@ def selftest(check):
     check("flow: risky words", (is_risky("adds a migration"), is_risky("rename a label")), (True, False))
     check("flow: a small P2 can wait", cannot_accept([{"sev": "P2", "tag": "diff", "text": "a.ts:1 long name is cut"}]), None)
     check("flow: money cannot", "money" in cannot_accept([{"sev": "P2", "tag": "diff", "text": "payment shown twice"}]), True)
+    check("flow: and the refusal names the word it matched", '"invoices"' in cannot_accept([{"sev": "P2", "tag": "diff", "text": "a guard reads two invoices"}]), True)
     check("flow: a demo difference cannot", "demo" in cannot_accept([{"sev": "P2", "tag": "demo", "text": "no footer"}]), True)
     left = [n for n in sorted(os.listdir(BRIEFS)) if n.endswith(".md")]
     check("flow: every brief is there", left, sorted(["README.md", "attack.md", "check.md", "demo.md", "finish.md", "fix.md", "owner.md",
