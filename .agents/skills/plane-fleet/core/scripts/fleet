@@ -56,6 +56,7 @@
 #   --- end 4.0 plan first and joint check ---
 #   --- machine, environment and board hygiene (ATK-64, ATK-65) ---
 #   fleet browsers                      the test browsers of the running lanes, and what was ended for memory
+#   fleet browsers report [hours]       lowest free memory, largest lane, how often the memory limits acted or would have
 #   fleet browsers turn -- <command>    run a browser test when no other one runs on this machine (fleetbrowsers.py)
 #   fleet resources --hogs [--json]     the top CPU and memory users outside the fleet, and orphans
 #   fleet agent-end <TICKET> | --slot S | --ended [--dry-run]   stop an ended agent's Nx daemons and watchers

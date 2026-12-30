@@ -6,17 +6,20 @@ check (`fleet resources`) only stops new sessions; nothing watched a browser tha
 
   fleet browsers                     the browsers of every running lane, and what was ended lately
   fleet browsers turn -- <command>   run a browser test when no other one runs on this machine
+  fleet browsers report [hours]      lowest free memory, largest lane, and how often the limits acted or would have (24)
   fleet browsers watch ...           run-lane starts this beside each lane; nobody else needs it
 
 The watcher only ever ends a process that it saw under its own lane, and only while the process still has the
 start time it had then. A number alone is not enough: the system gives a free number to somebody else.
 
 Settings, `fleet.browsers`: {"turn_port": 28460, "act_gb": 2, "end_on_low_memory": true}. The memory limits are the
-ones of the machine check, `fleet.resources.mem_avail_pct`. Windows has no process list here: the turn works, the
+ones of the machine check, `fleet.resources.mem_avail_pct`. With end_on_low_memory false nothing is ended for memory,
+neither the browsers nor the lane; the log then says when it would have been. Windows has no process list here: the turn works, the
 watcher does nothing.
 """
 import contextlib
 import glob
+import io
 import json
 import os
 import re
@@ -217,6 +220,7 @@ class Watch:
         self.root, self.lane, self.out, self.steps = root, lane, out, steps
         self.act_b, self.act, self.read, self.mem, self.kill = act_gb * GB, act, read, mem, kill
         self.known, self.in_a_row, self.peak, self.most, self.memory_stops = {}, {"low": 0, "critical": 0}, 0, 0, []
+        self.would = set()      # only measuring: the limits already written down for this shortage
         self.path = os.path.join(home(), "browsers", f"{os.getpid()}.json")
 
     def step(self):
@@ -236,11 +240,17 @@ class Watch:
         write_json(self.path, {"at": time.time(), "pid": os.getpid(), "mem": total, **row})
         log(row)
         self.save()
-        if not self.act or total < self.act_b or not biggest(lanes(), os.getpid()):
+        self.would &= {k for k, n in self.in_a_row.items() if n}
+        if total < self.act_b or not biggest(lanes(), os.getpid()):
             return None
         for name in ("critical", "low"):
             if self.in_a_row[name] >= LOOKS[name]:
-                return self.memory_stop(name, total)
+                if self.act:
+                    return self.memory_stop(name, total)
+                if name not in self.would:      # once for each shortage, not at every look
+                    self.would |= {name, "low"}
+                    log({"lane": self.lane, "would_end": name, "mb": total // 1024 ** 2, "avail_pct": avail})
+                return None
         return None
 
     def memory_stop(self, name, total):
@@ -412,11 +422,25 @@ def selftest_rules(check, d):
     check("browsers: a lane that is gone does not count", w.step(), "stop")
     calm()
     w, sent, _ = watch("L-5:tester", (5, 2), act=False)
-    check("browsers: end_on_low_memory false only writes the log", ([w.step() for _ in range(4)], sent), ([None] * 4, []))
+    check("browsers: end_on_low_memory false ends nothing, not even at critical", ([w.step() for _ in range(8)], sent), ([None] * 8, []))
+
+    def would():
+        with open(os.path.join(d, "browsers.jsonl")) as f:
+            return [r["would_end"] for r in map(json.loads, f) if "would_end" in r]
+    check("browsers: it writes once that the limit would have acted", would(), ["critical"])
+    w.mem = lambda: (60, 0)
+    w.step()
+    w.mem = lambda: (12, 0)
+    check("browsers: a second shortage is counted again", ([w.step() for _ in range(5)], would(), sent), ([None] * 5, ["critical", "low"], []))
     w.leave()
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        report(1)
+    check("browsers: the report has the lowest memory, the largest lane and both counts", [x in said.getvalue() for x in (
+        "lowest free memory: 5 %", "largest: 4.0 GB", "would have acted: low 1, critical 1", "that acted: low 1, critical 2")], [True] * 4)
     with open(os.path.join(d, "browsers.jsonl")) as f:
         rows = [json.loads(x) for x in f]
-    check("browsers: the log has every look and every end", (sum("ended" not in r for r in rows) > 10, sum("ended" in r for r in rows)), (True, 3))
+    check("browsers: the log has every look and every end", (sum("browsers" in r for r in rows) > 10, sum("ended" in r for r in rows)), (True, 3))
     check("browsers: settings", (settings({"browsers": {"turn_port": 5}}), settings(None)), ({**DEFAULTS, "turn_port": 5}, DEFAULTS))
 
 
@@ -485,6 +509,38 @@ def show():
     return 0
 
 
+def report(hours):
+    """What the log says about the last hours. It only has looks from while a lane had a browser open."""
+    since, rows = time.time() - hours * 3600, []
+    for path in (os.path.join(home(), "browsers.jsonl.1"), os.path.join(home(), "browsers.jsonl")):
+        try:
+            with open(path) as f:
+                for line in f:
+                    try:
+                        r = json.loads(line)
+                        if time.mktime(time.strptime(r["at"][:19], "%Y-%m-%dT%H:%M:%S")) >= since:
+                            rows.append(r)
+                    except (ValueError, KeyError, TypeError):
+                        continue
+        except OSError:
+            continue
+    looks = [r for r in rows if "browsers" in r]
+    if not looks:
+        print(f"no lane had a test browser open in the last {hours:g} hours")
+        return 0
+    print(f"last {hours:g} hours, {len(looks)} looks at {len({r['lane'] for r in looks})} lane(s) with a browser open")
+    known = [r for r in looks if r.get("avail_pct") is not None]
+    if known:
+        r = min(known, key=lambda r: r["avail_pct"])
+        print(f"lowest free memory: {r['avail_pct']:.0f} % at {r['at']}, {r['lane']}")
+    r = max(looks, key=lambda r: r["mb"])
+    print(f"largest: {r['mb'] / 1024:.1f} GB of browsers in one lane at {r['at']}, {r['lane']}")
+    for key, word in (("would_end", "would have acted"), ("ended", "acted")):
+        n = {k: sum(r.get(key if key == "would_end" else "memory") == k for r in rows if key in r) for k in LOOKS}
+        print(f"limits that {word}: low {n['low']}, critical {n['critical']}")
+    return 0
+
+
 def main(argv):
     if argv[:1] == ["turn"]:
         cmd = argv[2:] if argv[1:2] == ["--"] else argv[1:]
@@ -492,6 +548,12 @@ def main(argv):
             print("usage: fleet browsers turn -- <command>", file=sys.stderr)
             return 2
         return turn(cmd, int(settings(load_cfg(os.getcwd()))["turn_port"]))
+    if argv[:1] == ["report"]:
+        try:
+            return report(float(argv[1]) if argv[1:] else 24.0)
+        except ValueError:
+            print("usage: fleet browsers report [hours]", file=sys.stderr)
+            return 2
     if argv[:1] == ["watch"]:
         a = dict(zip(argv[1::2], argv[2::2]))
         import fleetres

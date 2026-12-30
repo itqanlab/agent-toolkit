@@ -444,7 +444,14 @@ echo '{{"event":"result","result":{{"status":"SUCCESS","response":"done"}}}}'
         kept = open(cfg).read()
         try:
             c = json.loads(kept)
-            c.setdefault("fleet", {})["browsers"] = {"act_gb": 0}
+            c.setdefault("fleet", {})["browsers"] = {"act_gb": 0, "end_on_low_memory": False}
+            with open(cfg, "w") as fh:
+                json.dump(c, fh)
+            res, code, up = lane("br-measure", ROUNDS="25", FLEET_BROWSER_MEMORY="5,2")
+            b = res.get("browsers") or {}
+            check("lane browsers: end_on_low_memory false lets the lane finish at critical memory, and what it left open is still ended",
+                  (res.get("status"), code, up, b.get("most_at_once"), b.get("memory_stops")), ("completed", 0, False, 1, []))
+            c["fleet"]["browsers"] = {"act_gb": 0}
             with open(cfg, "w") as fh:
                 json.dump(c, fh)
             res, code, up = lane("br-full", ROUNDS="300", FLEET_BROWSER_MEMORY="5,2")

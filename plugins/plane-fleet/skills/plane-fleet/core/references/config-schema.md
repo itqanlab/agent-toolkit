@@ -176,7 +176,7 @@ by key; lists and plain values replace.
                                          // for the same purpose keeps that one: never give both the same number, it would wait for
                                          // itself. It can skip its own wait when FLEET_BROWSER_TURN is set.
       "act_gb": 2,                       // a lane whose browsers use less than this is never touched
-      "end_on_low_memory": true          // false: only measure and log. The limits are resources.mem_avail_pct: at "closed" three
+      "end_on_low_memory": true          // false: only measure and log, see `fleet browsers report`. The limits are resources.mem_avail_pct: at "closed" three
                                          // looks in a row (36 s) end the browsers of the lane that has the most, at "critical" two
                                          // looks stop that lane, which starts again. Its own browsers only, by pid and start time.
     },
