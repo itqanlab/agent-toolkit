@@ -557,6 +557,22 @@ class Run:
         return sorted(can, key=lambda x: (key(x) in rather_not, unlike is not None and self.family(x["executor"], x["model"]) == unlike,
                                           states[key(x)] == "pace")), states
 
+    def pin_note(self, step, role, c, avoid, rather_not, states):
+        """Say why a session does not run on the model that the PM pinned for it. Silence looked like a lost setting."""
+        pin = self.st.get("pins", {}).get({"engineer": "owner"}.get(role, role))
+        key = f"{pin['executor']}:{pin['model']}" if pin else None
+        if not pin or key == f"{c['executor']}:{c['model']}":
+            return
+        why = ("it built this ticket, or it was tried and did not finish" if key in avoid else
+               "the other checker of this commit has it" if key in rather_not else
+               f"its budget says {states[key]}" if states.get(key, "ok") != "ok" else
+               "another vendor than the builder's goes first" if key in states else "it is switched off, or this role may not use it")
+        text = f"{step}: pinned to {key}, runs on {name_of(c)}: {why}"
+        if text != getattr(self, "pin_said", None):     # a full machine asks for the same session every minute
+            self.pin_said = text
+            self.say(text)
+            self.fl.save(self.st, "pin_not_used", step=step, role=role, pin=key, model=name_of(c), why=why)
+
     def lane(self, step, role, brief, cwd, avoid=(), sandbox=None, accept=None, unlike=None, rather_not=(), or_top=False, renew=None):
         """Run one lane to a usable answer. A held budget, a rate limit or a crash moves to the next model;
         a full machine waits. `accept(message)` says what is wrong with an answer, or None. `or_top`: with every
@@ -589,6 +605,7 @@ class Run:
             if self.st.pop("held", None):
                 self.fl.save(self.st, "resumed", step=step)
             c = can[0]
+            self.pin_note(step, role, c, avoid, rather_not, states)
             n += 1
             out = os.path.join(self.pack, "flow", f"{step}-{n}")
             os.makedirs(out, exist_ok=True)
@@ -1130,6 +1147,11 @@ def slug(text):
 def start(fl, tickets, a):
     order = max([s.get("order") or 0 for s in fl.all()] or [0])
     pins = {k: spec_of(v) for k, v in (("owner", a.owner), ("tester", a.tester), ("reviewer", a.reviewer)) if v}
+    for a_role, b_role in (("reviewer", "tester"), ("owner", "reviewer"), ("owner", "tester")):
+        x, y = pins.get(a_role), pins.get(b_role)
+        if x and y and (x["executor"], x["model"]) == (y["executor"], y["model"]):
+            print(f"note: {a_role} and {b_role} are pinned to the same model. The {b_role} gets another one"
+                  + (" while one has budget: two models look at each commit" if a_role == "reviewer" else ": nobody checks their own work"))
     for t in tickets:
         old = fl.load(t)
         if old and old["step"] not in ("stopped", "landed"):
@@ -1845,6 +1867,18 @@ def selftest(check):
         check("flow: only the tester is asked about the app", ["\nAPP: used" in brief("AB-27", f"check-{r}-1") for r in ("tester", "reviewer")], [True, False])
         told = [open(os.path.join(BRIEFS, x)).read() for x in ("owner.md", "fix.md", "finish.md")]
         check("flow: every brief of the owner says that the worktree stays", ["Leave the worktree and the local branch" in x for x in told], [True] * 3)
+        pin = {"executor": "z", "model": "1", "effort": None}
+        fl, st = case("AB-60", {"build": [{"commit": 1}], **both}, pins={"reviewer": pin, "tester": pin})
+        said = [r for r in fc.read_jsonl(fl.log_path) if r.get("event") == "pin_not_used"]
+        check("flow: a pin that is not used is told, with the reason", ([(r["ticket"], r["role"], r["pin"], r["why"]) for r in said], len(st["lanes"])),
+              ([("AB-60", "tester", "z:1", "the other checker of this commit has it")], 3))
+        serving, globals()["ensure_serving"] = ensure_serving, lambda fl: False
+        try:
+            told = printed(main, ["start", "AB-61", "--reviewer", "z:1", "--tester", "z:1", "--cwd", repo])
+            check("flow: and two equal pins are told at the start", "pinned to the same model" in told, True)
+        finally:
+            globals()["ensure_serving"] = serving
+        quiet(stop, fl, "AB-61", "only a start")
         fl, st = case("AB-11", {}, "too short")
         check("flow: a thin ticket is not built", (st["step"], st["waiting"]["reason"]), ("needs_pm", "ticket"))
         fl, st = case("AB-40", {"build": [{"commit": 1}], **both})
@@ -1891,7 +1925,7 @@ def selftest(check):
         check("flow: wait would start the dispatcher for queued work, and the selftest never starts a real one", set(started), {"serve"})
         fl.cfg = was
         check("flow: and nothing when the project has no feed", said(), 0)
-        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 31 ticket(s), 0 landed")
+        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 33 ticket(s), 0 landed")
     finally:
         fc.STATE_HOME, fc.load_registry, FLEET, old_home, time.sleep = keep
         globals()["spawn_detached"] = detached
