@@ -58,6 +58,12 @@ decisions) comes in the brief itself.
   - Launch ONE browser per session and reuse it (new contexts or pages, not new browsers).
     Close every context when you are done with it, and the browser in a `finally`, so a
     failed script cannot leak it.
+  - One browser test run at a time on the whole machine. Start every test command that opens a
+    browser as `<fleet folder>/scripts/fleet browsers turn -- <command>`. It waits for its turn and
+    says so; leave it running. Skip it for a command that already waits for its turn by itself.
+  - A browser that vanished in the middle of a test may have been ended because memory ran out.
+    `fleet browsers turn` then says NOT A FAILED TEST and exits 75, and `fleet browsers` lists it.
+    Run the same command again. Never report it as a failed test and never change code for it.
   - Launch Chromium with `--renderer-process-limit=2 --disable-gpu --disable-dev-shm-usage`
     and with trace, video and HAR off unless a check needs them. A screenshot only when you
     will look at it; delete it once you have.
