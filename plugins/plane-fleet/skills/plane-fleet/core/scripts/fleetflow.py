@@ -747,7 +747,9 @@ class Run:
         self.fetch()
         home = lambda: self.worktree(self.t, self.base(), self.st["branch"])
         wt = home()
-        before = self.git("rev-parse", "HEAD", cwd=wt)
+        # A fix that was cut off left commits here. The next session may only have to push them, so the commit that
+        # was checked is what the work must go past, not the one this session starts from.
+        before = self.st.get("checked_head") or self.git("rev-parse", "HEAD", cwd=wt)
         if self.st.get("owner") and "owner" not in self.st.setdefault("pins", {}):
             self.st["pins"]["owner"] = self.st["owner"]     # the same model keeps the ticket
         slot = self.fl.take_slot(self.say)
@@ -1534,6 +1536,8 @@ if act.get("commit"):
     g = lambda *x: subprocess.run(["git", *x], cwd=cwd, check=True, capture_output=True)
     open(os.path.join(cwd, "code.txt"), "a").write(f"{step} {n}\n"); g("add", "-A"); g("commit", "-qm", step)
     if act.get("push", True): g("push", "-q", "origin", "HEAD")
+if act.get("push_only"):
+    subprocess.run(["git", "push", "-q", "origin", "HEAD"], cwd=cwd, check=True, capture_output=True)
 if act.get("remove"):
     b, repo = [subprocess.run(["git", "rev-parse", *x], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
                for x in (["--abbrev-ref", "HEAD"], ["--path-format=absolute", "--git-common-dir"])]
@@ -1879,6 +1883,17 @@ def selftest(check):
         finally:
             globals()["ensure_serving"] = serving
         quiet(stop, fl, "AB-61", "only a start")
+        fl, st = case("AB-62", {"build": [{"commit": 1}], "check-tester": [{"say": bad}], "check-reviewer": [{"say": PASS}],
+                                "fix": [{"rc": 1}] * 3})
+        wt = os.path.join(repo, ".claude", "worktrees", "AB-62")
+        with open(os.path.join(wt, "code.txt"), "a") as f:
+            f.write("the fix that was cut off\n")
+        g("commit", "-qam", "cut off before the push", cwd=wt)
+        with open(os.path.join(home, "plan.json"), "w") as f:
+            json.dump({"fix": [{"push_only": 1}], **both}, f)
+        fl.save({**st, "step": "queued", "enter": "fix"})
+        ran, st = steps().count("fix"), again(fl, "AB-62")
+        check("flow: a fix that was cut off before its push only has to push", (st["step"], steps().count("fix") - ran), ("passed", 1))
         fl, st = case("AB-11", {}, "too short")
         check("flow: a thin ticket is not built", (st["step"], st["waiting"]["reason"]), ("needs_pm", "ticket"))
         fl, st = case("AB-40", {"build": [{"commit": 1}], **both})
@@ -1925,7 +1940,7 @@ def selftest(check):
         check("flow: wait would start the dispatcher for queued work, and the selftest never starts a real one", set(started), {"serve"})
         fl.cfg = was
         check("flow: and nothing when the project has no feed", said(), 0)
-        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 33 ticket(s), 0 landed")
+        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 34 ticket(s), 0 landed")
     finally:
         fc.STATE_HOME, fc.load_registry, FLEET, old_home, time.sleep = keep
         globals()["spawn_detached"] = detached
