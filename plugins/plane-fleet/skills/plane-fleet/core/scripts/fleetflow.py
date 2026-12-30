@@ -269,6 +269,13 @@ class Flow:
     def path(self, t):
         return os.path.join(self.pack(t), "flow.json")
 
+    def reread(self):
+        """Take the project's settings as they are now. A file that is gone or half written keeps the old ones."""
+        cfg = self.fc.project_config(self.repo) or {}
+        if len(cfg.get("_sources") or []) >= len(self.cfg.get("_sources") or []):
+            self.cfg, self.fleet = cfg, cfg.get("fleet") or {}
+            self.f = self.fleet.get("flow") or {}
+
     def load(self, t):
         return self.fc.read_json(self.path(t))
 
@@ -1121,6 +1128,7 @@ def serve(fl):
             for t, p in list(kids.items()):
                 if p.poll() is not None:
                     kids.pop(t)
+            fl.reread()             # it lives for days: a changed `parallel` counts from the next round
             states = fl.all()
             live = {s["ticket"] for s in running(fl, states)} | set(kids)
             for s in states:        # a runner that died (reboot, kill) goes back to its step
@@ -1894,6 +1902,29 @@ def selftest(check):
         fl.save({**st, "step": "queued", "enter": "fix"})
         ran, st = steps().count("fix"), again(fl, "AB-62")
         check("flow: a fix that was cut off before its push only has to push", (st["step"], steps().count("fix") - ran), ("passed", 1))
+        conf = os.path.join(home, "projects", "app.json")
+        os.makedirs(os.path.dirname(conf), exist_ok=True)
+        fl.save({**st, "ticket": "AB-63", "step": "queued"})
+        rooms, room = [], parallel
+
+        def look(fl):       # the dispatcher asks this each round, right before it starts a ticket
+            rooms.append(room(fl))
+            text = {1: '{"fleet": {"flow": {"parallel": 1}}}', 2: '{"fleet": {"fl'}.get(len(rooms))
+            if not text:
+                raise KeyboardInterrupt
+            with open(conf, "w") as f:
+                f.write(text)
+            return 0
+        globals()["parallel"] = look
+        try:
+            quiet(serve, fl)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            globals()["parallel"] = room
+        check("flow: the dispatcher reads its settings each round, and a half-written file changes nothing", rooms, [2, 1, 1])
+        os.remove(conf)
+        os.remove(fl.path("AB-63"))
         fl, st = case("AB-11", {}, "too short")
         check("flow: a thin ticket is not built", (st["step"], st["waiting"]["reason"]), ("needs_pm", "ticket"))
         fl, st = case("AB-40", {"build": [{"commit": 1}], **both})
