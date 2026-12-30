@@ -180,6 +180,8 @@ by key; lists and plain values replace.
                                          // looks in a row (36 s) end the browsers of the lane that has the most, at "critical" two
                                          // looks stop that lane, which starts again. Its own browsers only, by pid and start time.
     },
+    "lane_kill_guard": true,             // OPTIONAL. false: a lane uses the machine's own pkill and killall, and the text of its
+                                         // commands is not checked. See executors.md, "Ending processes by name"
     "agent_end_hook": true,              // OPTIONAL. false: the SubagentStop hook does not sweep ended agents' Nx daemons
     "stale": {                           // OPTIONAL, `fleet stale` (fleetstale.py). Defaults shown
       "worktree_dir": ".claude/worktrees",   // or a list; where ticket worktrees live, relative to the repo

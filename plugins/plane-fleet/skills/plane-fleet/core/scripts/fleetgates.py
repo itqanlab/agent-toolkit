@@ -383,6 +383,7 @@ def selftest_roles(check, d, repo, env):
     check("lane effort: a level without one keeps the CLI's default", effort(alias["light"]), None)
     selftest_leftovers(check, d, repo, env, override)
     selftest_browsers(check, d, repo, env, override)
+    selftest_killguard(check, d, repo, env, override)
     if kept is None:
         os.remove(override)
     else:
@@ -464,6 +465,74 @@ echo '{{"event":"result","result":{{"status":"SUCCESS","response":"done"}}}}'
     finally:
         os.killpg(stranger.pid, signal.SIGKILL)
         stranger.wait()
+
+
+def selftest_killguard(check, d, repo, env, override):
+    """Every CLI gets the lane's own pkill, and one real lane shows it: the worker is a fake agy whose pkill
+    matches its own server and a stranger's."""
+    import signal
+    import subprocess
+    if os.name == "nt":
+        return
+    with open(override, "w") as fh:
+        json.dump({}, fh)
+
+    def dry(executor, model):
+        r = subprocess.run(["node", os.path.join(HERE, "run-lane.mjs"), executor, "--model", model, "--role", "scanner", "--ticket", "GT-2",
+                            "--cwd", repo, "--brief", os.path.join(d, "start-scanner.md"), "--out", os.path.join(d, "kill-" + executor), "--dry-run"],
+                           capture_output=True, text=True, env=env)
+        try:
+            return json.loads(r.stdout)["argv"]
+        except (ValueError, KeyError):
+            return [r.stderr[-200:]]
+    a = dry("codex", "gpt-x")
+    check("lane kill guard: Codex starts no login shell, and the prompt stays last", ("allow_login_shell=false" in a, a[-1]), (True, "-"))
+    a = dry("claude", "strong")
+    try:
+        cmd = json.loads(a[a.index("--settings") + 1])["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        said = subprocess.run(["sh", "-c", cmd], input='{"tool_input":{"command":"kill -9 -1"}}', capture_output=True, text=True).stdout
+        file = open(os.path.join(d, "kill-claude", "lane-env.sh")).read()
+    except (ValueError, KeyError, IndexError, OSError) as e:
+        said, file = repr(e), ""
+    check("lane kill guard: Claude gets the hook and the PATH file", ('"deny"' in said, "core/lane-bin" in file), (True, True))
+
+    tag, pids, agy = f"killguard{os.getpid()}", os.path.join(d, "kill.pids"), os.path.join(d, "agy-kill")
+    run = f'"{sys.executable}" -c "import time; time.sleep(60)" {tag} > /dev/null 2>&1 < /dev/null &'
+    with open(agy, "w") as fh:
+        fh.write(f"""#!/bin/sh
+case "$*" in *--version*) echo 1.0; exit 0;; *--help*) echo help; exit 0;; esac
+cat > /dev/null
+{run}
+echo $! > "{pids}"
+sleep 1
+pkill -f {tag} 2> "{pids}.said"
+echo $? >> "{pids}"
+sleep 1
+kill -0 $(head -1 "{pids}") 2> /dev/null && echo up >> "{pids}" || echo ended >> "{pids}"
+echo '{{"event":"result","result":{{"status":"SUCCESS","response":"done"}}}}'
+""")
+    os.chmod(agy, 0o755)
+    with open(override, "w") as fh:
+        json.dump({"executors": {"antigravity": {"binary": agy, "mcp_servers": []}}}, fh)
+    stranger = int(subprocess.run(["sh", "-c", run + " echo $!"], capture_output=True, text=True,
+                                  env={k: v for k, v in env.items() if k != "FLEET_LANE_PID"}).stdout)
+    try:
+        home = os.path.join(d, "home")      # selftest_leftovers made it, with the lane plugin inside
+        r = subprocess.run(["node", os.path.join(HERE, "run-lane.mjs"), "antigravity", "--model", "claude-x", "--role", "scanner", "--ticket", "GT-2",
+                            "--cwd", repo, "--brief", os.path.join(d, "start-scanner.md"), "--out", os.path.join(d, "kill-lane"),
+                            "--ignore-resources", "--ignore-budget"], capture_output=True, text=True, env={**env, "HOME": home})
+        try:
+            got = open(pids).read().split()[1:]
+            os.kill(stranger, 0)
+            got.append(str(stranger) in open(pids + ".said").read())
+        except OSError as e:
+            got = f"{e} {r.stderr[-300:]}"
+        check("lane kill guard: in a real lane pkill ends its own server and leaves a stranger's of the same name", got, ["0", "ended", True])
+    finally:
+        try:
+            os.kill(stranger, signal.SIGKILL)
+        except OSError:
+            pass
 
 
 def selftest_leftovers(check, d, repo, env, override):

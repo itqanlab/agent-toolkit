@@ -1,0 +1,3 @@
+#!/bin/sh
+# First in the PATH of every fleet lane: ends only what this lane started. See core/scripts/fleetkill.py.
+exec python3 "$(dirname "$0")/../scripts/fleetkill.py" killall "$@"

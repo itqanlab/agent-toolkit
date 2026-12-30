@@ -6,6 +6,7 @@
 // A hook cannot grant: "allow", "ask" and permissionOverrides never passed agy's check headless.
 // So every lane runs with --dangerously-skip-permissions and this hook is the only gate.
 import { readFileSync, writeFileSync, appendFileSync, existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 
 const say = (o) => { if (o) process.stdout.write(JSON.stringify(o)); process.exit(0); };
 let input = {}; let policy = {};
@@ -38,6 +39,11 @@ if (name === "run_command" && policy.sandbox !== "read-only") {
   const cmd = String(args.CommandLine || "").trim();
   const bad = (policy.full_deny_commands || []).find((p) => new RegExp(p).test(cmd));
   if (bad) deny(name, `Not in a fleet lane: this opens the owner's browser or desktop, or a tunnel. Got: ${cmd}`);
+  // Commands that end other sessions' programs by name (core/scripts/fleetkill.py has the rules and the reasons).
+  if (policy.kill_check && cmd.includes("kill")) {
+    const why = (spawnSync("python3", [policy.kill_check, "check"], { input: cmd, encoding: "utf8", timeout: 5000 }).stdout || "").trim();
+    if (why) deny(name, `${why} Got: ${cmd}`);
+  }
 }
 if (policy.sandbox !== "read-only") say(null);
 

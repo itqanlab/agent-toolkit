@@ -387,6 +387,24 @@ function antigravityArgv(o, exe) {
   if (o.effort) argv.push("--effort", o.effort);
   return argv;
 }
+// The lane's own pkill and killall come first in its PATH and end only what the lane started (fleetkill.py).
+// Each CLI builds the PATH of its shell its own way, measured 2026-12-30: agy keeps the lane's; Codex starts a
+// login shell, whose startup files put their own folders in front; Claude Code restores the PATH of a snapshot
+// and then reads CLAUDE_ENV_FILE.
+const LANE_BIN = join(FLEET_ROOT, "core/lane-bin");
+const FLEETKILL = join(FLEET_ROOT, "core/scripts/fleetkill.py");
+function laneKillGuard(kind, env, argv, out) {
+  const q = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
+  env.PATH = `${LANE_BIN}:${env.PATH || "/usr/local/bin:/usr/bin:/bin"}`;
+  if (kind === "codex") argv.splice(argv.length - 1, 0, "-c", "allow_login_shell=false");   // before the "-" of the prompt
+  if (kind !== "claude-cli") return;
+  const file = join(out, "lane-env.sh");
+  const before = env.CLAUDE_ENV_FILE;
+  writeFileSync(file, `${before ? `[ ! -r ${q(before)} ] || . ${q(before)}\n` : ""}export PATH=${q(LANE_BIN)}:"$PATH"\n`);
+  env.CLAUDE_ENV_FILE = file;
+  if (!argv.includes("--settings")) argv.push("--settings", JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash|Monitor",
+    hooks: [{ type: "command", command: `python3 ${q(FLEETKILL)} hook`, timeout: 10 }] }] } }));
+}
 const AGY_MCP = join(HOME, ".gemini/config/mcp_config.json");
 const AGY_PLUGIN = join(HOME, ".gemini/config/plugins/plane-fleet-lanes");
 const GUARD_SRC = join(FLEET_ROOT, "core/references/antigravity-plugin");
@@ -492,6 +510,7 @@ async function run(opts) {
   writeFileSync(paths.prompt, composePrompt(o, role));
 
   const bin = exe.binary || kind;
+  const guardKills = process.platform !== "win32" && fleetctl(["config", "--cwd", cwd, "--get", "fleet.lane_kill_guard"]).out.trim() !== "false";
   const laneMcp = kind === "claude-cli" ? writeLaneMcp(exe, out) : null;
   const argv = kind === "codex" ? codexArgv(o, exe, paths.final)
     : kind === "claude-cli" ? claudeCliArgv(o, exe, laneMcp?.path)
@@ -508,6 +527,7 @@ async function run(opts) {
   // in a fresh shell, so its $$ is dead the moment that command ends (2026-12-05: a holder said
   // pid=97105, never alive, so a stale check would have freed a lock the lane still needed).
   env.FLEET_LANE_PID = String(process.pid);
+  if (guardKills) laneKillGuard(kind, env, argv, out);
   env.FLEET_LANE_OUT = out;     // `fleet browsers turn` reads there whether a browser was ended for memory
   // The lane starts with the slot's database in DATABASE_URL, so a command run without exporting it
   // hits the slot, not the repo default (2026-12-04: a rerun used the default URL and its teardown
@@ -538,7 +558,7 @@ async function run(opts) {
     const policy = { sandbox, mcp_servers: exe.mcp_servers || [], deny_tools: g.deny_tools || [], write_tools: g.write_tools || [],
       read_tools: g.read_tools || [], seen: join(out, "guard-seen"),
       allow_commands: g.read_only_commands || [], mcp_read_actions: g.mcp_read_actions || "^$",
-      full_deny_commands: g.full_deny_commands || [], denied_log: join(out, "denied.jsonl"),
+      full_deny_commands: g.full_deny_commands || [], kill_check: guardKills ? FLEETKILL : null, denied_log: join(out, "denied.jsonl"),
       // A role whose job includes Plane writes (planner, reviewer) keeps them in a read-only lane:
       // read-only is about files, not the board (2026-12-05: a planner could not post its pack).
       plane_write: role?.plane === "write" };
