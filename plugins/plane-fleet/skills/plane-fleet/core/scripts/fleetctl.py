@@ -1624,6 +1624,8 @@ def selftest():
         fleetproc.selftest(check)
         import fleetbrowsers
         fleetbrowsers.selftest(check)
+        import fleetkill
+        fleetkill.selftest(check)
         import fleetstale
         fleetstale.selftest(check)
         import fleetprecheck
