@@ -55,6 +55,9 @@
 #   fleet check reread <TICKET>                 what the Reread gate says for the next engineer
 #   --- end 4.0 plan first and joint check ---
 #   --- machine, environment and board hygiene (ATK-64, ATK-65) ---
+#   fleet browsers                      the test browsers of the running lanes, and what was ended for memory
+#   fleet browsers report [hours]       lowest free memory, largest lane, how often the memory limits acted or would have
+#   fleet browsers turn -- <command>    run a browser test when no other one runs on this machine (fleetbrowsers.py)
 #   fleet resources --hogs [--json]     the top CPU and memory users outside the fleet, and orphans
 #   fleet agent-end <TICKET> | --slot S | --ended [--dry-run]   stop an ended agent's Nx daemons and watchers
 #   fleet stale [--save [--no-push] [--ticket T]] [--in-progress T1,T2 | --board FILE|-] [--alert]
@@ -99,6 +102,7 @@ case "${1:-}" in
   prereview) shift; exec python3 "$here/fleetprereview.py" "$@" ;;
   lint-report) shift; exec python3 "$here/fleetlint.py" "$@" ;;
   # --- end ---
+  browsers) shift; exec python3 "$here/fleetbrowsers.py" "$@" ;;
   resources) shift; exec python3 "$here/fleetres.py" "$@" ;;
   watch) shift; exec python3 "$here/fleetwatch.py" "$@" ;;
   findings) shift; exec python3 "$here/fleetfindings.py" "$@" ;;

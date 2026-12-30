@@ -1622,6 +1622,8 @@ def selftest():
         fleetstart.selftest(check)
         import fleetproc                 # ATK-64: hogs, orphans, agent end
         fleetproc.selftest(check)
+        import fleetbrowsers
+        fleetbrowsers.selftest(check)
         import fleetstale
         fleetstale.selftest(check)
         import fleetprecheck

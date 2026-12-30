@@ -382,10 +382,88 @@ def selftest_roles(check, d, repo, env):
     check("lane effort: --effort wins", effort(alias["strong"], "--effort", "high"), "high")
     check("lane effort: a level without one keeps the CLI's default", effort(alias["light"]), None)
     selftest_leftovers(check, d, repo, env, override)
+    selftest_browsers(check, d, repo, env, override)
     if kept is None:
         os.remove(override)
     else:
         open(override, "w").write(kept)
+
+
+def selftest_browsers(check, d, repo, env, override):
+    """A real lane with a stand-in browser in a process group of its own, as a test runner starts it: written down,
+    ended when the lane ends, and ended with the lane when memory is critical. A browser outside the lane stays."""
+    import signal
+    import subprocess
+    import time
+    if os.name == "nt":
+        return
+    top = os.path.realpath(d)
+    chrome, agy = os.path.join(top, "chrome-headless-shell"), os.path.join(top, "agy-browser")
+    with open(chrome, "w") as fh:
+        fh.write("#!/bin/sh\nn=0; while [ $n -lt 600 ]; do sleep 0.2; n=$((n+1)); done\n")
+    with open(agy, "w") as fh:
+        fh.write(f"""#!/bin/sh
+case "$*" in *--version*) echo 1.0; exit 0;; *--help*) echo help; exit 0;; esac
+cat > /dev/null
+"{sys.executable}" -c 'import subprocess,sys,time;print(subprocess.Popen(sys.argv[1:],start_new_session=True,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).pid,flush=True);time.sleep(1.5)' "{chrome}" --headless > "$PIDS" 2> /dev/null &
+n=0; while [ $n -lt "$ROUNDS" ]; do sleep 0.2; n=$((n+1)); done
+echo '{{"event":"result","result":{{"status":"SUCCESS","response":"done"}}}}'
+""")
+    for f in (chrome, agy):
+        os.chmod(f, 0o755)
+    with open(override, "w") as fh:
+        json.dump({"executors": {"antigravity": {"binary": agy, "mcp_servers": []}}}, fh)
+    home = os.path.join(d, "home")
+    stranger = subprocess.Popen([chrome, "--headless"], start_new_session=True)
+
+    def lane(name, **more):
+        pids = os.path.join(d, name + ".pids")
+        r = subprocess.run(["node", os.path.join(HERE, "run-lane.mjs"), "antigravity", "--model", "claude-x", "--role", "scanner", "--ticket", "GT-2",
+                            "--cwd", repo, "--brief", os.path.join(d, "start-scanner.md"), "--out", os.path.join(d, name),
+                            "--ignore-resources", "--ignore-budget"], capture_output=True, text=True, timeout=120,
+                           env={**env, "HOME": home, "PIDS": pids, "FLEET_BROWSER_LOOK_SEC": "0.2", **more})
+        try:
+            res, pid = json.load(open(os.path.join(d, name, "result.json"))), int(open(pids).read())
+        except (OSError, ValueError) as e:
+            return {"error": f"{(r.stderr or r.stdout)[-300:]} {e}"}, r.returncode, None
+        for _ in range(20):
+            try:
+                os.kill(pid, 0)
+            except OSError:
+                return res, r.returncode, False
+            time.sleep(0.1)
+        os.kill(pid, signal.SIGKILL)
+        return res, r.returncode, True
+    try:
+        # what started the browser is gone before the lane ends, so by then it hangs under pid 1
+        res, code, up = lane("br-own", ROUNDS="15", FLEET_BROWSER_MEMORY="60,0")
+        b = res.get("browsers") or {}
+        check("lane browsers: its own is written down and ended with the lane", (res.get("status"), code, up, b.get("most_at_once"), b.get("memory_stops")),
+              ("completed", 0, False, 1, []))
+        cfg = os.path.join(repo, ".plane", "config.json")
+        kept = open(cfg).read()
+        try:
+            c = json.loads(kept)
+            c.setdefault("fleet", {})["browsers"] = {"act_gb": 0, "end_on_low_memory": False}
+            with open(cfg, "w") as fh:
+                json.dump(c, fh)
+            res, code, up = lane("br-measure", ROUNDS="25", FLEET_BROWSER_MEMORY="5,2")
+            b = res.get("browsers") or {}
+            check("lane browsers: end_on_low_memory false lets the lane finish at critical memory, and what it left open is still ended",
+                  (res.get("status"), code, up, b.get("most_at_once"), b.get("memory_stops")), ("completed", 0, False, 1, []))
+            c["fleet"]["browsers"] = {"act_gb": 0}
+            with open(cfg, "w") as fh:
+                json.dump(c, fh)
+            res, code, up = lane("br-full", ROUNDS="300", FLEET_BROWSER_MEMORY="5,2")
+        finally:
+            with open(cfg, "w") as fh:
+                fh.write(kept)
+        check("lane browsers: critical memory stops the lane, and that is no failure",
+              (res.get("status"), code, up, res.get("memoryStop"), (res.get("error") or "")[:18]), ("deferred", 75, False, True, "STOPPED FOR MEMORY"))
+        check("lane browsers: a browser of nobody's lane is left alone", stranger.poll(), None)
+    finally:
+        os.killpg(stranger.pid, signal.SIGKILL)
+        stranger.wait()
 
 
 def selftest_leftovers(check, d, repo, env, override):

@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Needs git, the GitHub CLI (gh) signed in, python3 and node 18 or newer, and a Plane MCP server named plane (see README.md). Optional: other coding CLIs for non-default executors. Network access to Plane and GitHub."
 metadata:
   author: itqanlab
-  version: 5.0.13
+  version: 5.1.0
   category: devops
   short: "Run a Plane board with sections of agent roles"
   starter: "fleet run: work the board until the queue is empty"
@@ -129,6 +129,8 @@ scripts/fleet watch --stop-prefix PROJ-12-  # stop every watcher of one ticket, 
 scripts/fleet free-models refresh          # today's free models, for read-only scans
 scripts/fleet stats --role engineer        # the executor scoreboard
 # machine, environment and board hygiene (ATK-64, ATK-65)
+scripts/fleet browsers                     # the test browsers of the running lanes, and which were ended because memory ran out
+scripts/fleet browsers turn -- <command>   # a browser test, one at a time on the whole machine; exit 75 = ended for memory, run it again
 scripts/fleet resources --hogs             # who holds the machine outside the fleet, orphans, the kill command (never run)
 scripts/fleet agent-end PROJ-12            # stop an ended agent's Nx daemons and watchers; --ended sweeps them all
 scripts/fleet stale --save                 # unsaved worktrees with no live agent: commit as is and push

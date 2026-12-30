@@ -508,6 +508,7 @@ async function run(opts) {
   // in a fresh shell, so its $$ is dead the moment that command ends (2026-12-05: a holder said
   // pid=97105, never alive, so a stale check would have freed a lock the lane still needed).
   env.FLEET_LANE_PID = String(process.pid);
+  env.FLEET_LANE_OUT = out;     // `fleet browsers turn` reads there whether a browser was ended for memory
   // The lane starts with the slot's database in DATABASE_URL, so a command run without exporting it
   // hits the slot, not the repo default (2026-12-04: a rerun used the default URL and its teardown
   // tried to delete branches in the owner's shared local database; a foreign key stopped it).
@@ -888,11 +889,35 @@ async function run(opts) {
     process.on(sig, () => { reason = reason || "aborted"; killTree("SIGTERM"); setTimeout(() => killTree("SIGKILL"), 5000).unref(); });
   }
 
+  // The lane's test browsers: listed, logged and, when memory runs out, ended (fleetbrowsers.py). It prints
+  // "memory" when the whole lane has to stop. A watcher that cannot start never stops the lane.
+  const browsersPy = join(FLEET_ROOT, "core/scripts/fleetbrowsers.py");
+  rmSync(join(out, "browsers.json"), { force: true });
+  const browserWatch = process.platform === "win32" ? null
+    : spawn("python3", [browsersPy, "watch", "--pid", String(child.pid), "--lane", `${opts.ticket}:${opts.role}`, "--out", out, "--cwd", cwd],
+            { cwd, stdio: ["ignore", "pipe", "inherit"] });
+  browserWatch?.on("error", () => {});
+  browserWatch?.stdout.on("data", (c) => {
+    if (!/^memory$/m.test(String(c)) || child.exitCode !== null || child.signalCode !== null || reason) return;
+    reason = "memory";
+    errOut.write("[run-lane] stopped: this machine ran out of memory and this lane held the most test browsers\n");
+    killTree("SIGTERM"); setTimeout(() => killTree("SIGKILL"), 10000).unref();
+  });
+
   const { code, signal } = await new Promise((res) => child.on("close", (code, signal) => res({ code, signal })));
   clearTimeout(timer);
   clearInterval(watchLog);
   errOut.end();
-  if (reason === "timeout" || reason === "aborted") killTree("SIGKILL"); // sweep stragglers in the group
+  let browsers = null;
+  if (browserWatch) {
+    browserWatch.kill("SIGTERM");
+    const r = spawnSync("python3", [browsersPy, "end", out], { encoding: "utf8", timeout: 40000 });
+    try {
+      const b = JSON.parse(readFileSync(join(out, "browsers.json"), "utf8"));
+      browsers = { peak_mb: b.peak_mb, most_at_once: b.most_at_once, memory_stops: b.memory_stops, left_open: Number(r.stdout) || 0 };
+    } catch { /* no browser in this lane */ }
+  }
+  if (reason === "timeout" || reason === "aborted" || reason === "memory") killTree("SIGKILL"); // sweep stragglers in the group
   // A server the lane started in its own process group outlives the group kill and holds the
   // slot's ports and DB connections, so the next lane on that slot is refused (2026-12-05: e1-1862
   // left its API server and nx serve; e2-1862 ended "slot not clean"). In the lane's own worktree
@@ -968,12 +993,12 @@ async function run(opts) {
   const agyQuota = agyResult && agyResult.status !== "SUCCESS" && RATE_RE.test(agyResult.error || "") ? String(agyResult.error).slice(0, 400) : null;
   const exitedOk = code === 0 || (endedAfterResult && agyResult?.status === "SUCCESS");
   const ok = reason === null && exitedOk && lastMessage.length > 0;
-  const status = reason ?? (ok ? "completed" : capacity ? "deferred" : "failed");
+  const status = reason === "memory" ? "deferred" : reason ?? (ok ? "completed" : capacity ? "deferred" : "failed");
   const exitCode = status === "timeout" ? 124 : status === "aborted" ? 130 : ok ? 0 : status === "deferred" ? 75 : (code && code !== 0 ? code : 1);
   const stderrTail = (() => { try { return readFileSync(paths.stderr, "utf8").split("\n").filter((l) => l.trim()).slice(-15); } catch { return []; } })();
   finish({
     status, exitCode, childExitCode: code, signal: signal || null, lastMessage, timeoutExtensions: extensions, leftovers, stoppedLeftovers,
-    threadId, sessionId, usage: tokenUsage, rateLimited,
+    threadId, sessionId, usage: tokenUsage, rateLimited, ...(browsers ? { browsers } : {}),
     // agy soft-denies a tool it may not use and carries on: say which, so a read-only lane's gaps show
     ...(agyResult?.denied_actions?.length ? { deniedActions: agyResult.denied_actions.map((d) => d.action) } : {}),
     ...(kind === "antigravity" ? {
@@ -986,6 +1011,8 @@ async function run(opts) {
     ...(quotaError || agyQuota ? { error: `out of quota: ${quotaError || agyQuota}` } : {}),
     ...(capacity ? { error: `NOT DONE: ${model} was at capacity at the provider and the run stopped. It may have left ` +
                             `uncommitted work in its worktree: check it, then respawn on another model (\`fleet pick\`).` } : {}),
+    ...(reason === "memory" ? { memoryStop: true, error: "STOPPED FOR MEMORY: this machine ran out of memory and this lane held the most test " +
+                            "browsers. It did not fail. Its work is in its worktree: start it again when `fleet resources` has room." } : {}),
   });
   return exitCode;
 }
