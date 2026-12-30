@@ -62,6 +62,14 @@ APP_LINE = "APP: used, or not needed, <why nothing in the running app can show t
 TRIES = 3
 QUIET_MIN = int(os.environ.get("FLEET_FLOW_QUIET_MIN") or 25)   # minutes without an event before somebody should look
 pause = time.sleep          # the real one: the self-test runs the long waits on its own clock
+MEMORY_STOPS_MAX = 3
+AFTER_MEMORY = """An earlier session on this step was stopped because this machine ran out of memory while its test
+browser was open. Nothing had failed. Its work is in this worktree: read `git log`, `git status` and `git diff`, and
+go on from there. Do not start over.
+
+---
+
+"""
 GO_ON = """An earlier session on this step ran out of its time limit. Its work is in this worktree: read `git log`,
 `git status` and `git diff`, and go on from there. Do not start over. Do not sit and wait for a pipeline or for
 another ticket: push what is done and say in your last message what still has to run.
@@ -586,7 +594,7 @@ class Run:
         configured model out of budget, the strongest other one takes it. `renew()` makes the folder again when a
         session removed it."""
         n = len([x for x in os.listdir(os.path.join(self.pack, "flow")) if x.startswith(step)]) if os.path.isdir(os.path.join(self.pack, "flow")) else 0
-        avoid, tried, broke, held_since, went_on = set(avoid), [], [], None, False
+        avoid, tried, broke, held_since, went_on, for_memory = set(avoid), [], [], None, False, 0
         while True:
             left = self.choices(role, avoid, unlike)
             if not left or len(tried) >= TRIES:
@@ -636,6 +644,16 @@ class Run:
                 if not ran:
                     n -= 1          # nothing ran: the next try takes the same folder
                     self.refused(step, res.get("error") or "the runner answered 75")
+                elif res.get("memoryStop"):
+                    for_memory += 1
+                    self.log_row(role, c, "deferred", step, os.path.join(out, "result.json"), "stopped for memory")
+                    self.fl.save(self.st, "memory_stop", step=step, model=name_of(c), browsers=res.get("browsers"))
+                    self.say(f"{step}: stopped because the machine ran out of memory, starts again ({for_memory})")
+                    if for_memory >= MEMORY_STOPS_MAX:
+                        raise NeedsPM("memory", f"the {step} step was stopped {for_memory} times because this machine ran out of memory while its test "
+                                      "browsers were open. Look at `fleet browsers` and `fleet resources`", self.st["step"])
+                    if not brief.startswith(AFTER_MEMORY) and self.work_in(cwd) != before:
+                        brief = AFTER_MEMORY + brief
                 time.sleep(60)      # the machine or the slot is full: same model again
                 continue
             bad = None if rc == 0 else (res.get("error") or res.get("status") or f"exit {rc}")
@@ -1553,9 +1571,9 @@ if act.get("remove"):
     g("worktree", "remove", "--force", cwd)
     if act["remove"] == "branch": g("branch", "-D", b)
 rc = act.get("rc", 0)
-if rc != 75:
+if rc != 75 or act.get("memory"):
     open(os.path.join(out, "started.json"), "w").write("{}")
-json.dump({"status": act.get("status") or ("completed" if rc == 0 else "failed"), "error": act.get("error"), "rateLimited": act.get("limited", False),
+json.dump({"status": act.get("status") or ("completed" if rc == 0 else "failed"), "error": act.get("error"), "rateLimited": act.get("limited", False), "memoryStop": act.get("memory", False),
            "lastMessage": act.get("say", ""), "durationMs": 60000, "usage": {"output_tokens": 1}}, open(os.path.join(out, "result.json"), "w"))
 sys.exit(rc)
 '''
@@ -1828,6 +1846,19 @@ def selftest(check):
         check("flow: a refused start is no spawn and uses no folder, and the ticket goes on when there is room",
               (st["step"], len(spawns), "refused" in st, sorted(x for x in os.listdir(os.path.join(fl.pack("AB-16"), "flow")) if x.startswith("build"))),
               ("passed", 1, False, ["build-1"]))
+        full = {"rc": 75, "memory": True, "status": "deferred", "error": "STOPPED FOR MEMORY"}
+        open(calls, "w").close()
+        fl, st = case("AB-70", {"build": [full, {**full, "commit": 1}, {"commit": 1}], **both})
+        with open(calls) as f:
+            rows = [re.search(r"--outcome (\S+)", x).group(1) for x in f if " --role engineer " in x and "--outcome" in x]
+        with open(os.path.join(fl.pack("AB-70"), "flow", "build-3", "brief.md")) as f:
+            told = f.read()
+        check("flow: a session stopped for memory is no failure: the same model goes on with its work",
+              (st["step"], rows[:4], len({x["model"] for x in st["lanes"] if x["step"] == "build"}), "Nothing had failed" in told),
+              ("passed", ["spawn", "deferred"] * 2, 1, True))
+        fl, st = case("AB-71", {"build": [full], **both})
+        check("flow: stopped for memory three times goes to the PM", (st["step"], st["waiting"]["reason"], st["waiting"]["resume"]), ("needs_pm", "memory", "build"))
+        fl, st = Flow(repo), Flow(repo).load("AB-16")
         st.update(step="build", refused={"since": "2026-01-01T00:00:00Z", "why": "no room"})
         check("flow: a long refusal is told once", (refused_long(fl, st), "NOT STARTED since 00:00Z: no room" in line(st), quiet(open_told, fl, st), refused_long(fl, st)),
               (True, True, None, False))
@@ -1971,7 +2002,7 @@ def selftest(check):
         check("flow: wait would start the dispatcher for queued work, and the selftest never starts a real one", set(started), {"serve"})
         fl.cfg = was
         check("flow: and nothing when the project has no feed", said(), 0)
-        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 34 ticket(s), 0 landed")
+        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 36 ticket(s), 0 landed")
     finally:
         fc.STATE_HOME, fc.load_registry, FLEET, old_home, time.sleep = keep
         globals()["spawn_detached"] = detached
