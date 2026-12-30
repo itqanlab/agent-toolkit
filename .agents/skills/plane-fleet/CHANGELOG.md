@@ -4,6 +4,17 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [5.2.0] - 2026-12-30
+
+### Added
+- A lane has its own `pkill` and `killall`, first in its PATH. They end only what that lane started, also a server that runs on after its shell ended, and never the agent, its MCP servers or another session's programs. Why: a build session ran `pkill -f <pattern> -n`, and on macOS the word after the pattern is one more pattern, so it ended other sessions, a lane and the database containers.
+- Claude and Antigravity lanes also have the text of each command checked. Refused: `/usr/bin/pkill`, `kill $(pgrep ...)`, `ps ... | xargs kill` and `kill -9 -1`. Killing by number or by port stays free.
+- `fleet.lane_kill_guard: false` turns both off.
+- Not covered: a script that calls kill itself, the text of commands in Codex and OpenCode lanes, and Windows. OpenCode was not measured.
+
+### Changed
+- Codex lanes start no login shell (`allow_login_shell=false`), because its startup files put other folders before the lane's own `pkill`. PATH still holds the same folders.
+
 ## [5.1.0] - 2026-12-30
 
 ### Added
