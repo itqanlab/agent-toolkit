@@ -170,6 +170,16 @@ by key; lists and plain values replace.
       "orphan_ignore": [],               // regexes added to the built-in list (system daemons, .app bundles, docker, postgres)
       "hogs_top": 3                      // CPU and memory users named, outside the fleet
     },
+    "browsers": {                        // OPTIONAL. Test browsers of the lanes (core/scripts/fleetbrowsers.py); every key optional.
+      "turn_port": 28460,                // `fleet browsers turn -- <command>`: the local port that says whose turn it is. One
+                                         // number for every project on the machine. A project script that takes a port of its own
+                                         // for the same purpose keeps that one: never give both the same number, it would wait for
+                                         // itself. It can skip its own wait when FLEET_BROWSER_TURN is set.
+      "act_gb": 2,                       // a lane whose browsers use less than this is never touched
+      "end_on_low_memory": true          // false: only measure and log. The limits are resources.mem_avail_pct: at "closed" three
+                                         // looks in a row (36 s) end the browsers of the lane that has the most, at "critical" two
+                                         // looks stop that lane, which starts again. Its own browsers only, by pid and start time.
+    },
     "agent_end_hook": true,              // OPTIONAL. false: the SubagentStop hook does not sweep ended agents' Nx daemons
     "stale": {                           // OPTIONAL, `fleet stale` (fleetstale.py). Defaults shown
       "worktree_dir": ".claude/worktrees",   // or a list; where ticket worktrees live, relative to the repo
