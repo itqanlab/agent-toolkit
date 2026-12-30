@@ -229,8 +229,9 @@ def cannot_accept(blocking):
             return f"P1: {f.get('text')}"
         if f.get("tag") == "demo":
             return f"differs from the approved demo: {f.get('text')}"
-        if re.search(rf"\b(?:{SERIOUS_RX})", f.get("text") or "", re.I):
-            return f"touches money, stock, data or access: {f.get('text')}"
+        m = re.search(rf"\b(?:{SERIOUS_RX})\w*", f.get("text") or "", re.I)
+        if m:
+            return f"names \"{m.group(0)}\", a word for money, stock, data or access. This is a word match, so read what the finding is about: {f.get('text')}"
     return None
 
 
@@ -267,6 +268,13 @@ class Flow:
 
     def path(self, t):
         return os.path.join(self.pack(t), "flow.json")
+
+    def reread(self):
+        """Take the project's settings as they are now. A file that is gone or half written keeps the old ones."""
+        cfg = self.fc.project_config(self.repo) or {}
+        if len(cfg.get("_sources") or []) >= len(self.cfg.get("_sources") or []):
+            self.cfg, self.fleet = cfg, cfg.get("fleet") or {}
+            self.f = self.fleet.get("flow") or {}
 
     def load(self, t):
         return self.fc.read_json(self.path(t))
@@ -556,6 +564,22 @@ class Run:
         return sorted(can, key=lambda x: (key(x) in rather_not, unlike is not None and self.family(x["executor"], x["model"]) == unlike,
                                           states[key(x)] == "pace")), states
 
+    def pin_note(self, step, role, c, avoid, rather_not, states):
+        """Say why a session does not run on the model that the PM pinned for it. Silence looked like a lost setting."""
+        pin = self.st.get("pins", {}).get({"engineer": "owner"}.get(role, role))
+        key = f"{pin['executor']}:{pin['model']}" if pin else None
+        if not pin or key == f"{c['executor']}:{c['model']}":
+            return
+        why = ("it built this ticket, or it was tried and did not finish" if key in avoid else
+               "the other checker of this commit has it" if key in rather_not else
+               f"its budget says {states[key]}" if states.get(key, "ok") != "ok" else
+               "another vendor than the builder's goes first" if key in states else "it is switched off, or this role may not use it")
+        text = f"{step}: pinned to {key}, runs on {name_of(c)}: {why}"
+        if text != getattr(self, "pin_said", None):     # a full machine asks for the same session every minute
+            self.pin_said = text
+            self.say(text)
+            self.fl.save(self.st, "pin_not_used", step=step, role=role, pin=key, model=name_of(c), why=why)
+
     def lane(self, step, role, brief, cwd, avoid=(), sandbox=None, accept=None, unlike=None, rather_not=(), or_top=False, renew=None):
         """Run one lane to a usable answer. A held budget, a rate limit or a crash moves to the next model;
         a full machine waits. `accept(message)` says what is wrong with an answer, or None. `or_top`: with every
@@ -588,6 +612,7 @@ class Run:
             if self.st.pop("held", None):
                 self.fl.save(self.st, "resumed", step=step)
             c = can[0]
+            self.pin_note(step, role, c, avoid, rather_not, states)
             n += 1
             out = os.path.join(self.pack, "flow", f"{step}-{n}")
             os.makedirs(out, exist_ok=True)
@@ -729,7 +754,9 @@ class Run:
         self.fetch()
         home = lambda: self.worktree(self.t, self.base(), self.st["branch"])
         wt = home()
-        before = self.git("rev-parse", "HEAD", cwd=wt)
+        # A fix that was cut off left commits here. The next session may only have to push them, so the commit that
+        # was checked is what the work must go past, not the one this session starts from.
+        before = self.st.get("checked_head") or self.git("rev-parse", "HEAD", cwd=wt)
         if self.st.get("owner") and "owner" not in self.st.setdefault("pins", {}):
             self.st["pins"]["owner"] = self.st["owner"]     # the same model keeps the ticket
         slot = self.fl.take_slot(self.say)
@@ -1101,6 +1128,7 @@ def serve(fl):
             for t, p in list(kids.items()):
                 if p.poll() is not None:
                     kids.pop(t)
+            fl.reread()             # it lives for days: a changed `parallel` counts from the next round
             states = fl.all()
             live = {s["ticket"] for s in running(fl, states)} | set(kids)
             for s in states:        # a runner that died (reboot, kill) goes back to its step
@@ -1129,6 +1157,11 @@ def slug(text):
 def start(fl, tickets, a):
     order = max([s.get("order") or 0 for s in fl.all()] or [0])
     pins = {k: spec_of(v) for k, v in (("owner", a.owner), ("tester", a.tester), ("reviewer", a.reviewer)) if v}
+    for a_role, b_role in (("reviewer", "tester"), ("owner", "reviewer"), ("owner", "tester")):
+        x, y = pins.get(a_role), pins.get(b_role)
+        if x and y and (x["executor"], x["model"]) == (y["executor"], y["model"]):
+            print(f"note: {a_role} and {b_role} are pinned to the same model. The {b_role} gets another one"
+                  + (" while one has budget: two models look at each commit" if a_role == "reviewer" else ": nobody checks their own work"))
     for t in tickets:
         old = fl.load(t)
         if old and old["step"] not in ("stopped", "landed"):
@@ -1155,9 +1188,24 @@ def start(fl, tickets, a):
     return 0
 
 
+def newest_child_min(pid):
+    """Minutes since the newest process under `pid` started, or None without one (always None on Windows)."""
+    import fleetproc
+    kids, ages, todo = {}, [], [int(pid)]
+    for p in fleetproc.processes():
+        kids.setdefault(p["ppid"], []).append(p)
+    while todo:
+        at = todo.pop()
+        for p in kids.pop(at, []) if at != os.getpid() else []:     # not our own: the `ps` above is one
+            ages.append(p["age_s"])
+            todo.append(p["pid"])
+    return int(min(ages) // 60) if ages else None
+
+
 def quiet_lanes(pack):
-    """[(folder, minutes)] of a ticket's live sessions that have sent no event for QUIET_MIN. Most are one long
-    command. Some are a session that will never end, and only somebody who looks can tell."""
+    """[(folder, minutes)] of a ticket's live sessions that have sent no event and started no process for QUIET_MIN.
+    Most are one long command. Some are a session that will never end, and only somebody who looks can tell.
+    Events alone are not enough: some CLIs write none while an earlier command, such as a web server, stays open."""
     out = []
     for d in sorted(glob.glob(os.path.join(pack, "flow", "*"))):
         if os.path.exists(os.path.join(d, "result.json")) or not os.path.exists(os.path.join(d, "started.json")):
@@ -1170,7 +1218,10 @@ def quiet_lanes(pack):
             continue
         mins = int((time.time() - seen) / 60)
         if mins >= QUIET_MIN and pid and alive(pid):
-            out.append((d, mins))
+            child = newest_child_min(pid)
+            mins = mins if child is None else min(mins, child)
+            if mins >= QUIET_MIN:
+                out.append((d, mins))
     return out
 
 
@@ -1493,6 +1544,8 @@ if act.get("commit"):
     g = lambda *x: subprocess.run(["git", *x], cwd=cwd, check=True, capture_output=True)
     open(os.path.join(cwd, "code.txt"), "a").write(f"{step} {n}\n"); g("add", "-A"); g("commit", "-qm", step)
     if act.get("push", True): g("push", "-q", "origin", "HEAD")
+if act.get("push_only"):
+    subprocess.run(["git", "push", "-q", "origin", "HEAD"], cwd=cwd, check=True, capture_output=True)
 if act.get("remove"):
     b, repo = [subprocess.run(["git", "rev-parse", *x], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
                for x in (["--abbrev-ref", "HEAD"], ["--path-format=absolute", "--git-common-dir"])]
@@ -1524,6 +1577,7 @@ def selftest(check):
     check("flow: risky words", (is_risky("adds a migration"), is_risky("rename a label")), (True, False))
     check("flow: a small P2 can wait", cannot_accept([{"sev": "P2", "tag": "diff", "text": "a.ts:1 long name is cut"}]), None)
     check("flow: money cannot", "money" in cannot_accept([{"sev": "P2", "tag": "diff", "text": "payment shown twice"}]), True)
+    check("flow: and the refusal names the word it matched", '"invoices"' in cannot_accept([{"sev": "P2", "tag": "diff", "text": "a guard reads two invoices"}]), True)
     check("flow: a demo difference cannot", "demo" in cannot_accept([{"sev": "P2", "tag": "demo", "text": "no footer"}]), True)
     left = [n for n in sorted(os.listdir(BRIEFS)) if n.endswith(".md")]
     check("flow: every brief is there", left, sorted(["README.md", "attack.md", "check.md", "demo.md", "finish.md", "fix.md", "owner.md",
@@ -1730,6 +1784,19 @@ def selftest(check):
         check("flow: a session that just started is not quiet", quiet_lanes(fl.pack("AB-13")), [])
         os.utime(os.path.join(d, "started.json"), (time.time() - 3600,) * 2)
         check("flow: a live session with no event for an hour is reported", [(os.path.basename(x), m) for x, m in quiet_lanes(fl.pack("AB-13"))], [("build-9", 60)])
+        busy = subprocess.Popen(["sh", "-c", "sleep 60 & wait"], start_new_session=True)
+        try:
+            for _ in range(100):
+                if newest_child_min(busy.pid) is not None:
+                    break
+                pause(0.05)
+            with open(os.path.join(d, "started.json"), "w") as f:
+                json.dump({"pid": busy.pid}, f)
+            os.utime(os.path.join(d, "started.json"), (time.time() - 3600,) * 2)
+            check("flow: nor is one that writes no event but started a process just now", quiet_lanes(fl.pack("AB-13")), [])
+        finally:
+            os.killpg(busy.pid, signal.SIGKILL)
+            busy.wait()
         with open(os.path.join(d, "result.json"), "w") as f:
             f.write("{}")
         check("flow: a finished session is not", quiet_lanes(fl.pack("AB-13")), [])
@@ -1812,6 +1879,52 @@ def selftest(check):
         check("flow: only the tester is asked about the app", ["\nAPP: used" in brief("AB-27", f"check-{r}-1") for r in ("tester", "reviewer")], [True, False])
         told = [open(os.path.join(BRIEFS, x)).read() for x in ("owner.md", "fix.md", "finish.md")]
         check("flow: every brief of the owner says that the worktree stays", ["Leave the worktree and the local branch" in x for x in told], [True] * 3)
+        pin = {"executor": "z", "model": "1", "effort": None}
+        fl, st = case("AB-60", {"build": [{"commit": 1}], **both}, pins={"reviewer": pin, "tester": pin})
+        said = [r for r in fc.read_jsonl(fl.log_path) if r.get("event") == "pin_not_used"]
+        check("flow: a pin that is not used is told, with the reason", ([(r["ticket"], r["role"], r["pin"], r["why"]) for r in said], len(st["lanes"])),
+              ([("AB-60", "tester", "z:1", "the other checker of this commit has it")], 3))
+        serving, globals()["ensure_serving"] = ensure_serving, lambda fl: False
+        try:
+            told = printed(main, ["start", "AB-61", "--reviewer", "z:1", "--tester", "z:1", "--cwd", repo])
+            check("flow: and two equal pins are told at the start", "pinned to the same model" in told, True)
+        finally:
+            globals()["ensure_serving"] = serving
+        quiet(stop, fl, "AB-61", "only a start")
+        fl, st = case("AB-62", {"build": [{"commit": 1}], "check-tester": [{"say": bad}], "check-reviewer": [{"say": PASS}],
+                                "fix": [{"rc": 1}] * 3})
+        wt = os.path.join(repo, ".claude", "worktrees", "AB-62")
+        with open(os.path.join(wt, "code.txt"), "a") as f:
+            f.write("the fix that was cut off\n")
+        g("commit", "-qam", "cut off before the push", cwd=wt)
+        with open(os.path.join(home, "plan.json"), "w") as f:
+            json.dump({"fix": [{"push_only": 1}], **both}, f)
+        fl.save({**st, "step": "queued", "enter": "fix"})
+        ran, st = steps().count("fix"), again(fl, "AB-62")
+        check("flow: a fix that was cut off before its push only has to push", (st["step"], steps().count("fix") - ran), ("passed", 1))
+        conf = os.path.join(home, "projects", "app.json")
+        os.makedirs(os.path.dirname(conf), exist_ok=True)
+        fl.save({**st, "ticket": "AB-63", "step": "queued"})
+        rooms, room = [], parallel
+
+        def look(fl):       # the dispatcher asks this each round, right before it starts a ticket
+            rooms.append(room(fl))
+            text = {1: '{"fleet": {"flow": {"parallel": 1}}}', 2: '{"fleet": {"fl'}.get(len(rooms))
+            if not text:
+                raise KeyboardInterrupt
+            with open(conf, "w") as f:
+                f.write(text)
+            return 0
+        globals()["parallel"] = look
+        try:
+            quiet(serve, fl)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            globals()["parallel"] = room
+        check("flow: the dispatcher reads its settings each round, and a half-written file changes nothing", rooms, [2, 1, 1])
+        os.remove(conf)
+        os.remove(fl.path("AB-63"))
         fl, st = case("AB-11", {}, "too short")
         check("flow: a thin ticket is not built", (st["step"], st["waiting"]["reason"]), ("needs_pm", "ticket"))
         fl, st = case("AB-40", {"build": [{"commit": 1}], **both})
@@ -1858,7 +1971,7 @@ def selftest(check):
         check("flow: wait would start the dispatcher for queued work, and the selftest never starts a real one", set(started), {"serve"})
         fl.cfg = was
         check("flow: and nothing when the project has no feed", said(), 0)
-        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 31 ticket(s), 0 landed")
+        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 34 ticket(s), 0 landed")
     finally:
         fc.STATE_HOME, fc.load_registry, FLEET, old_home, time.sleep = keep
         globals()["spawn_detached"] = detached

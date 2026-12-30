@@ -4,6 +4,17 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [5.0.13] - 2026-12-30
+
+### Fixed
+- `fleet flow accept`: a refusal names the word that matched and says that it is a word match. What it refuses is the same. Why: a finding about a developer's guard was refused as "money, stock, data or access" because its example was an invoice, and nobody could see that from the message.
+- `fleet flow wait`: a session that started a process in the last 25 minutes is no longer reported as quiet. Why: some CLIs write no event while an earlier command, such as a web server, stays open. A tester was reported while it worked, two minutes before it finished.
+- `fleet flow` says when a session does not run on the model pinned for it, and why: in the ticket's log, as the event `pin_not_used`, and at `flow start` when two roles are pinned to the same model. Why: the tester never takes the reviewer's model while another one has budget, so four tickets with equal pins got another tester without a word, and it looked like a lost setting.
+- A fix that was cut off before its push only has to push. Why: the next session was measured from the commit it started on, so finished work was sent back as "no new commit since the check", up to three times.
+
+### Changed
+- The dispatcher reads the project's settings again on each round. Why: a changed `fleet.flow.parallel` had no effect until somebody restarted it by hand. A settings file that is half written or gone keeps the old values.
+
 ## [5.0.12] - 2026-12-28
 
 ### Fixed
