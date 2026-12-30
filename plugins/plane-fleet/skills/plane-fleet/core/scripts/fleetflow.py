@@ -1156,9 +1156,24 @@ def start(fl, tickets, a):
     return 0
 
 
+def newest_child_min(pid):
+    """Minutes since the newest process under `pid` started, or None without one (always None on Windows)."""
+    import fleetproc
+    kids, ages, todo = {}, [], [int(pid)]
+    for p in fleetproc.processes():
+        kids.setdefault(p["ppid"], []).append(p)
+    while todo:
+        at = todo.pop()
+        for p in kids.pop(at, []) if at != os.getpid() else []:     # not our own: the `ps` above is one
+            ages.append(p["age_s"])
+            todo.append(p["pid"])
+    return int(min(ages) // 60) if ages else None
+
+
 def quiet_lanes(pack):
-    """[(folder, minutes)] of a ticket's live sessions that have sent no event for QUIET_MIN. Most are one long
-    command. Some are a session that will never end, and only somebody who looks can tell."""
+    """[(folder, minutes)] of a ticket's live sessions that have sent no event and started no process for QUIET_MIN.
+    Most are one long command. Some are a session that will never end, and only somebody who looks can tell.
+    Events alone are not enough: some CLIs write none while an earlier command, such as a web server, stays open."""
     out = []
     for d in sorted(glob.glob(os.path.join(pack, "flow", "*"))):
         if os.path.exists(os.path.join(d, "result.json")) or not os.path.exists(os.path.join(d, "started.json")):
@@ -1171,7 +1186,10 @@ def quiet_lanes(pack):
             continue
         mins = int((time.time() - seen) / 60)
         if mins >= QUIET_MIN and pid and alive(pid):
-            out.append((d, mins))
+            child = newest_child_min(pid)
+            mins = mins if child is None else min(mins, child)
+            if mins >= QUIET_MIN:
+                out.append((d, mins))
     return out
 
 
@@ -1732,6 +1750,19 @@ def selftest(check):
         check("flow: a session that just started is not quiet", quiet_lanes(fl.pack("AB-13")), [])
         os.utime(os.path.join(d, "started.json"), (time.time() - 3600,) * 2)
         check("flow: a live session with no event for an hour is reported", [(os.path.basename(x), m) for x, m in quiet_lanes(fl.pack("AB-13"))], [("build-9", 60)])
+        busy = subprocess.Popen(["sh", "-c", "sleep 60 & wait"], start_new_session=True)
+        try:
+            for _ in range(100):
+                if newest_child_min(busy.pid) is not None:
+                    break
+                pause(0.05)
+            with open(os.path.join(d, "started.json"), "w") as f:
+                json.dump({"pid": busy.pid}, f)
+            os.utime(os.path.join(d, "started.json"), (time.time() - 3600,) * 2)
+            check("flow: nor is one that writes no event but started a process just now", quiet_lanes(fl.pack("AB-13")), [])
+        finally:
+            os.killpg(busy.pid, signal.SIGKILL)
+            busy.wait()
         with open(os.path.join(d, "result.json"), "w") as f:
             f.write("{}")
         check("flow: a finished session is not", quiet_lanes(fl.pack("AB-13")), [])
