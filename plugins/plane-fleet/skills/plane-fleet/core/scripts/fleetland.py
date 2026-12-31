@@ -237,6 +237,28 @@ def merge_pr(fl, st, sha):
     return n, (d.get("mergeCommit") or {}).get("oid")
 
 
+def landed_with(fl, t, sha, before, n, merged, say):
+    """Tickets whose commits were all inside the branch of `t` landed with it. Without this `flow show` keeps asking
+    the PM about them. A ticket at work or stopped is left alone, and so is one with no commit of its own."""
+    inside = lambda a, b: ff.sh(["git", "merge-base", "--is-ancestor", a, b], cwd=fl.repo)[0] == 0
+    out = []
+    for s in fl.all():
+        head = s.get("head")
+        if s["ticket"] == t or s["step"] not in ff.WAIT_STEPS or not head or (s.get("pid") and ff.alive(s["pid"])):
+            continue
+        if not inside(head, sha) or inside(head, before):
+            continue
+        passed = s["step"] == "passed"
+        s.update(step="landed", landed=ff.now(), pr=n, merge=merged, landed_with=t)
+        s.pop("waiting", None)
+        fl.save(s, "landed", pr=n, merge=merged, landed_with=t, passed=passed)
+        say(f"{s['ticket']}: landed with {t}, all its commits are in #{n}"
+            + ("" if passed else ". Its own last check had not passed, so its ticket on the board was not moved: look at it"))
+        if passed:
+            out.append(s["ticket"])
+    return out
+
+
 def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print, again=False):
     st = fl.load(t)
     if st and again and st["step"] != "passed":
@@ -318,6 +340,7 @@ def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print, again=Fals
         sha = run.git("rev-parse", "HEAD", cwd=wt)
         st["head"] = sha
         fl.save(st, "trunk_merged", head=sha)
+    before = run.git("rev-parse", trunk)
     n, merged = merge_pr(fl, st, sha)
     st.update(step="landed", landed=ff.now(), pr=n, merge=merged)
     st.pop("waiting", None)
@@ -326,7 +349,8 @@ def land(fl, t, fixes_trunk=False, deploy=None, dry=False, say=print, again=Fals
     ff.sh([ff.FLEET, "log", "add", "--ticket", t, "--role", "pm", "--executor", "claude", "--model", "script", "--outcome", "done",
            "--cwd", fl.repo, "--force"], timeout=60)
     names = (fl.cfg.get("plane") or {}).get("states") or {}
-    ff.sh([ff.FLEET, "plane", "workitem", json.dumps({"action": "update", "workitem_identifier": t, "state": names.get("merged") or "Merged"})], timeout=90)
+    for x in (t, *landed_with(fl, t, sha, before, n, merged, say)):
+        ff.sh([ff.FLEET, "plane", "workitem", json.dumps({"action": "update", "workitem_identifier": x, "state": names.get("merged") or "Merged"})], timeout=90)
     for d in (wt, *(os.path.join(os.path.dirname(wt), f"check-{t}-{r}") for r in ("tester", "reviewer"))):
         if os.path.isdir(d):
             ff.sh(["git", "worktree", "remove", d], cwd=fl.repo, timeout=300)   # no --force: unsaved work keeps its folder
@@ -496,6 +520,27 @@ def selftest(check):
         check("land: a dry run changes nothing", (go("LD-1", dry=True)[0], ff.Flow(repo).load("LD-1")["step"]), (0, "passed"))
         check("land: a passed ticket lands", (go("LD-1")[0], ff.Flow(repo).load("LD-1")["step"], ff.Flow(repo).load("LD-1")["pr"]), (0, "landed", 7))
         check("land: its worktree is gone", os.path.isdir(os.path.join(repo, ".claude/worktrees/LD-1")), False)
+        # one branch that carries two other tickets: one waits for the PM, one passed; a third is at work, a fourth has no commit
+        fl = ticket("LD-20", "t20.txt", "x\n")
+        heads = {"LD-21": fl.load("LD-20")["head"], "LD-23": fl.load("LD-20")["head"], "LD-24": g("rev-parse", "origin/main", cwd=repo)}
+        g("checkout", "-q", "feat/LD-20", cwd=repo)
+        put("t22.txt", "y\n")
+        g("add", "-A", cwd=repo)
+        g("commit", "-qm", "LD-22", cwd=repo)
+        g("push", "-q", "origin", "HEAD", cwd=repo)
+        heads["LD-22"] = g("rev-parse", "HEAD", cwd=repo)
+        g("checkout", "-q", "--detach", "origin/main", cwd=repo)
+        for x, step in (("LD-21", "needs_pm"), ("LD-22", "passed"), ("LD-23", "fix"), ("LD-24", "needs_pm")):
+            fl.save({"ticket": x, "step": step, "branch": f"feat/{x}", "head": heads[x], "order": 1, "waiting": {"reason": "design"}}, step)
+        fl.save({**fl.load("LD-20"), "head": heads["LD-22"]}, "passed")
+        code, said = go("LD-20")
+        now = {x: ff.Flow(repo).load(x) for x in heads}
+        check("land: tickets whose commits were all in the branch land with it, the others stay",
+              (code, [now[x]["step"] for x in sorted(now)], now["LD-21"].get("landed_with"), "waiting" in now["LD-21"]),
+              (0, ["landed", "landed", "fix", "needs_pm"], "LD-20", False))
+        check("land: the PM hears which of them had not passed",
+              ("LD-21: landed with LD-20, all its commits are in #7. Its own" in said, "LD-22: landed with LD-20, all its commits are in #7. Its own" in said),
+              (True, False))
         trunk("failure")
         check("land: a red trunk takes nothing", (go("LD-2")[0], "red" in go("LD-2")[1]), (3, True))
         try:

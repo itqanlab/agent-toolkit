@@ -4,6 +4,11 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [5.1.1] - 2026-12-31
+
+### Fixed
+- `fleet land` marks every waiting ticket whose commits were all inside the branch it merged, not only the ticket it was called for. One that had passed its own check also moves on the board. One that had not is named on the screen, and its board ticket stays for the PM to look at. Why: a ticket that failed its check was repaired in a second ticket's branch and landed with it, and `fleet flow show` still asked the PM about it.
+
 ## [5.1.0] - 2026-12-30
 
 ### Added
