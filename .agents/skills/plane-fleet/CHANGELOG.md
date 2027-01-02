@@ -4,6 +4,15 @@ Latest: https://agent-toolkit.itqanlab.com/s/plane-fleet/CHANGELOG.md
 
 What changed in `plane-fleet`, newest version first. To see if a newer version exists, open the address above and compare its top version with the one installed.
 
+## [5.2.0] - 2027-01-02
+
+### Added
+- `fleet flow accept <T> --text "<why>" --not-serious <numbers> --allowed-by <who>`: a small, harmless finding that was refused only because it names money, stock, data or access can become a follow-up. Each finding is named by its number. A P1 and a difference from the approved demo are refused as before. Why: a finding about a cut label on an invoice filter was refused for the word "invoice", and the only step left was another round.
+- `fleet flow overrides [--since ISO]` lists every use: the finding, the reason, who allowed it and when. The PM names each one in the next report to the owner.
+
+### Changed
+- A refusal of `fleet flow accept` lists every finding with such a word, with its number and all the words that matched. Why: it named only the first one.
+
 ## [5.1.1] - 2026-12-31
 
 ### Fixed

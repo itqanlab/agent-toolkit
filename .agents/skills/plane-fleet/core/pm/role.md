@@ -59,7 +59,12 @@ or the user says stop. A question from the owner is not a stop order: answer it 
 | `lane`, `unfinished` | Three tries failed. Read the reason in the line. Budget or login: tell the owner. Otherwise `decide` with what to do differently |
 | `git`, `setup`, `config`, `crash` | Fix the cause (config, a branch, a worktree), then `decide --then <step>`. A bug in the fleet itself is a toolkit ticket |
 
-`accept` refuses a P1, a difference from the demo, and anything about money, stock, data or access. Do not look for a way round.
+`accept` refuses a P1, a difference from the demo, and anything about money, stock, data or access. The last one is a word
+match, so read the finding. A real fault in money, stock, data or access is fixed before the merge, also a small one. When only
+a word matched and the finding is small and harmless, such as a cut label on an invoice filter:
+`fleet flow accept <T> --text "<why it is harmless>" --not-serious <numbers> --allowed-by <who>`. Use the numbers that the
+refusal printed. In doubt it is serious. There is no way round for a P1 or the demo, so do not look for one. Name every use in
+your next report to the owner: `fleet flow overrides` lists them.
 
 An `intake:` line under it, or in `fleet flow show`: nobody read the project's error feeds (Sentry or another) for a day.
 Run `fleet intake` and follow "The PM's loop" in `core/references/intake-sources.md`. A source that fails goes to the owner.
