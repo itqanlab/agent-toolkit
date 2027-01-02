@@ -11,6 +11,9 @@
                                         the PM's ruling: saved for every later brief, and the ticket goes on
   fleet flow accept <T> --text "why"    the open findings become follow-ups and the ticket passes. Refused for a
                                         P1 and for money, stock, data, access or a demo difference
+       ... --not-serious N[,N] --allowed-by WHO   finding N was refused only for a word in it, and somebody read it:
+                                        small and harmless. Never for a P1 or a demo difference. Every use is kept
+  fleet flow overrides [--since ISO]    every use of --not-serious, for the report to the owner
   fleet flow stop <T> [--text "why"]    stop a ticket and its lanes; its branch and worktree stay
   fleet flow stats [--since ISO]        sessions, agent time, rounds and time to merge per ticket
   fleet flow found                      the faults that lanes kept for later, by folder: no tickets, one look a week
@@ -53,7 +56,8 @@ FLEET = os.path.join(HERE, "fleet")
 BRIEFS = os.path.normpath(os.path.join(HERE, "..", "..", "engineering", "flow"))
 RISK_RX = (r"money|payment|refund|invoice|ledger|payroll|price|stock|inventory|schema|migration|permission|tenant|"
            r"security|webhook|provider|concurren|idempot|race")
-# `accept` never waves these through: a fault here costs a customer, not a follow-up ticket.
+# `accept` refuses these words: a fault here costs a customer, not a follow-up ticket. A word is not a fault, so one
+# finding at a time can be named as harmless, with who allowed it (`--not-serious`).
 SERIOUS_RX = (r"money|payment|refund|invoice|ledger|payroll|price|amount|total|stock|inventory|tenant|permission|"
               r"access|leak|security|data loss|lost data|another business")
 OPEN_STEPS = ("queued", "attack", "build", "check", "fix")
@@ -230,17 +234,28 @@ def is_risky(text, rx=RISK_RX):
     return re.search(rf"\b(?:{rx})", text or "", re.I) is not None
 
 
-def cannot_accept(blocking):
-    """Why these open findings may not become follow-ups, or None."""
+def serious_words(f):
+    """The words in a finding that stand for money, stock, data or access."""
+    return list(dict.fromkeys(m.group(0) for m in re.finditer(rf"\b(?:{SERIOUS_RX})\w*", f.get("text") or "", re.I)))
+
+
+def never_accept(f):
+    """Why nobody can let this finding wait, whatever its words are, or None."""
+    if f.get("sev") == "P1":
+        return f"P1: {f.get('text')}"
+    return f"differs from the approved demo: {f.get('text')}" if f.get("tag") == "demo" else None
+
+
+def cannot_accept(blocking, harmless=()):
+    """Why these open findings may not become follow-ups, or None. `harmless`: the numbers (from 1) that somebody read and allowed."""
     for f in blocking:
-        if f.get("sev") == "P1":
-            return f"P1: {f.get('text')}"
-        if f.get("tag") == "demo":
-            return f"differs from the approved demo: {f.get('text')}"
-        m = re.search(rf"\b(?:{SERIOUS_RX})\w*", f.get("text") or "", re.I)
-        if m:
-            return f"names \"{m.group(0)}\", a word for money, stock, data or access. This is a word match, so read what the finding is about: {f.get('text')}"
-    return None
+        if never_accept(f):
+            return never_accept(f)
+    left = [(n, f, serious_words(f)) for n, f in enumerate(blocking, 1) if n not in harmless and serious_words(f)]
+    if not left:
+        return None
+    return ("a word for money, stock, data or access. This is a word match, so read what each finding is about:\n"
+            + "\n".join(f"  {n}. names " + ", ".join(f'"{w}"' for w in words) + f": {f.get('text')}" for n, f, words in left))
 
 
 def fill(name, **kw):
@@ -1355,7 +1370,7 @@ def decide_locked(fl, t, text, then):
     return 0
 
 
-def accept(fl, t, text):
+def accept(fl, t, text, harmless=(), allowed_by=None):
     st = fl.load(t)
     if st and st["step"] == "needs_pm" and (st.get("waiting") or {}).get("reason") == "demo":
         print(f"{t}: REFUSED. {st['waiting']['text']}", file=sys.stderr)
@@ -1363,9 +1378,17 @@ def accept(fl, t, text):
     if not st or st["step"] != "needs_pm" or not st.get("blocking") or st.get("checked_head") != st.get("head"):
         print(f"{t}: there is no failed check to accept (step {st['step'] if st else 'none'})", file=sys.stderr)
         return 2
-    why = cannot_accept(st["blocking"])
+    words = {n: serious_words(f) for n, f in enumerate(st["blocking"], 1)}
+    odd = [n for n in harmless if not words.get(n)]
+    if odd:
+        print(f"{t}: --not-serious {', '.join(map(str, odd))}: no finding with that number was refused for a word. Run accept without it to see the numbers", file=sys.stderr)
+        return 2
+    why = cannot_accept(st["blocking"], harmless)
     if why:
-        print(f"{t}: REFUSED. {why}\nThis one is fixed before the merge: fleet flow decide {t} --text \"<states and closed case list>\"", file=sys.stderr)
+        print(f"{t}: REFUSED. {why}\nA real one is fixed before the merge: fleet flow decide {t} --text \"<states and closed case list>\"", file=sys.stderr)
+        if not any(never_accept(f) for f in st["blocking"]):
+            print(f"Only a word, and the finding is small and harmless: fleet flow accept {t} --text \"<why it is harmless>\" --not-serious <numbers> "
+                  f"--allowed-by <who>. It is kept, and the owner hears of it.", file=sys.stderr)
         return 3
     import fleetjoint
     import fleetrework
@@ -1377,13 +1400,27 @@ def accept(fl, t, text):
     if fleetjoint.run_merge(fl.fc, fl.cfg, fl.project, t, st["head"], False, quiet=True, cwd=fl.repo) != 0:
         print(f"{t}: the check still blocks: {st.get('report')}", file=sys.stderr)
         return 3
-    add_ruling(fl, t, f"accepted {len(st['blocking'])} open finding(s) as follow-ups: {text}")
+    add_ruling(fl, t, f"accepted {len(st['blocking'])} open finding(s) as follow-ups: {text}"
+               + (f" (not serious, allowed by {allowed_by}: {', '.join(map(str, harmless))})" if harmless else ""))
+    for n in harmless:
+        f = st["blocking"][n - 1]
+        fl.fc.add_jsonl(fl.fc.state_file("overrides", fl.project), {"ts": now(), "project": fl.project, "ticket": t, "head": st["head"], "why": text,
+                                                                   "allowed_by": allowed_by, "words": words[n], **{k: f.get(k) for k in ("sev", "tag", "ref", "text")}})
     st.update(step="passed", passed=now(), waiting={"reason": "passed", "text": f"accepted by the PM: fleet land {t}{to_file(st)}", "since": now(), "told": True})
-    fl.save(st, "accepted", text=text, findings=len(st["blocking"]))
+    fl.save(st, "accepted", text=text, findings=len(st["blocking"]), **({"not_serious": list(harmless), "allowed_by": allowed_by} if harmless else {}))
     print(f"{t}: passed. {len(st['blocking'])} follow-up(s) to file:")
     for f in st["blocking"]:
         print(f"  {f['sev']} {f['text']}")
+    if harmless:
+        print(f"{len(harmless)} of them only after --not-serious. Name each one in the next report to the owner: fleet flow overrides")
     return 0
+
+
+def overrides_report(fl, since=None):
+    """Every finding that was let go although it names money, stock, data or access."""
+    rows = [r for r in fl.fc.read_jsonl(fl.fc.state_file("overrides", fl.project)) if not since or r.get("ts", "") >= since]
+    return "\n".join([f"{len(rows)} finding(s) accepted with --not-serious · {fl.project}"]
+                     + [f"  {r['ts'][:16]}Z {r['ticket']} {r['sev']} allowed by {r['allowed_by']}: {r['why']}\n    the finding: {r['text']}" for r in rows])
 
 
 def stop(fl, t, text):
@@ -1442,7 +1479,7 @@ def stats(fl, since=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="fleet flow")
-    ap.add_argument("action", choices=["start", "wait", "show", "decide", "accept", "stop", "stats", "found", "run", "serve", "selftest"])
+    ap.add_argument("action", choices=["start", "wait", "show", "decide", "accept", "overrides", "stop", "stats", "found", "run", "serve", "selftest"])
     ap.add_argument("tickets", nargs="*")
     ap.add_argument("--cwd")
     ap.add_argument("--first", action="store_true", help="start: ahead of everything that is queued")
@@ -1455,6 +1492,8 @@ def main(argv=None):
     ap.add_argument("--reviewer")
     ap.add_argument("--from", dest="enter", choices=["attack", "build", "check"])
     ap.add_argument("--text")
+    ap.add_argument("--not-serious", help="accept: the numbers of the findings that were refused only for a word, 1,3")
+    ap.add_argument("--allowed-by", help="accept: who read them and allowed it")
     ap.add_argument("--then", choices=["attack", "build", "check", "fix"])
     ap.add_argument("--timeout", type=float, default=3300)
     ap.add_argument("--since")
@@ -1475,6 +1514,12 @@ def main(argv=None):
         ap.error(f"flow {a.action} takes one ticket")
     if a.action in ("decide", "accept") and not (a.text or "").strip():
         ap.error(f"flow {a.action} needs --text")
+    if (a.not_serious or a.allowed_by) and a.action != "accept":
+        ap.error("--not-serious and --allowed-by go with flow accept")
+    if bool((a.not_serious or "").strip()) != bool((a.allowed_by or "").strip()):
+        ap.error("--not-serious and --allowed-by go together: the numbers, and who allowed it")
+    if a.not_serious and not re.fullmatch(r"\s*[1-9]\d*(\s*,\s*[1-9]\d*)*\s*", a.not_serious):
+        ap.error("--not-serious takes the numbers that the refusal printed, like 1,3")
     if a.action == "start":
         if not tickets:
             ap.error("flow start needs at least one ticket")
@@ -1490,7 +1535,10 @@ def main(argv=None):
     if a.action == "decide":
         return decide(fl, tickets[0], a.text, a.then)
     if a.action == "accept":
-        return accept(fl, tickets[0], a.text)
+        return accept(fl, tickets[0], a.text, sorted({int(n) for n in (a.not_serious or "").split(",") if n.strip()}), (a.allowed_by or "").strip() or None)
+    if a.action == "overrides":
+        print(overrides_report(fl, a.since))
+        return 0
     if a.action == "stop":
         return max([stop(fl, t, a.text) for t in tickets])
     if a.action == "stats":
@@ -1596,6 +1644,12 @@ def selftest(check):
     check("flow: a small P2 can wait", cannot_accept([{"sev": "P2", "tag": "diff", "text": "a.ts:1 long name is cut"}]), None)
     check("flow: money cannot", "money" in cannot_accept([{"sev": "P2", "tag": "diff", "text": "payment shown twice"}]), True)
     check("flow: and the refusal names the word it matched", '"invoices"' in cannot_accept([{"sev": "P2", "tag": "diff", "text": "a guard reads two invoices"}]), True)
+    two = [{"sev": "P2", "tag": "diff", "text": "the invoice filter's label is cut"}, {"sev": "P2", "tag": "diff", "text": "the refund total is wrong"}]
+    check("flow: a refusal numbers every finding with such a word, and all its words",
+          [x in cannot_accept(two) for x in ('1. names "invoice"', '2. names "refund", "total"')], [True, True])
+    check("flow: one finding allowed does not let the next one through", ("1. names" in cannot_accept(two, [1]), "2. names" in cannot_accept(two, [1])), (False, True))
+    check("flow: nobody can allow a P1 or a demo difference",
+          [bool(cannot_accept([{"sev": s, "tag": g, "text": "the invoice is cut"}], [1])) for s, g in (("P1", "diff"), ("P2", "demo"))], [True, True])
     check("flow: a demo difference cannot", "demo" in cannot_accept([{"sev": "P2", "tag": "demo", "text": "no footer"}]), True)
     left = [n for n in sorted(os.listdir(BRIEFS)) if n.endswith(".md")]
     check("flow: every brief is there", left, sorted(["README.md", "attack.md", "check.md", "demo.md", "finish.md", "fix.md", "owner.md",
@@ -1703,6 +1757,18 @@ def selftest(check):
         worse = "VERDICT: REWORK\nAPP: used\nFINDING: P2 diff: [double post] a.ts:2 the payment is posted twice"
         fl, st = case("AB-4", {"build": [{"commit": 1}], "fix": [{"commit": 1}], "check-tester": [{"say": worse}], "check-reviewer": [{"say": PASS}]})
         check("flow: a money fault cannot be waved through", (quiet(accept, fl, "AB-4", "later"), fl.load("AB-4")["step"]), (3, "needs_pm"))
+
+        small = "VERDICT: REWORK\nAPP: used\nFINDING: P2 diff: [cut label] a.ts:2 the label of the invoice filter is cut"
+        fl, st = case("AB-46", {"build": [{"commit": 1}], "fix": [{"commit": 1}], "check-tester": [{"say": small}], "check-reviewer": [{"say": PASS}]})
+        kept = lambda: fl.fc.read_jsonl(fl.fc.state_file("overrides", fl.project))
+        check("flow: a harmless finding with such a word is refused first, and a wrong number helps nobody",
+              (quiet(accept, fl, "AB-46", "a label"), quiet(accept, fl, "AB-46", "a label", [2], "the PM"), fl.load("AB-46")["step"], kept()), (3, 2, "needs_pm", []))
+        check("flow: named as not serious it becomes a follow-up", (quiet(accept, fl, "AB-46", "a label", [1], "the PM"), fl.load("AB-46")["step"]), (0, "passed"))
+        check("flow: and the use is kept with the reason, the words and who allowed it",
+              [(r["ticket"], r["why"], r["allowed_by"], r["words"]) for r in kept()], [("AB-46", "a label", "the PM", ["invoice"])])
+        check("flow: the report for the owner names it", [x in overrides_report(fl) for x in ("1 finding(s)", "AB-46 P2 allowed by the PM: a label", "invoice filter")], [True] * 3)
+        check("flow: a number without a name, or a name without a number, is refused",
+              [refuses(["accept", "AB-46", "--text", "x", *x]) for x in (["--not-serious", "1"], ["--allowed-by", "me"], ["--not-serious", "all", "--allowed-by", "me"])], [True] * 3)
 
         fl, st = case("AB-5", {"attack": [{"say": "MUST:\n1. x\nASK:\n1. Keep the old total? I recommend yes."}], "build": [{"commit": 1}], **both},
                       body, attack="yes")
@@ -2002,7 +2068,7 @@ def selftest(check):
         check("flow: wait would start the dispatcher for queued work, and the selftest never starts a real one", set(started), {"serve"})
         fl.cfg = was
         check("flow: and nothing when the project has no feed", said(), 0)
-        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 36 ticket(s), 0 landed")
+        check("flow: stats counts", stats(fl).splitlines()[0], "one-owner flow · app · 37 ticket(s), 0 landed")
     finally:
         fc.STATE_HOME, fc.load_registry, FLEET, old_home, time.sleep = keep
         globals()["spawn_detached"] = detached
@@ -2024,6 +2090,15 @@ def printed(fn, *a):
     with contextlib.redirect_stdout(io.StringIO()) as out:
         fn(*a)
     return out.getvalue()
+
+
+def refuses(argv):
+    """True when the command line itself is refused, before any ticket is read."""
+    try:
+        quiet(main, argv)
+    except SystemExit as e:
+        return e.code == 2
+    return False
 
 
 def quiet(fn, *a):
